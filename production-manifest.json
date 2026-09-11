@@ -1,0 +1,53 @@
+{
+  "schema_version": "customer_support.production_release.v3",
+  "package_id": "customer-support-agent-backend",
+  "contains": {
+    "agent_source": "services/gateway/",
+    "agent_definitions": "config/agents/",
+    "knowledge": "knowledge/",
+    "java_gateway_contract": "integrations/java-gateway/",
+    "dashboard_frontend_source": "integrations/dashboard/merchant-portal/",
+    "dashboard_integration_contract": "integrations/dashboard/README.md",
+    "company_start_script": "deploy/start.sh",
+    "code_side_env_defaults": "deploy/env/",
+    "context_eval_scenarios": "verification/context-scenarios.json",
+    "verification_summary": "verification/VERIFICATION_SUMMARY.md"
+  },
+  "local_unified_profile": {
+    "agent_gateway": "customer-support-agent-gateway:19950, loopback/local only",
+    "route_contract": "/prod-api/customer-support-agent/** -> lb://customer-support-agent-gateway, no StripPrefix",
+    "identity_boundary": "External identity resolution is disabled by default; enabling it requires a private runtime base URL, the existing server-side tenant, merchant, and person contract, and the authenticated feature check GET /platform/customer-support-agent/enabled.",
+    "model_base_url": "Unset by default; an approved provider endpoint may be injected privately",
+    "runtime_store": "local-full uses process-local in-memory runtime state; the production DynamoDB adapter remains available for explicitly bound environments",
+    "knowledge_store": "Bundled Clink support knowledge, official docs, mounted Skills, citations, and full-context retrieval are enabled by the local-full profile",
+    "dashboard_frontend": "The customer-support dashboard source is bundled under integrations/dashboard/merchant-portal and proxies the Agent routes to the local gateway",
+    "account_data": "Not connected in the first release"
+  },
+  "required_environment": [
+    "ENV_NAME"
+  ],
+  "optional_environment": [
+    "ASSISTANT_KNOWLEDGE_ENABLED=true with private knowledge mounts",
+    "LLM_API_KEY, CODEX_API_KEY, or OPENAI_API_KEY with a private approved model endpoint",
+    "LLM_BASE_URL and LLM_MODEL for a private model runtime",
+    "DYNAMODB_RUNTIME_TABLE, AWS_REGION, and workload identity for external persistence",
+    "COMPANY_IDENTITY_BASE_URL for server-side identity resolution",
+    "NACOS_SERVER_ADDR, NACOS_NAMESPACE, NACOS_IP/POD_IP, and ACL credentials when explicitly enabled",
+    "LLM_MAX_OUTPUT_TOKENS, default 700",
+    "SSE_REPLY_CHUNK_CHARS, SSE_REPLY_CHUNK_DELAY_MS, and SSE_REPLY_MAX_DELAY_MS for committed-answer pacing"
+  ],
+  "required_routes": [
+    "POST /prod-api/customer-support-agent/v1/assistant/query",
+    "POST /prod-api/customer-support-agent/v1/assistant/query-stream",
+    "POST /prod-api/customer-support-agent/v1/assistant/context-cards"
+  ],
+  "deploy_entrypoints": [
+    "deploy/start.sh",
+    "deploy/env/local-full.env",
+    "deploy/env/test.env",
+    "deploy/env/uat.env"
+  ],
+  "secret_policy": "No live secrets are included. Model, identity, AWS, and Nacos credentials are empty and must only be injected by a private runtime.",
+  "deployment_boundary": "This package is a complete local Agent plus customer-support dashboard source tree. Platform-owned controlled systems remain outside this tree. The local-full profile removes company identity, remote model, DynamoDB, Nacos, and external knowledge prerequisites. Production deployment still requires platform-owned identity, model, storage, Secret management, network policy, and service discovery.",
+  "release_status": "local-full / usable as a bundled local profile; not company-deployment-ready until production external bindings are deliberately wired"
+}

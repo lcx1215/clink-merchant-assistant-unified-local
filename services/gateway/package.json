@@ -1,0 +1,14 @@
+{
+  "name": "customer-support-agent-gateway",
+  "version": "2.2.4-SNAPSHOT",
+  "private": true,
+  "type": "module",
+  "description": "Package-local native assembled gateway for the customer-support agent package.",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  }
+}

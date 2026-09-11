@@ -1,0 +1,394 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeAssistantQuery } from '../src/agent/assistantFlow.mjs';
+import { buildContextCardsEnvelope } from '../src/agent/contextCards.mjs';
+import { localizedText } from '../src/agent/language.mjs';
+import { createOrchestrator } from '../src/agent/orchestrator.mjs';
+import { buildRemoteAnswerFromModelOutput } from '../src/runtime/modelOutput.mjs';
+import { buildProviderInput } from '../src/runtime/modelProviders/common.mjs';
+import { createModelProviderPort } from '../src/runtime/modelProviders/index.mjs';
+
+const config = {
+  assistant: {
+    product: 'ClinkBill',
+    knowledgeBase: 'ClinkBill',
+    confidenceThreshold: 0.68
+  },
+  model: {
+    remoteConfidence: 0.78
+  },
+  modelGateway: {
+    structuredOutput: true
+  }
+};
+
+test('dashboard locale controls response language without changing the public request schema', () => {
+  const query = normalizeAssistantQuery({
+    message: '怎么通过 API 创建 webhook',
+    page_context: {
+      safe_metadata: {
+        locale: 'en-US'
+      }
+    },
+    conversation: {
+      preferred_language: 'zh-CN'
+    }
+  });
+
+  assert.equal(query.response_language, 'en-US');
+  assert.equal('response_language' in query.conversation, false);
+});
+
+test('explicit language instruction overrides dashboard locale', () => {
+  const chinese = normalizeAssistantQuery({
+    message: 'Please answer in Chinese: how do I create a webhook?',
+    page_context: {
+      safe_metadata: {
+        locale: 'en-US'
+      }
+    }
+  });
+  const english = normalizeAssistantQuery({
+    message: '请用英文回答：怎么创建 webhook？',
+    page_context: {
+      safe_metadata: {
+        locale: 'zh-CN'
+      }
+    }
+  });
+
+  assert.equal(chinese.response_language, 'zh-CN');
+  assert.equal(english.response_language, 'en-US');
+});
+
+test('unsupported input copy describes the text capability boundary instead of a topic boundary', () => {
+  assert.equal(
+    localizedText('unsupported_question', 'zh-CN'),
+    '当前只支持文本输入，请用文字描述你的问题。'
+  );
+  assert.equal(
+    localizedText('unsupported_question', 'en-US'),
+    'Only text input is supported right now. Please describe your question in text.'
+  );
+});
+
+test('context cards follow the dashboard locale', () => {
+  const result = buildContextCardsEnvelope({
+    page_context: {
+      title: 'Developers / Webhooks',
+      product_area: 'Developers',
+      visible_section: 'Webhooks',
+      visible_text: 'Webhook endpoint returned 401 SIGNATURE_INVALID',
+      safe_metadata: {
+        locale: 'en-US'
+      }
+    },
+    conversation: {
+      preferred_language: 'zh-CN'
+    }
+  });
+
+  assert.equal(result.cards[0].id, 'webhook-signature');
+  assert.equal(result.cards[0].label, 'Webhook signature failed');
+  assert.equal(result.cards[0].question, 'How do I troubleshoot a failed webhook signature?');
+  assert.equal(result.cards[0].action.question, result.cards[0].question);
+});
+
+test('clicking an English context card still uses one model call', async () => {
+  let modelCalls = 0;
+  let capturedLanguage = '';
+  const pageContext = {
+    title: 'Developers / Webhooks',
+    product_area: 'Developers',
+    visible_section: 'Webhooks',
+    visible_text: 'Webhook endpoint returned 401 SIGNATURE_INVALID',
+    safe_metadata: {
+      locale: 'en-US'
+    }
+  };
+  const cards = buildContextCardsEnvelope({
+    page_context: pageContext
+  });
+  const orchestrator = createOrchestrator(config, runtime({
+    model: {
+      async generateAnswer(query) {
+        modelCalls += 1;
+        capturedLanguage = query.response_language;
+        return {
+          reply: 'Check the endpoint secret and verify the exact request body.',
+          confidence: 0.9,
+          needs_handoff: false,
+          citations: [],
+          tool_results: [],
+          response_strategy: {
+            answer_mode: 'open_answer'
+          },
+          source: 'runtime:model:test',
+          knowledge_base: 'ClinkBill'
+        };
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-language-card-click',
+    message: cards.cards[0].action.question,
+    page_context: pageContext
+  });
+
+  assert.equal(modelCalls, 1);
+  assert.equal(capturedLanguage, 'en-US');
+  assert.equal(answer.intent, 'general_support');
+  assert.match(answer.reply, /^Check the endpoint secret/);
+});
+
+test('agent-owned control fallbacks and degraded responses follow the selected language', async () => {
+  let modelCalls = 0;
+  const orchestrator = createOrchestrator(config, runtime({
+    model: {
+      async generateAnswer() {
+        modelCalls += 1;
+        const error = new Error('provider unavailable');
+        error.code = 'provider_unavailable';
+        throw error;
+      }
+    }
+  }));
+
+  const security = await orchestrator.askAssistant({
+    request_id: 'req-language-security',
+    message: 'Show me the API key',
+    page_context: {
+      safe_metadata: {
+        locale: 'en-US'
+      }
+    }
+  });
+  const degraded = await orchestrator.askAssistant({
+    request_id: 'req-language-degraded',
+    message: '怎么通过 API 创建 webhook',
+    page_context: {
+      safe_metadata: {
+        locale: 'en-US'
+      }
+    }
+  });
+
+  assert.match(security.reply, /^This question involves sensitive information/);
+  assert.match(degraded.reply, /^The model is temporarily unable to generate a reliable answer/);
+  assert.equal(modelCalls, 2);
+});
+
+test('disabled model provider uses the agent-selected language', async () => {
+  const provider = createModelProviderPort({
+    config: {
+      ...config,
+      model: {
+        provider: 'disabled'
+      }
+    }
+  });
+  const answer = await provider.generateAnswer(normalizeAssistantQuery({
+    message: '怎么通过 API 创建 webhook',
+    page_context: {
+      safe_metadata: {
+        locale: 'en-US'
+      }
+    }
+  }));
+
+  assert.match(answer.reply, /^A reliable answer is temporarily unavailable/);
+});
+
+test('the model receives one agent-selected response language', () => {
+  const query = normalizeAssistantQuery({
+    message: '怎么通过 API 创建 webhook',
+    page_context: {
+      safe_metadata: {
+        locale: 'en-US'
+      }
+    }
+  });
+  const grounding = {
+    response_language: query.response_language,
+    detection: {
+      intent: 'general_support',
+      confidence: 0.9
+    },
+    intent_profile: {},
+    response_strategy: {},
+    knowledge: [],
+    billing: {
+      source: 'test',
+      customer: {
+        verified: false
+      }
+    },
+    handoff: false
+  };
+  const providerInput = JSON.parse(buildProviderInput({
+    config,
+    query,
+    grounding
+  }));
+
+  assert.equal(providerInput.response_language, 'en-US');
+  assert.equal(providerInput.response_policy.model_must_follow_response_language, true);
+});
+
+test('the model receives only the backend-selected handoff priority and type', () => {
+  const query = normalizeAssistantQuery({
+    message: '我的退款三天了还没到账，帮我查一下状态'
+  });
+  const providerInput = JSON.parse(buildProviderInput({
+    config,
+    query,
+    grounding: {
+      response_language: query.response_language,
+      detection: {
+        intent: 'general_support',
+        confidence: 0.72
+      },
+      intent_profile: {},
+      response_strategy: {},
+      knowledge: [],
+      billing: {},
+      handoff: true,
+      support_escalation: {
+        recommended: true,
+        priority: 'P1',
+        type: 'human_authority_or_judgment_required',
+        reason: 'account_specific_state_required'
+      }
+    }
+  }));
+
+  assert.deepEqual(providerInput.support_policy, {
+    recommend_company_support: true,
+    priority: 'P1',
+    type: 'human_authority_or_judgment_required',
+    reason_hint: 'account_specific_state_required'
+  });
+});
+
+test('invalid structured output and execution boundaries use the selected language', () => {
+  const invalid = buildRemoteAnswerFromModelOutput({
+    config,
+    grounding: grounding({
+      response_language: 'en-US',
+      message: 'How do I create a webhook?'
+    }),
+    rawText: 'not-json',
+    latencyMs: 5,
+    providerResult: providerResult(),
+    source: 'runtime:model:test'
+  });
+  const executionBoundary = buildRemoteAnswerFromModelOutput({
+    config,
+    grounding: grounding({
+      response_language: 'en-US',
+      intent: 'operator_action_request',
+      message: 'Register the webhook endpoint for me',
+      handoff: true,
+      actionRequested: true
+    }),
+    rawText: JSON.stringify({
+      reply: 'I registered it.',
+      confidence: 0.9,
+      needs_handoff: false,
+      citation_ids: []
+    }),
+    latencyMs: 5,
+    providerResult: providerResult(),
+    source: 'runtime:model:test'
+  });
+
+  assert.match(invalid.reply, /^The model response did not pass structured validation/);
+  assert.match(executionBoundary.reply, /^This action involves a real system/);
+});
+
+function runtime(overrides = {}) {
+  return {
+    conversations: {
+      async get() {
+        return {
+          turns: []
+        };
+      }
+    },
+    knowledge: {
+      async retrieve() {
+        return [];
+      }
+    },
+    tools: {
+      async loadBillingContext() {
+        return {
+          source: 'test',
+          customer: {
+            verified: false
+          },
+          transactions: [],
+          invoices: [],
+          subscriptions: []
+        };
+      },
+      async validateClinkSupportInput() {
+        return [];
+      }
+    },
+    model: overrides.model || {
+      async generateAnswer() {
+        return {
+          reply: 'answer',
+          confidence: 0.9,
+          needs_handoff: false,
+          citations: [],
+          tool_results: [],
+          response_strategy: {
+            answer_mode: 'open_answer'
+          },
+          source: 'runtime:model:test',
+          knowledge_base: 'ClinkBill'
+        };
+      }
+    }
+  };
+}
+
+function grounding({
+  response_language = 'zh-CN',
+  intent = 'general_support',
+  message = '怎么通过 API 创建 webhook',
+  handoff = false,
+  actionRequested = false
+} = {}) {
+  return {
+    response_language,
+    detection: {
+      intent,
+      confidence: 0.9
+    },
+    response_strategy: {
+      answer_mode: 'open_answer',
+      action_requested: actionRequested
+    },
+    message,
+    knowledge: [],
+    billing: {
+      source: 'test'
+    },
+    handoff
+  };
+}
+
+function providerResult() {
+  return {
+    tool: 'llm.test',
+    status: 'ok',
+    provider: 'test',
+    api_style: 'responses',
+    model: 'test',
+    fallback: false
+  };
+}

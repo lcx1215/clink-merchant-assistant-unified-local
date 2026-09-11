@@ -1,0 +1,48 @@
+{
+  "root": "根目录",
+  "transactions": "交易",
+  "risk": "风控",
+  "insights": "数据报表",
+  "dataInsights": {
+    "root": "数据洞察",
+    "coreMetrics": "核心指标",
+    "routing": "路由分析",
+    "risk": "风控分析"
+  },
+  "customers": "客户",
+  "subscriptions": "订阅",
+  "products": "产品",
+  "developers": "开发者",
+  "finance": {
+    "root": "资金",
+    "settlement": "结算打款",
+    "billing": "账单",
+    "overview": "概况"
+  },
+  "balances": "余额",
+  "settings": {
+    "root": "系统设置",
+    "merchant": "商户号管理",
+    "files": "文件管理",
+    "company": "基本信息",
+    "users": "用户管理",
+    "audit": "日志查询",
+    "chanelConfig": "渠道配置",
+    "tax-config": "税务配置管理",
+    "migration": "迁移配置"
+  },
+  "platform": {
+    "root": "平台设置",
+    "tenant": "租户管理",
+    "users": "平台用户",
+    "notice": "通知公告",
+    "menu": "菜单管理",
+    "role": "角色管理",
+    "dict": "字典管理",
+    "client": "客户端管理",
+    "tool": "工具",
+    "channel-config": "渠道配置管理",
+    "tax-config": "税务配置管理",
+    "payout": "提现管理"
+  }
+}

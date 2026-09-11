@@ -1,0 +1,174 @@
+{
+  "auth": {
+    "login": "登录",
+    "register": "注册",
+    "codeLogin": "验证码登录",
+    "qrcodeLogin": "二维码登录",
+    "forgetPassword": "忘记密码",
+    "resetPassword": "重置密码",
+    "oauthLogin": "第三方登录"
+  },
+  "dashboard": {
+    "title": "概览",
+    "analytics": "分析页",
+    "workspace": "工作台"
+  },
+  "home": "主页",
+  "riskControl": {
+    "title": "风控管理",
+    "rules": "规则列表",
+    "lists": "名单管理",
+    "hits": "命中记录",
+    "common": {
+      "all": "全部",
+      "enabled": "启用",
+      "disabled": "禁用",
+      "edit": "编辑",
+      "delete": "删除",
+      "actions": "操作",
+      "cancel": "取消",
+      "save": "保存",
+      "confirm": "确认",
+      "search": "搜索"
+    },
+    "action": {
+      "allow": "放行",
+      "reject": "拦截",
+      "request3ds": "3DS 挑战"
+    },
+    "decisionSource": {
+      "merchantRule": "商户规则",
+      "platformDefault": "平台规则"
+    },
+    "ruleType": {
+      "list": "黑白名单",
+      "frequency": "频次规则"
+    },
+    "listType": {
+      "black": "黑名单",
+      "white": "白名单"
+    },
+    "listDimension": {
+      "customer_id": "Customer ID",
+      "email": "邮箱",
+      "bin": "BIN",
+      "ip": "IP",
+      "device_fingerprint": "设备指纹"
+    },
+    "frequencyMetric": {
+      "fail_count": "失败总次数",
+      "any_payment_count": "任意支付次数",
+      "amount_sum": "累计金额超"
+    },
+    "windowUnit": {
+      "minute": "分钟",
+      "hour": "小时",
+      "day": "天",
+      "permanent": "永久"
+    },
+    "rulesPage": {
+      "columns": {
+        "priority": "优先级",
+        "name": "规则名",
+        "type": "类型",
+        "hitCount7d": "命中数 (7d)",
+        "action": "动作",
+        "status": "状态"
+      },
+      "filters": {
+        "type": "类型",
+        "action": "动作",
+        "status": "状态",
+        "nameKeyword": "名称关键词"
+      },
+      "newRule": "新建规则",
+      "editRuleTitle": "编辑规则:{name}",
+      "newRuleTitle": "新建规则",
+      "createSuccess": "规则创建成功",
+      "saveSuccess": "规则已保存",
+      "form": {
+        "name": "规则名",
+        "ruleType": "规则类型",
+        "listDimension": "名单维度",
+        "listValues": "名单内容（每行一项，最多 1000 项）",
+        "frequencySentence": "在 {window} {windowUnit} 内同一 {dimension} >= {threshold} 次 {metric}",
+        "action": "命中动作",
+        "blockDuration": "拦截时长",
+        "blockAfterHit": "命中后拦截",
+        "blockDurationRequired": "请填写有效的拦截时长",
+        "priority": "优先级",
+        "ruleStatus": "规则状态",
+        "enabled": "启用"
+      },
+      "swap": {
+        "success": "规则 {a} 与规则 {b} 优先级已交换",
+        "conflict": "并发冲突，请刷新后重试"
+      },
+      "deleteConfirm": "确定删除该风控规则吗？规则名：{name}，类型：{type}，动作：{action}"
+    },
+    "listsPage": {
+      "tabs": {
+        "black": "黑名单 ({count})",
+        "white": "白名单 ({count})"
+      },
+      "columns": {
+        "dimension": "类型",
+        "value": "值",
+        "reason": "原因",
+        "createdBy": "添加人",
+        "createdAt": "添加时间"
+      },
+      "downloadTemplate": "模板",
+      "importCsv": "导入 CSV",
+      "addEntry": "添加",
+      "csv": {
+        "limitExceeded": "单次导入不能超过 1000 行",
+        "success": "已导入 {count} 条",
+        "fail": "CSV 解析失败"
+      },
+      "deleteConfirm": "确定删除该{dimension}名单条目吗？值：{value}",
+      "addModal": {
+        "title": "添加名单条目",
+        "success": "名单条目添加成功",
+        "reason": "原因（可选）"
+      }
+    },
+    "hitsPage": {
+      "filters": {
+        "rule": "规则",
+        "action": "动作",
+        "source": "来源",
+        "orderId": "订单 ID",
+        "date": "日期",
+        "reset": "重置"
+      },
+      "pagination": {
+        "prev": "上一页",
+        "next": "下一页"
+      },
+      "columns": {
+        "evaluatedAt": "命中时间",
+        "paymentExecutionDetailId": "订单 ID",
+        "matchedRule": "命中规则",
+        "source": "来源",
+        "amount": "金额",
+        "country": "国家",
+        "orderStatus": "订单状态"
+      },
+      "detail": {
+        "title": "命中详情",
+        "orderInfo": "订单信息",
+        "paymentInfo": "支付信息",
+        "ruleEval": "规则评估",
+        "viewRule": "查看规则",
+        "markFalsePositive": "标记为误杀",
+        "fpMarkSuccess": "已标记为误杀"
+      },
+      "orderOutcome": {
+        "success": "支付成功",
+        "failed": "支付失败",
+        "pending": "处理中"
+      }
+    }
+  }
+}

@@ -1,0 +1,376 @@
+{
+  "account": "账户",
+  "accountHolderName": "账户持有人姓名",
+  "accountHolderTip": "银行账户持有人的姓名必须为拉丁字符",
+  "accountNumber": "账户号码",
+  "accountOwner": "帐户所有者",
+  "addBankAccount": "添加银行账户",
+  "addPayoutAccount": {
+    "title": "添加提现账户",
+    "accountHolderLabel": "账户持有人名称",
+    "accountHolderPlaceholder": "请确保与银行账户登记名称一致",
+    "accountHolderTip": "银行账户登记名称必须使用拉丁字符",
+    "bankNameLabel": "银行名称",
+    "bankValidationLabel": "银行",
+    "bankPlaceholder": "请选择银行",
+    "branchCodeLabel": "分行代码",
+    "branchCodePlaceholder": "请输入分行代码",
+    "branchSupportTip": "找不到您的银行或分行？",
+    "routingNumberLabel": "ABA 路由号码",
+    "routingNumberPlaceholder": "请输入9位ABA路由号码",
+    "accountNumberLabel": "账户号码",
+    "accountNumberPlaceholder": "请输入银行账号",
+    "confirmAccountNumberLabel": "确认银行账号",
+    "confirmAccountNumberPlaceholder": "请再次输入银行账号",
+    "accountNumberMismatch": "两次输入的银行账号不一致"
+  },
+  "addBankAccountTip": "We will process your {currency} withdrawals to this {country} bank account. Make sure all details are accurate.",
+  "allActivities": "所有活动",
+  "amount": "提现金额",
+  "automatic": "自动",
+  "available": "可用日期",
+  "balanceSummary": "余额概览",
+  "bankAccount": "收款账户/地址",
+  "bankName": "银行名称",
+  "close": "关闭",
+  "confirmAccount": "确认帐户",
+  "contactSupport": "联系支持",
+  "createDate": "创建日期",
+  "created": "创建时间",
+  "currency": "货币",
+  "date": "日期",
+  "description": "描述",
+  "downloadPending": "待生成",
+  "endDate": "结束日期",
+  "failureCode": "故障代码",
+  "failureMessage": "失败信息",
+  "fees": "费用",
+  "generate": "生成",
+  "grossPayment": "总支付",
+  "grossRefund": "退款总额",
+  "inputIsInconsistent": "输入不一致",
+  "learnMore": "了解更多",
+  "overview": "概述",
+  "payoutAccount": "收款账户/地址",
+  "payoutBankAccount": "付款银行账户",
+  "payoutFounds": "提现",
+  "payouts": "提现",
+  "payoutsTip": "添加银行账户以提现您的美元余额",
+  "period": "周期",
+  "referenceId": "参考ID",
+  "reserved": "保证金",
+  "selectYourBank": "选择您的银行",
+  "selectYourBranch": "输入您的分行",
+  "selectYourBranchTip": "找不到你的银行或分行？",
+  "startDate": "开始日期",
+  "statements": "账单",
+  "title": "余额",
+  "total": "合计",
+  "type": "类型",
+  "merchant": "商户",
+  "billType": {
+    "single": "单个生成",
+    "batch": "批量生成"
+  },
+  "merchantSelect": {
+    "placeholder": "搜索商户名称或 ID",
+    "checkAll": "全选（全部商户）",
+    "selectedCount": "已选 {selected} / {total}",
+    "empty": "暂无匹配的商户",
+    "tip": "可选一个或多个商户，全选即为整租户对账"
+  },
+  "partialFailed": "生成失败",
+  "viewMore": "查看更多",
+  "withDraw": "取款",
+  "withDrawTip": "description descriptiondescriptiondescriptiondescriptiondescription",
+  "numberValidation": "请输入有效的数字。",
+  "maxLengthRequired": "请输入长度不超过 {length} 的字符。",
+  "countryOrRegion": "国家或地区",
+  "routingNumber": "路由号码",
+  "confirmAccountNumber": "确认账户号码",
+  "settlementCurrency": "结算货币：{currency}",
+  "unavailable": "不可用",
+  "maxPayoutLimit": "最大可提现金额限制",
+  "minPayoutLimit": "最小可提现金额限制",
+  "maxPayoutLimitRequired": "大于最大金额限制",
+  "minPayoutLimitRequired": "小于最小金额限制",
+  "verificationRequired": "{type}验证",
+  "verificationRequiredTip": "在处理提现前，我们可能需要对您的{type}进行额外验证。",
+  "cannotWithdraw": "您的可提现余额 {balance} 小于最小可提现金额 {min} 无法提现",
+  "availableCashBalance": "可提现余额",
+  "payout": {
+    "title": "提现管理",
+    "amount": "金额",
+    "status": "状态",
+    "merchantId": "商户ID",
+    "merchantName": "商户名称",
+    "date": "日期",
+    "description": "描述",
+    "lastUpdate": "最后更新",
+    "bankAccount": "银行账户",
+    "createTime": "创建时间",
+    "paymentBank": "打款银行",
+    "paymentAddress": "打款地址",
+    "paymentNo": "打款单号",
+    "paymentInfo": "打款信息"
+  },
+  "bank": {
+    "title": "银行账户/地址审核",
+    "status": "状态",
+    "date": "日期",
+    "id": "ID",
+    "merchantId": "商户ID",
+    "merchantName": "商户名称",
+    "cardHolder": "持卡人",
+    "cardNumber": "卡号码",
+    "countryCode": "国家码",
+    "currency": "币种",
+    "bankName": "银行名称",
+    "branchName": "支行名称",
+    "createTime": "创建时间",
+    "routingNumber": "路由号码"
+  },
+  "cancel": {
+    "title": "取消提现",
+    "cancelReason": "取消原因",
+    "cancelButton": "取消"
+  },
+  "info": {
+    "section1": "提现信息",
+    "section2": "提现记录"
+  },
+  "payoutEdit": {
+    "description": "描述",
+    "status": "状态",
+    "failMessage": "失败信息"
+  },
+  "operatorBy": "操作人: {name}",
+  "cryptoAddress": "加密货币地址",
+  "networkType": "链的类型",
+  "addressNickname": "地址昵称",
+  "confirmAccountNumberTip": "确认加密货币地址",
+  "accountType": "账户类型",
+  "cryptoType": "加密货币类型",
+  "bankAccountManagement": "银行账户管理",
+  "payoutFeeEstimate": "本次提现手续费预估",
+  "transferCurrency": "打款货币",
+  "multipleInput": {
+    "payoutMerchant": "提现商户",
+    "current": "当前",
+    "availableBalance": "可提现余额:",
+    "enterAmount": "请输入金额",
+    "enterPayoutAmount": "请输入提现金额",
+    "maxTwoDecimals": "最多保留两位小数",
+    "exceedBalance": "提现金额不能超过可提现余额",
+    "currentPayoutAmount": "本次提现金额",
+    "belowMinAmount": "提现金额不能低于 {min}",
+    "exceedMaxAmount": "提现金额不能超过 {max}"
+  },
+  "accessGate": {
+    "contactSupport": {
+      "title": "当前商户审核中，请联系官方客服审核",
+      "desc": "开户认证已完成，但当前商户状态审核中；请联系官方客服处理审核。",
+      "action": "查看提交资料"
+    },
+    "normalRequired": {
+      "title": "完成开户认证后才能收款",
+      "desc": "完成开户认证后即可收款，产生 Available balance 后可以提现。",
+      "action": "去完成开户认证"
+    },
+    "normalReview": {
+      "title": "开户认证审核中，审核通过后开启收款和提现",
+      "desc": "你可以继续配置商品、价格和开发接入；审核通过后，收款与提现权限会自动开放。",
+      "action": "查看提交资料"
+    },
+    "normalRejected": {
+      "title": "开户认证未通过，重新提交后开启收款和提现"
+    },
+    "simpleRequired": {
+      "title": "完成开户认证后才能提现",
+      "desc": "当前可直接收款，资金会进入 Incoming；发起提现前需完成开户认证并确认收款账户。",
+      "action": "去完成开户认证"
+    },
+    "simpleReview": {
+      "title": "开户认证审核中，审核通过后可提现",
+      "desc": "收款已开放，资金会进入 Incoming；审核通过后，可按可提现余额发起提现。",
+      "action": "查看提交资料"
+    },
+    "simpleRejected": {
+      "title": "开户认证未通过，重新提交后才能提现",
+      "desc": "收款仍可正常进行，资金会进入Incoming；请联系官方客服确认修改意见并重新提交认证，通过后即可发起提现。",
+      "action": "重新提交认证"
+    },
+    "action": {
+      "resubmit": "重新提交认证",
+      "reverify": "重新完成身份验证"
+    },
+    "retryLater": "请重新尝试"
+  },
+  "channelBills": {
+    "tab": "渠道账单",
+    "dateRange": "时间范围",
+    "count": "共 {n} 份报表",
+    "downloadPage": "下载本页全部",
+    "search": "搜索",
+    "reset": "重置",
+    "empty": "没有匹配的报表，试试调整筛选或切换其他月份",
+    "credentialMissing": "渠道凭证未配置，请联系运营",
+    "filter": {
+      "channel": "支付渠道",
+      "dataType": "报告类型"
+    },
+    "preset": {
+      "last3Months": "近 3 个月",
+      "last6Months": "近 6 个月",
+      "thisYear": "今年"
+    },
+    "column": {
+      "period": "年-月份",
+      "channel": "支付渠道",
+      "dataType": "报告类型",
+      "fileSize": "文件大小",
+      "fetchTime": "生成时间"
+    },
+    "action": {
+      "download": "下载"
+    },
+    "toast": {
+      "downloaded": "已下载：{name}",
+      "batchDownloaded": "已下载 {count} 份报表",
+      "downloadFailed": "下载失败，请稍后重试",
+      "noDownloadable": "当前页没有可下载的报表"
+    }
+  },
+  "monthlyBills": {
+    "tab": "月度账单",
+    "summary": {
+      "currentBill": "本期账单",
+      "currentBillSub": "{month} 账单管理费",
+      "scheduledCharge": "计划扣款",
+      "scheduledChargeSub": "预计 {time} 从绑定卡扣款",
+      "card": "扣款卡",
+      "manageCard": "管理扣款卡"
+    },
+    "filter": {
+      "month": "账单月份",
+      "last12Months": "近 12 个月",
+      "status": "账单状态",
+      "allStatus": "全部状态"
+    },
+    "status": {
+      "s0": "待扣款",
+      "s2": "已支付",
+      "s3": "扣款失败"
+    },
+    "column": {
+      "invoice": "账单",
+      "period": "账单周期",
+      "amount": "金额",
+      "card": "扣款卡",
+      "chargeDate": "扣款日期",
+      "status": "状态"
+    },
+    "action": {
+      "view": "查看",
+      "download": "下载",
+      "retry": "重试扣款"
+    },
+    "count": "共 {n} 笔账单",
+    "toast": {
+      "downloaded": "已下载：{name}",
+      "downloadFailed": "下载失败，请稍后重试",
+      "retrySuccess": "扣款成功",
+      "retryPending": "扣款请求已受理，账单当前为待扣款",
+      "retryFailed": "扣款失败，请检查默认扣款卡后重试",
+      "addTodo": "添加支付方式功能暂未开放"
+    },
+    "payment": {
+      "title": "支付方式",
+      "default": "默认",
+      "expires": "有效期",
+      "edit": "编辑",
+      "setDefault": "设为默认",
+      "delete": "删除",
+      "save": "保存",
+      "cancel": "取消",
+      "deleteConfirmTitle": "删除卡",
+      "deleteConfirmContent": "确定删除这张卡吗？",
+      "setDefaultConfirmTitle": "设为默认卡",
+      "setDefaultConfirmContent": "将这张卡设为默认扣款卡？",
+      "updatePaymentMethodTitle": "更新支付方式",
+      "add": "添加支付方式",
+      "addressForm": {
+        "country": "国家",
+        "region": "州/地区",
+        "city": "城市",
+        "line1": "地址行 1",
+        "line2": "地址行 2",
+        "postalCode": "邮编"
+      },
+      "form": {
+        "cardInformation": "卡片信息",
+        "cardNumber": "卡号",
+        "cardholderName": "持卡人姓名",
+        "expiry": "MM / YY",
+        "cvv": "CVV",
+        "billingCountry": "账单国家",
+        "billingAddress": "账单地址",
+        "required": "请填写卡号、有效期、CVV、持卡人姓名和国家",
+        "addressRequired": "请完整填写账单地址",
+        "cardNumberRequired": "请输入卡号",
+        "expiryRequired": "请输入有效期",
+        "cvvRequired": "请输入 CVV",
+        "cardholderNameRequired": "请输入持卡人姓名",
+        "countryRequired": "请选择国家",
+        "line1Required": "请输入地址行 1",
+        "cityRequired": "请输入城市",
+        "regionRequired": "请输入州/地区",
+        "postalCodeRequired": "请输入邮编",
+        "postalCodeTooLong": "邮编不能超过 10 个字符",
+        "cardNumberInvalid": "卡号无效，请检查后重新输入",
+        "expiryInvalid": "有效期格式不正确",
+        "expiryExpired": "该卡已过期",
+        "cvvInvalid": "CVV 位数不正确"
+      },
+      "bindFailed": "绑卡失败，请检查卡信息后重试",
+      "bindPending": "绑卡处理中，请稍后刷新查看",
+      "cvvHelp": {
+        "title": "在哪里查看 CVV",
+        "open": "打开 CVV 帮助",
+        "standardDescription": "Visa、Mastercard 和 Discover：CVV 是卡片背面签名栏旁的 3 位数字。",
+        "standardTitle": "Visa、Mastercard 和 Discover CVV",
+        "standardImageAlt": "普通银行卡背面的 CVV 位置",
+        "amexDescription": "American Express：CVV 是卡片正面卡号上方的 4 位数字。",
+        "amexTitle": "American Express CVV",
+        "amexImageAlt": "American Express 卡片正面的 CVV 位置"
+      },
+      "threeDs": {
+        "title": "身份验证",
+        "tip": "请在下方完成发卡行的身份验证，验证完成后请稍候，请勿关闭窗口。"
+      },
+      "billingInfo": {
+        "title": "账单信息",
+        "name": "姓名",
+        "address": "地址",
+        "email": "邮箱",
+        "phone": "电话",
+        "update": "更新信息",
+        "nameRequired": "请填写姓名"
+      }
+    },
+    "invoice": {
+      "title": "发票 PDF",
+      "ref": "Invoice {id}",
+      "heading": "月度账单管理费发票",
+      "intro": "本发票对应下述账单周期内产生的账单管理费，费用将从绑定到您平台账户的卡中扣取。",
+      "amount": "金额",
+      "chargeDate": "扣款日期",
+      "period": "账单周期",
+      "cardOnFile": "扣款卡",
+      "status": "状态",
+      "managementFee": "账单管理费",
+      "totalScheduled": "计划扣款总额",
+      "note": "无需银行转账，请确保绑定卡在计划扣款日前有效。如有账单疑问，请联系 {email}。"
+    }
+  }
+}

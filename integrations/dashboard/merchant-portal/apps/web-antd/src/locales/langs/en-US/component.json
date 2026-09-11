@@ -1,0 +1,101 @@
+{
+  "cropper": {
+    "selectImage": "Select Image",
+    "uploadSuccess": "Uploaded success!",
+    "imageTooBig": "Image size too large",
+    "modalTitle": "Avatar upload",
+    "okText": "Confirm and upload",
+    "btn_reset": "Reset",
+    "btn_rotate_left": "Counterclockwise rotation",
+    "btn_rotate_right": "Clockwise rotation",
+    "btn_scale_x": "Flip horizontal",
+    "btn_scale_y": "Flip vertical",
+    "btn_zoom_in": "Zoom in",
+    "btn_zoom_out": "Zoom out",
+    "preview": "Preview"
+  },
+  "tenantToggle": {
+    "placeholder": "Please select a tenant",
+    "switch": "Switch to tenant: ",
+    "reset": "Reset to default tenant"
+  },
+  "envSwitch": {
+    "toProd": "Enter Production",
+    "toSandbox": "Enter Sandbox"
+  },
+  "merchantToggle": {
+    "placeholder": "Please select a merchant",
+    "switch": "Switch to merchant: "
+  },
+  "tenantOrMerchantChange": {
+    "reload": "Refresh page",
+    "tip": "The tenant/merchant has been switched, please refresh the page."
+  },
+  "loginyet": "There is already a new login, please refresh the page",
+  "notice": {
+    "title": "Notice",
+    "received": "You have received a new message"
+  },
+  "upload": {
+    "save": "Save",
+    "upload": "Upload",
+    "imgUpload": "ImageUpload",
+    "uploaded": "Uploaded",
+    "operating": "Operating",
+    "del": "Delete",
+    "download": "download",
+    "saveWarn": "Please wait for the file to upload and save!",
+    "saveError": "There is no file successfully uploaded and cannot be saved!",
+    "preview": "Preview",
+    "choose": "Select the file",
+    "accept": "Support {0} format",
+    "acceptUpload": "Only upload files in {0} format",
+    "maxSize": "A single file does not exceed {0}MB ",
+    "maxSizeMultiple": "Only upload files up to {0}MB!",
+    "maxNumber": "Only upload up to {0} files",
+    "legend": "Legend",
+    "fileName": "File name",
+    "fileSize": "File size",
+    "fileStatue": "File status",
+    "pending": "Pending",
+    "startUpload": "Start upload",
+    "uploadSuccess": "Upload successfully",
+    "uploadError": "Upload failed",
+    "uploading": "Uploading",
+    "uploadWait": "Please wait for the file upload to finish",
+    "reUploadFailed": "Re-upload failed files",
+    "uploadHelpMessage": "Please upload a file in {ext} format that does not exceed {size} .",
+    "unknownFileType": "Unknown file type, unable to upload",
+    "confirmDelete": "Confirm file deletion {0}?",
+    "clickOrDrag": "Click or drag file to this area to upload"
+  },
+  "event": {
+    "title": "Event Details",
+    "httpMethod": "HTTP Method",
+    "httpCode": "HTTP Code",
+    "requestUrl": "Request URL",
+    "createTime": "Create Time",
+    "opName": "Operator Id",
+    "ipAddress": "IP Address",
+    "userAgent": "User Agent",
+    "requestParam": "Request Param",
+    "responseBody": "Response Body"
+  },
+  "confirm": {
+    "quit": "Confirm exit",
+    "quitContent": "You have made some changes, and if you leave without saving, the changes will be lost."
+  },
+  "filter": {
+    "title": "Filter By {0}",
+    "uploadHelpMessage": "Please upload a file in {ext} format that does not exceed {size} .",
+    "unknownFileType": "Unknown file type, unable to upload",
+    "confirmDelete": "Confirm file deletion {0}?",
+    "clickOrDrag": "Click or drag file to this area to upload"
+  },
+  "migrationStripe": "Migrated from Stripe",
+  "localTimeTooltip": {
+    "title": "Time conversion",
+    "merchant": "Merchant",
+    "device": "Device"
+  }
+}

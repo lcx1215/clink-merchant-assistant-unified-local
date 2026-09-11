@@ -1,0 +1,92 @@
+{
+  "howTo": "如何获取 {channel} 的{action}？",
+  "adyen": {
+    "title": "如何获取 Adyen API 密钥？",
+    "description": "按以下步骤为您的Adyen账户创建管理员API密钥。",
+    "roleRequirement": "要生成API密钥，您必须拥有以下任一 user roles：",
+    "roles": {
+      "merchantAdmin": "商户管理员角色",
+      "manageCredentials": "管理API凭据权限"
+    },
+    "stepsIntro": "生成API密钥的步骤：",
+    "steps": {
+      "1": "登录您的Customer Area。",
+      "2": "前往 开发者 > API凭据，然后为您的集成选择相应的API凭据用户名，例如 ws{'@'}Company.[您的公司账户]。",
+      "3": "在 服务器设置 > 身份验证 下，选择 API密钥 选项卡。",
+      "4": "选择 生成API密钥。",
+      "5": "选择复制图标 ，并将您的API密钥安全地存储到您的系统中。",
+      "6": "选择 保存更改。"
+    },
+    "note": "当您切换到生产环境时，必须在您的live Customer Area中生成新的API密钥。"
+  },
+  "adyenMerchantAccount": {
+    "description": "按以下步骤为您的Adyen账户找到Merchant Account。",
+    "steps": {
+      "1": "登录Customer Area",
+      "2": "点击左上角，您可以看到下拉出来的账户都是您可用的Merchant Account，如图中的NewcastleECOM"
+    }
+  },
+  "adyenUrlPrefix": {
+    "description": "生产环境URL前缀是一个由随机十六进制编码部分和您的公司名称组成的字符串。",
+    "steps": {
+      "1": "获取您的URL前缀：请登录您的live Customer Area。",
+      "2": "操作路径：前往 Developers > API URLs > Prefix."
+    }
+  },
+  "airwallexApiKey": {
+    "description": "按以下步骤为您的Airwallex账户创建管理员API密钥。",
+    "steps": {
+      "1": "登录Airwallex web app ，选择 设置 > 开发者 > API密钥。",
+      "2": "点击相应组织或账户旁边的 \"生成\" 按钮，为该组织或账户创建管理员密钥。",
+      "3": "根据提示输入您的登录密码。",
+      "4": "复制生成的API密钥，并将其安全地存储在密码管理器或密钥存储库中。此密钥将无法在网页应用中再次查看。",
+      "5": "创建管理员API密钥。"
+    }
+  },
+  "airwallexClientId": {
+    "description": "按以下步骤为您的Airwallex账户创建管理员API密钥。",
+    "steps": {
+      "1": "登录Airwallex web app ，选择 设置 > 开发者 > API密钥。",
+      "2": "如果您已生成API密钥，应该能在下面的表格中看到您的Client Id。"
+    }
+  },
+  "checkoutApiKey": {
+    "description": "按以下步骤为您的Checkout账户创建API密钥。",
+    "roleRequirement": "要在控制台中管理您的密钥，您需要拥有以下任一 user roles：",
+    "roles": {
+      "admin": "管理员",
+      "developer": "开发者",
+      "custom": "具有 创建新密钥 或 查看密钥列表 权限的自定义角色"
+    },
+    "note": "只有拥有 账户所有者 角色的用户才能编辑或删除现有密钥。",
+    "steps": {
+      "1": "登录 Dashboard。",
+      "2": "在顶部导航栏中选择 开发者 图标，然后打开 密钥 选项卡。"
+    },
+    "actionsIntro": "在此页面，您可以：",
+    "actions": {
+      "view": "查看您账户的所有密钥。",
+      "create": "创建新密钥。",
+      "edit": "编辑或删除现有密钥。"
+    }
+  },
+  "checkoutChannelId": {
+    "description": "要在管理控制台中找到 processing_channel_id，请按以下步骤操作：",
+    "steps": {
+      "1": "登录Dashboard.。",
+      "2": "在顶部导航栏中选择 开发者 图标，然后打开 密钥 标签页。您可以创建新密钥或编辑现有密钥。",
+      "3": "选择一个密钥，即可查看与其关联的处理渠道列表及其对应的ID。处理渠道ID的前缀为 pc_。"
+    }
+  },
+  "checkoutClientId": {
+    "description": "请按以下步骤查找您的 Checkout 账户的 Client ID。",
+    "roleRequirement": "您可以在控制台中查看您的客户端ID，前提是您拥有账户所有者或管理员 user role。",
+    "stepsIntro": "查找您的客户端ID的操作步骤如下：",
+    "steps": {
+      "1": "登录 Dashboard。",
+      "2": "在顶部导航栏中选择 设置 图标，然后打开 账户结构 选项卡。",
+      "3": "客户端ID将显示在该选项卡的右上角。"
+    },
+    "note": "您的生产环境和沙盒环境拥有不同的 client_id 值。如果您不确定任一环境的客户端ID，请联系您的客户经理或request support。"
+  }
+}

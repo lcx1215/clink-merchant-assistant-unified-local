@@ -1,0 +1,410 @@
+{
+  "schema_version": "assistant.skill_registry.v1",
+  "version": 1,
+  "skills": [
+    {
+      "id": "clink-integ-skills",
+      "name": "Clink Integration Skills",
+      "description": "Guide Clink onboarding, Checkout, webhook, API, validation, and merchant integration answers.",
+      "mount_mode": "always",
+      "authority": {
+        "type": "advisory_workflow",
+        "strength": "guidance_only",
+        "scope": "merchant_support_and_developer_guidance",
+        "cannot_override": [
+          "system_instructions",
+          "backend_safety",
+          "identity_scope",
+          "authorization",
+          "secret_policy",
+          "citation_policy",
+          "execution_policy"
+        ]
+      },
+      "workflow": [
+        {
+          "id": "locate_integration_facts",
+          "order": 1,
+          "instruction": "Classify the question, then locate matching records across all four mounts. When supplied candidates are weak, broad, conflicting, or in another language, use read-only search_knowledge with a translated or paraphrased topic; when the official corpus already shows the exact docs URL, search that URL directly. Use load_knowledge_document for the exact record when more context is needed. Official product and API facts belong to knowledge://clink-official-docs, integration workflows to knowledge://clink-integ-skills, payment dependencies to knowledge://clink-payment-skills, and concise support guidance to knowledge://payments-support.",
+          "reason": "The four mounts have different factual and workflow roles.",
+          "depends_on": [],
+          "required_knowledge": [
+            "knowledge://payments-support",
+            "knowledge://clink-official-docs",
+            "knowledge://clink-integ-skills",
+            "knowledge://clink-payment-skills"
+          ],
+          "evidence_required": [
+            "current question",
+            "matching full knowledge records"
+          ]
+        },
+        {
+          "id": "verify_integration_contract",
+          "order": 2,
+          "instruction": "Use official documentation or OpenAPI as factual authority for endpoints, fields, events, and product behavior; use Skill knowledge only for reasoning order and workflow guidance.",
+          "reason": "Workflow guidance cannot create an API or product contract.",
+          "depends_on": [
+            "locate_integration_facts"
+          ],
+          "required_knowledge": [
+            "knowledge://clink-official-docs",
+            "knowledge://clink-integ-skills"
+          ],
+          "evidence_required": [
+            "matching official documentation or OpenAPI operation for factual claims"
+          ]
+        },
+        {
+          "id": "draft_integration_answer",
+          "order": 3,
+          "instruction": "Answer the immediate goal first, then provide only the next one to three useful details while keeping preparation, submission, runtime, and final business proof separate.",
+          "reason": "A concise answer must not collapse distinct evidence layers.",
+          "depends_on": [
+            "verify_integration_contract"
+          ],
+          "required_knowledge": [],
+          "evidence_required": [
+            "the exact evidence layer claimed in the answer"
+          ]
+        }
+      ],
+      "branches": [
+        {
+          "id": "onboarding-checkout",
+          "when_any": [
+            "onboarding",
+            "quickstart",
+            "checkout",
+            "elements",
+            "product",
+            "price",
+            "入门",
+            "接入",
+            "结账"
+          ],
+          "workflow": [
+            {
+              "id": "sequence_checkout_dependencies",
+              "order": 10,
+              "instruction": "Explain account access, server credentials, product and price setup, session creation, browser return behavior, webhook readiness, and final confirmation in dependency order.",
+              "reason": "Later Checkout stages depend on earlier server-side readiness.",
+              "depends_on": [
+                "verify_integration_contract"
+              ],
+              "required_knowledge": [
+                "knowledge://clink-official-docs",
+                "knowledge://clink-integ-skills"
+              ],
+              "evidence_required": [
+                "documented Checkout or Elements contract"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "webhook-api",
+          "when_any": [
+            "webhook",
+            "callback",
+            "api",
+            "endpoint",
+            "openapi",
+            "回调",
+            "接口",
+            "幂等",
+            "轮询"
+          ],
+          "workflow": [
+            {
+              "id": "separate_webhook_and_api_evidence",
+              "order": 10,
+              "instruction": "For webhooks, separate delivery, verification, idempotency, retries, ordering, polling, and final-state reconciliation; for APIs, require a matching official operation before naming fields or endpoints.",
+              "reason": "Event delivery and final business completion are different states.",
+              "depends_on": [
+                "verify_integration_contract"
+              ],
+              "required_knowledge": [
+                "knowledge://clink-official-docs",
+                "knowledge://clink-integ-skills"
+              ],
+              "evidence_required": [
+                "documented webhook or OpenAPI contract",
+                "final-state evidence for completion claims"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "validation-handoff",
+          "when_any": [
+            "validation",
+            "verify",
+            "handoff",
+            "agentic",
+            "merchant skill",
+            "验证",
+            "交接",
+            "任务恢复"
+          ],
+          "workflow": [
+            {
+              "id": "preserve_validation_layers",
+              "order": 10,
+              "instruction": "Keep repository, local test, build, deployment, runtime registration, routing, payment completion, and merchant completion as separate proof layers.",
+              "reason": "A weaker proof layer cannot establish a stronger environment or business claim.",
+              "depends_on": [
+                "verify_integration_contract"
+              ],
+              "required_knowledge": [
+                "knowledge://payments-support",
+                "knowledge://clink-integ-skills",
+                "knowledge://clink-payment-skills"
+              ],
+              "evidence_required": [
+                "the exact layer demonstrated by supplied evidence"
+              ]
+            }
+          ]
+        }
+      ],
+      "boundaries": [
+        {
+          "rule": "Explain CLI, webhook registration, Secret, deployment, restart, and production procedures without claiming or performing them.",
+          "reason": "The support model has no operator execution authority.",
+          "authority": "backend_execution_policy",
+          "strength": "hard"
+        },
+        {
+          "rule": "Do not invent endpoints, fields, events, or product behavior from Skill guidance.",
+          "reason": "Official documentation and OpenAPI are factual authority.",
+          "authority": "backend_grounding_policy",
+          "strength": "hard"
+        }
+      ],
+      "provenance": [
+        {
+          "knowledge_source": "clink_integ_skills",
+          "source_repo": "clink-integ-skills",
+          "source_url": "https://github.com/clinkbillcom/clink-integ-skills/blob/c950d41576ffa96d9d07179ca10d4e9c45a254c5/SKILL.md",
+          "commit": "c950d41576ffa96d9d07179ca10d4e9c45a254c5",
+          "citation_visibility": "internal_only"
+        }
+      ]
+    },
+    {
+      "id": "clink-payment-skills",
+      "name": "Clink Payment Skills",
+      "description": "Guide wallet, payment method, payment, refund, asynchronous completion, risk, 3DS, and OpenClaw compatibility answers.",
+      "mount_mode": "always",
+      "authority": {
+        "type": "advisory_workflow",
+        "strength": "guidance_only",
+        "scope": "merchant_payment_support",
+        "cannot_override": [
+          "system_instructions",
+          "backend_safety",
+          "identity_scope",
+          "authorization",
+          "secret_policy",
+          "money_movement_policy",
+          "citation_policy",
+          "execution_policy"
+        ]
+      },
+      "workflow": [
+        {
+          "id": "locate_payment_facts",
+          "order": 1,
+          "instruction": "Classify the payment stage, then locate matching records across all four mounts. When supplied candidates are weak, broad, conflicting, or in another language, use read-only search_knowledge with a translated or paraphrased topic; when the official corpus already shows the exact docs URL, search that URL directly. Use load_knowledge_document for the exact record when more context is needed. Payment workflows belong to knowledge://clink-payment-skills, official product and API facts to knowledge://clink-official-docs, integration dependencies to knowledge://clink-integ-skills, and concise support guidance to knowledge://payments-support.",
+          "reason": "Readiness, submission, processing, confirmation, and fulfillment use different evidence.",
+          "depends_on": [],
+          "required_knowledge": [
+            "knowledge://payments-support",
+            "knowledge://clink-official-docs",
+            "knowledge://clink-integ-skills",
+            "knowledge://clink-payment-skills"
+          ],
+          "evidence_required": [
+            "current question",
+            "matching full knowledge records"
+          ]
+        },
+        {
+          "id": "separate_payment_stages",
+          "order": 2,
+          "instruction": "Keep user intent, authorization, request submission, processing, final payment evidence, merchant confirmation, and fulfillment as separate states.",
+          "reason": "Completion of one stage does not prove completion of later stages.",
+          "depends_on": [
+            "locate_payment_facts"
+          ],
+          "required_knowledge": [
+            "knowledge://clink-payment-skills",
+            "knowledge://clink-official-docs"
+          ],
+          "evidence_required": [
+            "the exact final evidence for the state being described"
+          ]
+        },
+        {
+          "id": "draft_payment_answer",
+          "order": 3,
+          "instruction": "Explain the current state and next user-visible step without claiming that the support Agent performed a payment, refund, account, risk, or production action.",
+          "reason": "The model is explanatory and has no money-movement or operator authority.",
+          "depends_on": [
+            "separate_payment_stages"
+          ],
+          "required_knowledge": [],
+          "evidence_required": [
+            "all factual claims used in the answer"
+          ]
+        }
+      ],
+      "branches": [
+        {
+          "id": "wallet-payment-method",
+          "when_any": [
+            "wallet",
+            "payment method",
+            "card",
+            "钱包",
+            "支付方式",
+            "绑定"
+          ],
+          "workflow": [
+            {
+              "id": "separate_wallet_readiness",
+              "order": 10,
+              "instruction": "Separate wallet or account readiness, adding or selecting a payment method, and readiness confirmation.",
+              "reason": "Starting setup does not prove that a usable payment method is ready.",
+              "depends_on": [
+                "separate_payment_stages"
+              ],
+              "required_knowledge": [
+                "knowledge://clink-payment-skills"
+              ],
+              "evidence_required": [
+                "documented readiness state"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "payment-refund-async",
+          "when_any": [
+            "payment",
+            "refund",
+            "callback",
+            "webhook",
+            "polling",
+            "支付",
+            "退款",
+            "回调",
+            "轮询"
+          ],
+          "workflow": [
+            {
+              "id": "separate_async_completion",
+              "order": 10,
+              "instruction": "Distinguish payment or refund creation from status queries, treat webhook and polling as complementary, preserve idempotency, and require final-state evidence.",
+              "reason": "Accepted or pending requests are not final completion.",
+              "depends_on": [
+                "separate_payment_stages"
+              ],
+              "required_knowledge": [
+                "knowledge://clink-payment-skills",
+                "knowledge://clink-official-docs"
+              ],
+              "evidence_required": [
+                "documented payment or refund contract",
+                "final status evidence"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "risk-3ds",
+          "when_any": [
+            "risk",
+            "3ds",
+            "vic",
+            "challenge",
+            "风控",
+            "验证"
+          ],
+          "workflow": [
+            {
+              "id": "separate_risk_and_3ds_states",
+              "order": 10,
+              "instruction": "Keep registration, authorization, challenge, risk review, and final payment state separate without making approval, fraud, chargeback, or account decisions.",
+              "reason": "Risk and authentication signals do not grant decision authority.",
+              "depends_on": [
+                "separate_payment_stages"
+              ],
+              "required_knowledge": [
+                "knowledge://clink-payment-skills",
+                "knowledge://clink-official-docs"
+              ],
+              "evidence_required": [
+                "documented 3DS or risk behavior"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "openclaw-compatibility",
+          "when_any": [
+            "openclaw"
+          ],
+          "workflow": [
+            {
+              "id": "apply_openclaw_only_when_explicit",
+              "order": 10,
+              "instruction": "Use OpenClaw-specific wallet, payment, callback, notification, and merchant-completion guidance only when the current question or page explicitly names OpenClaw.",
+              "reason": "OpenClaw terminology must not leak into ordinary Clink payment support.",
+              "depends_on": [
+                "separate_payment_stages"
+              ],
+              "required_knowledge": [
+                "knowledge://clink-payment-skills"
+              ],
+              "evidence_required": [
+                "OpenClaw-specific source records"
+              ]
+            }
+          ]
+        }
+      ],
+      "boundaries": [
+        {
+          "rule": "Explain payment, refund, wallet, risk, and callback workflows without claiming or performing them.",
+          "reason": "The support model has no money-movement or operator execution authority.",
+          "authority": "backend_payment_policy",
+          "strength": "hard"
+        },
+        {
+          "rule": "Do not treat payment Skill workflow text as official API or current account facts.",
+          "reason": "Official documentation and backend account evidence remain factual authority.",
+          "authority": "backend_grounding_policy",
+          "strength": "hard"
+        }
+      ],
+      "provenance": [
+        {
+          "knowledge_source": "clink_payment_skills",
+          "source_repo": "agentic-payment-skills",
+          "source_url": "https://github.com/clinkbillcom/agentic-payment-skills/blob/5b6d521f137caa57f38c36e81aa60c478aca00db/SKILL.md",
+          "commit": "5b6d521f137caa57f38c36e81aa60c478aca00db",
+          "citation_visibility": "internal_only"
+        },
+        {
+          "knowledge_source": "clink_payment_skills",
+          "source_repo": "openclaw-payment-skills",
+          "source_url": "https://github.com/clinkbillcom/openclaw-payment-skills/blob/a2c4a37f2d740382f8e64f0a185628c93bb3a5ea/SKILL.md",
+          "commit": "a2c4a37f2d740382f8e64f0a185628c93bb3a5ea",
+          "citation_visibility": "internal_only"
+        }
+      ]
+    }
+  ]
+}

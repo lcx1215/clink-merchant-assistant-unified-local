@@ -1,0 +1,1760 @@
+import http from 'node:http';
+import path from 'node:path';
+import { pathToFileURL, URL } from 'node:url';
+import { loadConfig } from './config.mjs';
+import { createOrchestrator } from './agent/orchestrator.mjs';
+import {
+  assertAssistantRequestEnvelope,
+  stripBrowserIdentityFields
+} from './agent/assistantFlow.mjs';
+import { localizedText } from './agent/language.mjs';
+import { createDefaultRuntime } from './runtime/defaultRuntime.mjs';
+import { createEventLoopMonitor } from './runtime/eventLoopMonitor.mjs';
+import { createNacosRegistrar } from './runtime/nacosRegistration.mjs';
+import {
+  authErrorResponse,
+  verifyCustomerSupportAgentGatewayAuth
+} from './security/gatewayAuth.mjs';
+import {
+  createCompanyIdentityResolver,
+  isCompanyIdentityBaseUrl
+} from './security/companyIdentityResolver.mjs';
+import { createCompanyFeatureAccessResolver } from './security/companyFeatureAccessResolver.mjs';
+import {
+  createLocalDemoFeatureAccessResolver,
+  createLocalDemoGatewayAuth,
+  createLocalDemoIdentityResolver
+} from './security/localDemoAuth.mjs';
+import {
+  hasCompleteIdentityScope,
+  normalizeIdentityScope
+} from './security/identityScope.mjs';
+import { normalizePublicClinkDocsUrl } from './agent/publicSources.mjs';
+import {
+  advanceRunContext,
+  assertRunIoBudget,
+  createRunContext,
+  logRunContextStep,
+  recordRunIo
+} from './agent/runContext.mjs';
+import { createWorkflowIoTracker } from './agent/workflowIo.mjs';
+import { createRequestAbortContext } from './http/requestAbort.mjs';
+import { createSseWriter } from './http/sseWriter.mjs';
+import {
+  abortReason,
+  isRequestAbort,
+  withOptionalAbortSignal
+} from './shared/abort.mjs';
+
+const COMPANY_GATEWAY_PREFIX = '/prod-api/customer-support-agent';
+const CLINK_DOCS_HOME_SOURCE = Object.freeze({
+  id: 'clink-documentation',
+  title: 'Clink Documentation',
+  label: 'Clink Docs',
+  kind: 'docs',
+  url: 'https://docs.clinkbill.com'
+});
+const SERVICE_NAME = 'customer-support-agent-gateway';
+const STREAM_REPLY_BOUNDARY = /[\n。！？!?；;，,、：:]/u;
+
+export function createGatewayServer(options = {}) {
+  const config = options.config || loadConfig();
+  const runtime = options.runtime || createDefaultRuntime(config);
+  const orchestrator = options.orchestrator || createOrchestrator(config, runtime);
+  const runLogger = typeof options.runLogger === 'function'
+    ? options.runLogger
+    : (line) => console.log(line);
+  const eventLoopMonitor = options.eventLoopMonitor || createEventLoopMonitor({
+    enabled: config.workflowEnhancements?.eventLoopMetricsEnabled,
+    logger: runLogger
+  });
+  const recordSseBackpressure = () => eventLoopMonitor.recordBackpressure?.();
+
+  const runStoreReady = configureRuntimeRunStore({ config, options, runtime });
+  const knowledgeReady = configureKnowledgeReadiness(runtime);
+  const modelReady = configureModelReadiness(runtime);
+  const runtimeReady = configureRuntimeReadiness({
+    config,
+    runStoreReady,
+    knowledgeReady,
+    modelReady
+  });
+  const gatewayAuthVerifier = options.gatewayAuthVerifier
+    || (config.localDemo?.enabled
+      ? createLocalDemoGatewayAuth(config)
+      : verifyCustomerSupportAgentGatewayAuth);
+  const identityResolver = options.identityResolver
+    || options.companyIdentityResolver
+    || (config.localDemo?.enabled
+      ? createLocalDemoIdentityResolver(config)
+      : createConfiguredCompanyIdentityResolver(config));
+  const featureAccessResolver = options.featureAccessResolver
+    || options.companyFeatureAccessResolver
+    || (config.localDemo?.enabled
+      ? createLocalDemoFeatureAccessResolver(config)
+      : createConfiguredCompanyFeatureAccessResolver(config));
+  let startupModelReadiness = Promise.resolve();
+  const requestReady = async () => {
+    assertRuntimeConfigReady(config);
+    await runStoreReady();
+    await knowledgeReady();
+    await startupModelReadiness;
+    if (typeof identityResolver !== 'function') {
+      throw runtimeConfigError('identity_resolver_not_configured');
+    }
+  };
+  const serviceReady = async () => {
+    await runtimeReady();
+    if (typeof identityResolver !== 'function') {
+      throw runtimeConfigError('identity_resolver_not_configured');
+    }
+  };
+  let serviceDiscoveryReady = async () => {};
+  const applicationReady = async () => {
+    await serviceReady();
+    await serviceDiscoveryReady();
+  };
+
+  const server = http.createServer(async (req, res) => {
+    let requestAbort = createRequestAbortContext();
+    let requestActivity = null;
+    let requestId = '';
+    let workflowIo = null;
+    try {
+      const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      const route = resolveRoute(url.pathname);
+      const tracksRunContext = ['/assistant/query', '/assistant/query-stream'].includes(route.path);
+      requestActivity = eventLoopMonitor.trackRequest?.({
+        sse: req.method === 'POST'
+          && route.companyGateway
+          && route.path === '/assistant/query-stream'
+      });
+      requestAbort = createRequestAbortContext({
+        enabled: tracksRunContext && config.workflowEnhancements?.requestAbortEnabled,
+        req,
+        res,
+        onAbort(reason) {
+          eventLoopMonitor.recordCancellation?.();
+          runLogger(JSON.stringify({
+            event: 'assistant_request_cancelled',
+            request_id: requestId,
+            reason: String(reason?.code || 'client_disconnected')
+          }));
+        }
+      });
+
+      if (req.method === 'GET' && ['/health', '/healthz'].includes(route.path)) {
+        try {
+          await applicationReady();
+        } catch (error) {
+          return sendJson(res, 503, {
+            ok: false,
+            service: SERVICE_NAME,
+            error: publicErrorCode(error, 503)
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          service: SERVICE_NAME,
+          engine: config.agentEngine,
+          api_version: 'v1'
+        });
+      }
+
+      if (
+        req.method === 'GET'
+        && ['/livez', '/startupz', '/actuator/health/liveness'].includes(route.path)
+      ) {
+        return sendJson(res, 200, {
+          status: 'UP',
+          service: SERVICE_NAME
+        });
+      }
+
+      if (
+        req.method === 'GET'
+        && ['/readyz', '/actuator/health', '/actuator/health/readiness'].includes(route.path)
+      ) {
+        try {
+          await applicationReady();
+        } catch {
+          return sendJson(res, 503, {
+            status: 'DOWN',
+            service: SERVICE_NAME
+          });
+        }
+        return sendJson(res, 200, {
+          status: 'UP',
+          service: SERVICE_NAME
+        });
+      }
+
+      if (req.method === 'GET' && route.path === '/favicon.ico') {
+        return sendText(res, 204, '', 'image/x-icon');
+      }
+
+      if (
+        config.localDemo?.enabled
+        && req.method === 'GET'
+        && url.pathname === '/platform/customer-support-agent/enabled'
+      ) {
+        return sendJson(res, 200, { enabled: true, source: 'local-demo' });
+      }
+
+      if (!route.companyGateway || !isAllowedCompanyGatewayRoute(req.method, route.path)) {
+        return sendJson(res, 404, {
+          ok: false,
+          error: 'not_found'
+        });
+      }
+
+      if (req.method === 'GET' && isConversationHistoryRoute(route.path)) {
+        const auth = await gatewayAuthVerifier(withOptionalAbortSignal({
+          headers: req.headers,
+          featureAccessResolver,
+          identityResolver
+        }, requestAbort.signal));
+        if (!auth.ok) {
+          return sendJson(res, auth.statusCode || 401, authErrorResponse(auth));
+        }
+        if (!hasCompleteIdentityScope(auth.authContext)) {
+          return sendJson(res, 401, authErrorResponse({
+            reason: 'identity_rejected',
+            message: 'Company identity was rejected.'
+          }));
+        }
+
+        if (route.path === '/assistant/conversations') {
+          const conversations = await runtime.conversations.list({
+            limit: url.searchParams.get('limit') || undefined,
+            cursor: url.searchParams.get('cursor') || '',
+            q: url.searchParams.get('q') || '',
+            exact_identity_scope: true,
+            auth_context: auth.authContext
+          });
+          if (!Array.isArray(conversations?.conversations)) {
+            throw runtimeConfigError('conversation_history_unavailable');
+          }
+          return sendJson(res, 200, publicConversationListProjection(conversations));
+        }
+
+        const conversation = await runtime.conversations.get({
+          conversation_id: route.path.slice('/assistant/conversations/'.length),
+          exact_identity_scope: true,
+          auth_context: auth.authContext
+        });
+        if (!Array.isArray(conversation?.turns)) {
+          throw runtimeConfigError('conversation_history_unavailable');
+        }
+        if (conversation.turns.length === 0) {
+          return sendJson(res, 404, {
+            ok: false,
+            error: 'not_found'
+          });
+        }
+        return sendJson(res, 200, publicConversationDetailProjection(conversation));
+      }
+
+      const { json } = await readJson(req, config.http);
+      const requestInput = assertAssistantRequestEnvelope(
+        stripBrowserIdentityFields(json),
+        { requireMessage: route.path !== '/assistant/context-cards' }
+      );
+      requestId = String(requestInput.request_id || '');
+      workflowIo = tracksRunContext
+        ? createWorkflowIoTracker({
+            runContext: createRunContext({
+              requestId: requestInput.request_id,
+              ioDetailEnabled: config.workflowEnhancements?.ioDetailEnabled
+            }),
+            ioLogger: runLogger,
+            onStep(context, status) {
+              emitRunStep(context, runLogger, status);
+            }
+          })
+        : null;
+      workflowIo?.emitStep();
+      let runContext = workflowIo?.current() || null;
+      const auth = workflowIo
+        ? await workflowIo.run('gateway_auth', () => gatewayAuthVerifier(withOptionalAbortSignal({
+            headers: req.headers,
+            featureAccessResolver,
+            identityResolver
+          }, requestAbort.signal)), {
+            statusForResult: result => result.ok ? 'ok' : 'error',
+            reasonForResult: result => result.reason || ''
+          })
+        : await gatewayAuthVerifier(withOptionalAbortSignal({
+            headers: req.headers,
+            featureAccessResolver,
+            identityResolver
+          }, requestAbort.signal));
+      if (!auth.ok) {
+        return sendWorkflowJson(res, auth.statusCode || 401, authErrorResponse(auth), workflowIo);
+      }
+      if (workflowIo) {
+        workflowIo.advance('authorized');
+        runContext = workflowIo.current();
+      }
+
+      try {
+        if (workflowIo) {
+          await workflowIo.run('request_readiness', requestReady);
+        } else {
+          await requestReady();
+        }
+      } catch (error) {
+        return sendWorkflowJson(res, 503, {
+          ok: false,
+          service: SERVICE_NAME,
+          error: publicErrorCode(error, 503)
+        }, workflowIo);
+      }
+
+      const gatewayAuthContext = auth.authContext || null;
+      if (req.method === 'POST' && route.path === '/assistant/query') {
+        const input = withGatewayAuthContext(
+          requestInput,
+          gatewayAuthContext
+        );
+        const endpoint = '/prod-api/customer-support-agent/v1/assistant/query';
+        const reservation = await workflowIo.run(
+          'interaction_reservation',
+          () => reserveAssistantInteraction(runtime, { endpoint, input })
+        );
+        workflowIo.count('interaction_reservations');
+        workflowIo.advance('reserved');
+        runContext = workflowIo.current();
+        if (reservation?.replay === true) {
+          completeReplayRunContext(runContext, runLogger);
+          return sendWorkflowJson(
+            res,
+            Number(reservation.http_status) || 200,
+            reservation.response || {},
+            workflowIo
+          );
+        }
+        if (reservation?.in_progress === true) {
+          throw interactionInProgressError();
+        }
+        let answer;
+        try {
+          answer = await orchestrator.askAssistant(input, withOptionalAbortSignal({
+            runContext,
+            workflowIo,
+            onRunStep(context) {
+              emitRunStep(context, runLogger);
+            }
+          }, requestAbort.signal));
+          answer = prepareAnswerForCompletion(answer, {
+            runContext,
+            runLogger,
+            config
+          });
+          workflowIo.replace(answer.run_context);
+          if (requestAbort.signal?.aborted) {
+            throw abortReason(requestAbort.signal);
+          }
+        } catch (error) {
+          if (isRequestAbort(error, requestAbort.signal)) {
+            if (error?.runContext) workflowIo.replace(error.runContext);
+            await releaseAssistantInteractionWithIo(
+              runtime,
+              reservation,
+              workflowIo
+            ).catch(() => null);
+            return null;
+          }
+          await workflowIo.run(
+            'interaction_commit',
+            () => recordAssistantFailureInteraction(runtime, {
+              endpoint,
+              input,
+              reservation,
+              error,
+              runContext: error?.runContext || runContext,
+              runLogger,
+              config
+            })
+          );
+          throw error;
+        }
+        await workflowIo.run('interaction_commit', () => recordAssistantInteraction(runtime, {
+            endpoint,
+            input,
+            answer,
+            reservation
+          }));
+        answer = {
+          ...answer,
+          run_context: workflowIo.current()
+        };
+        const completedAnswer = completeAnswerRunContext(answer, {
+          config,
+          runLogger
+        });
+        workflowIo.replace(completedAnswer.run_context);
+        return sendWorkflowJson(res, 200, publicAnswerProjection(completedAnswer), workflowIo);
+      }
+
+      if (req.method === 'POST' && route.path === '/assistant/query-stream') {
+        const endpoint = '/prod-api/customer-support-agent/v1/assistant/query-stream';
+        const input = withGatewayAuthContext(
+          requestInput,
+          gatewayAuthContext
+        );
+        const reservation = await workflowIo.run(
+          'interaction_reservation',
+          () => reserveAssistantInteraction(runtime, { endpoint, input })
+        );
+        workflowIo.count('interaction_reservations');
+        workflowIo.advance('reserved');
+        runContext = workflowIo.current();
+        if (reservation?.replay === true) {
+          completeReplayRunContext(runContext, runLogger);
+          return await sendAssistantReplayStream({
+            res,
+            answer: reservation.response || {},
+            backpressureEnabled: config.workflowEnhancements?.sseBackpressureEnabled,
+            config,
+            onBackpressure: recordSseBackpressure,
+            signal: requestAbort.signal,
+            workflowIo
+          });
+        }
+        if (reservation?.in_progress === true) {
+          throw interactionInProgressError();
+        }
+        return await sendAssistantQueryStream({
+          res,
+          orchestrator,
+          runtime,
+          input,
+          reservation,
+          runContext,
+          runLogger,
+          config,
+          onBackpressure: recordSseBackpressure,
+          workflowIo,
+          signal: requestAbort.signal
+        });
+      }
+
+      if (req.method === 'POST' && route.path === '/assistant/context-cards') {
+        const cards = await orchestrator.suggestContextCards(withGatewayAuthContext(
+          requestInput,
+          gatewayAuthContext
+        ));
+        return sendJson(res, 200, publicContextCardsProjection(cards));
+      }
+
+      return sendJson(res, 404, {
+        ok: false,
+        error: 'not_found'
+      });
+    } catch (error) {
+      if (isRequestAbort(error, requestAbort.signal)) return null;
+      const status = Number.isInteger(error.statusCode) ? error.statusCode : 500;
+      if (res.destroyed || res.writableEnded) return null;
+      return sendJson(res, status, {
+        ok: false,
+        error: publicErrorCode(error, status)
+      });
+    } finally {
+      requestAbort.close();
+      requestActivity?.close();
+    }
+  });
+  server.once('close', () => {
+    eventLoopMonitor.close?.();
+  });
+  server.modelReady = modelReady;
+  server.knowledgeReady = knowledgeReady;
+  server.runtimeReady = runtimeReady;
+  server.requestReady = requestReady;
+  server.serviceReady = serviceReady;
+  server.setStartupModelReadiness = (readiness) => {
+    startupModelReadiness = Promise.resolve(readiness).catch(() => null);
+  };
+  server.setServiceDiscoveryReady = (check) => {
+    serviceDiscoveryReady = typeof check === 'function' ? check : async () => {};
+  };
+  return server;
+}
+
+export function assertRuntimeConfigReady(config = {}) {
+  if (config.gatewayAuth?.production !== true) return;
+  const runtimeTable = String(
+    config.dynamoDb?.runtimeTable
+      || config.runStore?.dynamoDb?.runtimeTable
+      || ''
+  ).trim();
+
+  if (!runtimeTable) {
+    throw runtimeConfigError('dynamodb_runtime_table_not_configured');
+  }
+
+  const modelApiKey = String(config.llm?.apiKey || '').trim();
+  if (!modelApiKey) {
+    throw runtimeConfigError('model_api_key_not_configured');
+  }
+  if (!['default', 'messages'].includes(String(config.llm?.requestVariant || 'default'))) {
+    throw runtimeConfigError('model_request_variant_invalid');
+  }
+
+  const regionConfigured = Boolean(
+    config.dynamoDb?.regionConfigured
+      || config.runStore?.dynamoDb?.regionConfigured
+  );
+  if (!regionConfigured) {
+    throw runtimeConfigError('dynamodb_region_not_configured');
+  }
+}
+
+export function startGatewayServer(options = {}) {
+  const config = options.config || loadConfig();
+  const server = createGatewayServer({
+    ...options,
+    config
+  });
+  const logger = options.logger || console;
+  const nacosRegistrar = options.nacosRegistrar || createNacosRegistrar(config.nacos, {
+    clientFactory: options.nacosClientFactory,
+    healthCheck: server.serviceReady,
+    logger,
+    now: options.now
+  });
+  server.nacosRegistration = nacosRegistrar;
+  server.setServiceDiscoveryReady(() => nacosRegistrar.assertReady());
+  server.once('close', () => {
+    server.nacosRegistrationStop ||= nacosRegistrar.stop().catch(() => null);
+  });
+
+  if (options.installSignalHandlers === true) {
+    installGatewayShutdownHandlers({ server, logger, nacosRegistrar });
+  }
+
+  const startupModelReadiness = Promise.resolve()
+    .then(() => server.modelReady())
+    .catch((error) => {
+      logger.warn?.('gateway_startup_model_readiness_blocked', {
+        code: error?.code || 'model_provider_not_ready'
+      });
+      return null;
+    });
+  server.startupModelReadiness = startupModelReadiness;
+  server.setStartupModelReadiness(startupModelReadiness);
+  const startupKnowledgeReadiness = Promise.resolve()
+    .then(() => server.knowledgeReady());
+  startupKnowledgeReadiness
+    .then((result) => {
+      logger.info?.('gateway_startup_knowledge_ready', result);
+    })
+    .catch((error) => {
+      logger.warn?.('gateway_startup_knowledge_readiness_blocked', {
+        code: error?.code || 'knowledge_not_ready'
+      });
+    });
+  server.startupKnowledgeReadiness = startupKnowledgeReadiness;
+
+  server.listen(config.port, () => {
+    const address = server.address();
+    const listenedPort = address && typeof address === 'object' ? address.port : config.port;
+    if (typeof logger.log === 'function') {
+      logger.log(`${SERVICE_NAME} listening on :${listenedPort}`);
+    }
+    server.nacosRegistrationStart = Promise.all([
+      startupKnowledgeReadiness,
+      startupModelReadiness
+    ])
+      .then(() => nacosRegistrar.start({ port: listenedPort }))
+      .catch((error) => {
+        logger.warn?.('nacos_registration_blocked', {
+          code: error?.code || 'nacos_registration_error',
+          reason: error?.reason || 'unknown'
+        });
+        return null;
+      });
+  });
+  return server;
+}
+
+if (isMainModule()) {
+  startGatewayServer({ installSignalHandlers: true });
+}
+
+function installGatewayShutdownHandlers({ server, logger, nacosRegistrar }) {
+  let shuttingDown = false;
+  const handleSignal = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const exitCode = signal === 'SIGINT' ? 130 : 143;
+    const forceExit = setTimeout(() => process.exit(exitCode), 5_000);
+    if (typeof forceExit.unref === 'function') forceExit.unref();
+    server.nacosRegistrationStop = nacosRegistrar.stop();
+    server.nacosRegistrationStop.then(() => closeServer(server)).then(() => {
+      process.exit(exitCode);
+    }).catch((error) => {
+      if (typeof logger?.warn === 'function') {
+        logger.warn('gateway_shutdown_error', {
+          code: error?.code || 'shutdown_error'
+        });
+      }
+      process.exit(exitCode);
+    });
+  };
+  process.once('SIGTERM', handleSignal);
+  process.once('SIGINT', handleSignal);
+}
+
+function closeServer(server) {
+  if (!server.listening) return Promise.resolve();
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+  });
+}
+
+function configureRuntimeRunStore({ config, options, runtime }) {
+  if (options.configureRunStore === false) {
+    return async () => {};
+  }
+
+  const configure = runtime.runs?.configure;
+  let configured = typeof configure !== 'function';
+  let configurePromise = null;
+
+  return async () => {
+    if (!configured) {
+      if (!configurePromise) {
+        configurePromise = Promise.resolve()
+          .then(() => configure.call(runtime.runs, config.runStore))
+          .then((result) => {
+            configured = true;
+            return result;
+          })
+          .finally(() => {
+            configurePromise = null;
+          });
+      }
+      await configurePromise;
+    }
+    if (typeof runtime.runs?.ready === 'function') {
+      await runtime.runs.ready();
+    }
+  };
+}
+
+function configureRuntimeReadiness({
+  config,
+  runStoreReady,
+  knowledgeReady,
+  modelReady
+} = {}) {
+  return async () => {
+    assertRuntimeConfigReady(config);
+    await runStoreReady();
+    await knowledgeReady();
+    await modelReady();
+  };
+}
+
+function configureKnowledgeReadiness(runtime = {}) {
+  let readinessPromise = null;
+
+  return async () => {
+    if (typeof runtime?.knowledge?.warmup !== 'function') {
+      return { ok: true, skipped: true };
+    }
+    if (!readinessPromise) {
+      readinessPromise = Promise.resolve()
+        .then(() => runtime.knowledge.warmup());
+    }
+    return readinessPromise;
+  };
+}
+
+function configureModelReadiness(runtime = {}) {
+  let readinessPromise = null;
+
+  return async () => {
+    if (typeof runtime?.model?.ready !== 'function') {
+      return { ok: true, skipped: true };
+    }
+    if (!readinessPromise) {
+      readinessPromise = Promise.resolve()
+        .then(() => runtime.model.ready());
+    }
+    return readinessPromise;
+  };
+}
+
+function runtimeConfigError(code) {
+  const error = new Error(code);
+  error.code = code;
+  error.statusCode = 503;
+  return error;
+}
+
+async function readJson(req, { maxBodyBytes } = {}) {
+  const raw = await readRawBody(req, { maxBodyBytes });
+  return {
+    raw,
+    json: parseJsonBody(raw)
+  };
+}
+
+async function readRawBody(req, { maxBodyBytes } = {}) {
+  const chunks = [];
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    totalBytes += chunk.byteLength;
+    if (Number.isFinite(maxBodyBytes) && totalBytes > maxBodyBytes) {
+      const error = new Error('request_body_too_large');
+      error.code = 'request_body_too_large';
+      error.statusCode = 413;
+      throw error;
+    }
+    chunks.push(chunk);
+  }
+
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function parseJsonBody(raw) {
+  if (!raw) {
+    const error = new Error('empty_json_body');
+    error.code = 'empty_json_body';
+    error.statusCode = 400;
+    throw error;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const error = new Error('invalid_json_body');
+    error.code = 'invalid_json_body';
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+function publicErrorCode(error, status) {
+  if (typeof error?.code === 'string' && /^[a-z0-9_.-]+$/i.test(error.code)) {
+    return error.code;
+  }
+  return status >= 500 ? 'internal_error' : 'invalid_request';
+}
+
+function sendJson(res, status, value, extraHeaders = {}) {
+  res.writeHead(status, {
+    'content-type': 'application/json',
+    'x-customer-support-agent-version': 'v1',
+    ...securityHeaders(),
+    ...extraHeaders
+  });
+  res.end(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+function sendText(res, status, value, contentType, extraHeaders = {}) {
+  res.writeHead(status, {
+    'content-type': contentType,
+    'x-customer-support-agent-version': 'v1',
+    ...securityHeaders(),
+    ...extraHeaders
+  });
+  res.end(value);
+}
+
+function sendWorkflowJson(res, status, value, workflowIo) {
+  sendJson(res, status, value);
+  workflowIo?.record('response_write', {
+    status: 'ok',
+    attempts: 1,
+    latencyMs: 0
+  });
+}
+
+async function sendAssistantQueryStream({
+  res,
+  orchestrator,
+  runtime,
+  input,
+  reservation,
+  runContext,
+  runLogger,
+  config,
+  onBackpressure,
+  workflowIo,
+  signal
+} = {}) {
+  beginSse(res);
+  const sseWriter = createSseWriter({
+    res,
+    requestId: input?.request_id || null,
+    signal,
+    backpressureEnabled: config?.workflowEnhancements?.sseBackpressureEnabled,
+    onBackpressure
+  });
+  await sseWriter.writeEvent('start', {
+    schema_version: 'assistant.query_stream.v1',
+    request_id: input?.request_id || null
+  });
+  const emitStreamStatus = createStreamStatusEmitter({
+    requestId: input?.request_id || null,
+    sseWriter
+  });
+  const streamWorkflowIo = createStreamWorkflowIo({
+    emitStreamStatus,
+    workflowIo
+  });
+
+  let interactionCommitted = false;
+  try {
+    let answer = await orchestrator.askAssistant(input, withOptionalAbortSignal({
+      runContext,
+      workflowIo: streamWorkflowIo,
+      onRunStep(context) {
+        emitRunStep(context, runLogger);
+        emitStreamStatus(context);
+      },
+      onReplyDelta() {
+        // Provider deltas are unvalidated candidate text until the interaction commits.
+      }
+    }, signal));
+    answer = prepareAnswerForCompletion(answer, {
+      runContext,
+      runLogger,
+      config,
+      onRunStep: emitStreamStatus
+    });
+    workflowIo?.replace(answer.run_context);
+    if (signal?.aborted) throw abortReason(signal);
+    if (workflowIo) {
+      await workflowIo.run('interaction_commit', () => recordAssistantInteraction(runtime, {
+        endpoint: '/prod-api/customer-support-agent/v1/assistant/query-stream',
+        input,
+        answer,
+        reservation
+      }));
+      answer = {
+        ...answer,
+        run_context: workflowIo.current()
+      };
+    } else {
+      await recordAssistantInteraction(runtime, {
+        endpoint: '/prod-api/customer-support-agent/v1/assistant/query-stream',
+        input,
+        answer,
+        reservation
+      });
+    }
+    interactionCommitted = true;
+    answer = completeAnswerRunContext(answer, {
+      config,
+      runLogger,
+      onRunStep: emitStreamStatus
+    });
+    workflowIo?.replace(answer.run_context);
+    const projected = publicAnswerProjection(answer);
+    const requestId = projected?.request_id || answer?.request_id || input?.request_id || null;
+    const finalReply = String(projected?.reply || '');
+    if (finalReply) {
+      await writeCommittedReply({
+        config,
+        reply: finalReply,
+        signal,
+        sseWriter
+      });
+    }
+    if (!res.destroyed && !res.writableEnded) {
+      await sseWriter.writeEvent('done', {
+        schema_version: 'assistant.query_stream_done.v1',
+        request_id: requestId,
+        answer: projected
+      });
+      res.end();
+      workflowIo?.record('response_write', {
+        status: 'ok',
+        attempts: 1,
+        latencyMs: 0
+      });
+    }
+    return null;
+  } catch (error) {
+    if (isRequestAbort(error, signal)) {
+      if (error?.runContext) workflowIo?.replace(error.runContext);
+      if (!interactionCommitted) {
+        await releaseAssistantInteractionWithIo(
+          runtime,
+          reservation,
+          workflowIo
+        ).catch(() => null);
+      }
+      return null;
+    }
+    if (interactionCommitted) {
+      workflowIo?.record('response_write', {
+        status: 'error',
+        attempts: 1,
+        latencyMs: 0,
+        reason: publicErrorCode(error, Number(error?.statusCode) || 500)
+      });
+      if (!res.destroyed && !res.writableEnded) res.end();
+      return null;
+    }
+    const recordFailure = () => recordAssistantFailureInteraction(runtime, {
+      endpoint: '/prod-api/customer-support-agent/v1/assistant/query-stream',
+      input,
+      reservation,
+      error,
+      runContext: error?.runContext || runContext,
+      runLogger,
+      config,
+      merchantVisible: true,
+      onRunStep: emitStreamStatus
+    });
+    const failedAnswer = await (
+      workflowIo
+        ? workflowIo.run('interaction_commit', recordFailure)
+        : recordFailure()
+    ).catch(() => null);
+    if (!res.destroyed && !res.writableEnded) {
+      if (failedAnswer?.reply) {
+        const projected = publicAnswerProjection(failedAnswer);
+        await writeCommittedReply({
+          config,
+          reply: projected.reply,
+          signal,
+          sseWriter
+        });
+        await sseWriter.writeEvent('done', {
+          schema_version: 'assistant.query_stream_done.v1',
+          request_id: projected.request_id || input?.request_id || null,
+          answer: projected
+        });
+      } else {
+        await sseWriter.writeEvent('error', {
+          schema_version: 'assistant.query_stream_error.v1',
+          ok: false,
+          error: {
+            code: publicErrorCode(error, Number(error?.statusCode) || 500),
+            message: publicErrorMessage(error)
+          }
+        });
+      }
+      res.end();
+      workflowIo?.record('response_write', {
+        status: 'ok',
+        attempts: 1,
+        latencyMs: 0
+      });
+    }
+    return null;
+  } finally {
+    sseWriter.close();
+  }
+}
+
+function beginSse(res) {
+  res.socket?.setNoDelay?.(true);
+  res.writeHead(200, {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-cache, no-store, no-transform',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+    'x-customer-support-agent-version': 'v1',
+    ...securityHeaders()
+  });
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+}
+
+function publicErrorMessage(error = {}) {
+  const status = Number(error?.statusCode) || 500;
+  if (status >= 500) return 'Assistant stream failed.';
+  return String(error?.message || 'Assistant stream failed.').slice(0, 200);
+}
+
+function stripApiVersion(pathname) {
+  if (pathname === '/v1') return '/';
+  if (pathname.startsWith('/v1/')) return pathname.slice(3);
+  return pathname;
+}
+
+function resolveRoute(pathname = '') {
+  const requestPath = String(pathname || '/');
+  if (requestPath === COMPANY_GATEWAY_PREFIX || requestPath.startsWith(`${COMPANY_GATEWAY_PREFIX}/`)) {
+    return {
+      companyGateway: true,
+      path: stripApiVersion(requestPath.slice(COMPANY_GATEWAY_PREFIX.length) || '/')
+    };
+  }
+  return {
+    companyGateway: false,
+    path: requestPath
+  };
+}
+
+function isAllowedCompanyGatewayRoute(method, routePath) {
+  const normalizedMethod = String(method || '').toUpperCase();
+  if (normalizedMethod === 'GET' && isConversationHistoryRoute(routePath)) {
+    return true;
+  }
+  return [
+    { method: 'POST', path: '/assistant/query' },
+    { method: 'POST', path: '/assistant/query-stream' },
+    { method: 'POST', path: '/assistant/context-cards' }
+  ].some(route => route.method === normalizedMethod && route.path === routePath);
+}
+
+function isConversationHistoryRoute(routePath) {
+  if (routePath === '/assistant/conversations') return true;
+  const detailPrefix = '/assistant/conversations/';
+  if (!routePath.startsWith(detailPrefix)) return false;
+  const conversationId = routePath.slice(detailPrefix.length);
+  return /^[a-z0-9][a-z0-9._:-]{0,179}$/i.test(conversationId);
+}
+
+function securityHeaders() {
+  return {
+    'referrer-policy': 'no-referrer',
+    'x-content-type-options': 'nosniff'
+  };
+}
+
+async function recordAssistantInteraction(runtime, input = {}) {
+  assertAtomicInteractionStore(runtime);
+  const event = assistantResponseEvent(input);
+  const conversation = {
+    ...input,
+    public_response: publicAnswerProjection(input.answer)
+  };
+  return runtime.interactions.record({
+    conversation,
+    event,
+    reservation: input.reservation
+  });
+}
+
+async function reserveAssistantInteraction(runtime, input = {}) {
+  assertAtomicInteractionStore(runtime);
+  return runtime.interactions.reserve(input);
+}
+
+async function releaseAssistantInteraction(runtime, reservation) {
+  if (typeof runtime?.interactions?.release !== 'function') return {
+    ok: true,
+    skipped: true,
+    reason: 'release_not_configured'
+  };
+  return runtime.interactions.release({ reservation });
+}
+
+async function releaseAssistantInteractionWithIo(runtime, reservation, workflowIo) {
+  const release = () => releaseAssistantInteraction(runtime, reservation);
+  if (!workflowIo) return release();
+  return workflowIo.run('interaction_release', release, {
+    statusForResult: result => (
+      result?.skipped === true || result?.released === false
+        ? 'skipped'
+        : 'ok'
+    ),
+    reasonForResult: result => result?.reason || ''
+  });
+}
+
+function assertAtomicInteractionStore(runtime) {
+  if (
+    typeof runtime?.interactions?.reserve !== 'function'
+    || typeof runtime?.interactions?.record !== 'function'
+  ) {
+    throw runtimeConfigError('atomic_interaction_store_not_configured');
+  }
+}
+
+function prepareAnswerForCompletion(answer = {}, {
+  runContext,
+  runLogger,
+  config,
+  onRunStep
+} = {}) {
+  let context = answer.run_context || runContext;
+  if (!context) return answer;
+  for (const state of ['classified', 'grounded', 'generated', 'validated']) {
+    if (context.state === state) continue;
+    const currentIndex = ['received', 'authorized', 'reserved', 'classified', 'grounded', 'generated', 'validated', 'completed']
+      .indexOf(context.state);
+    const targetIndex = ['received', 'authorized', 'reserved', 'classified', 'grounded', 'generated', 'validated', 'completed']
+      .indexOf(state);
+    if (currentIndex >= targetIndex) continue;
+    context = advanceRunContext(context, state);
+    emitRunStep(context, runLogger);
+    onRunStep?.(context);
+  }
+  context = recordRunIo(context, 'completion_writes');
+  assertRunIoBudget(context, {
+    strict: Boolean(config?.runContext?.strictIoBudget)
+  });
+  return {
+    ...answer,
+    run_context: context
+  };
+}
+
+function completeAnswerRunContext(answer = {}, {
+  config,
+  runLogger,
+  onRunStep
+} = {}) {
+  const context = answer.run_context;
+  if (!context) return answer;
+  assertRunIoBudget(context, {
+    strict: Boolean(config?.runContext?.strictIoBudget)
+  });
+  const completed = advanceRunContext(context, 'completed');
+  emitRunStep(completed, runLogger);
+  onRunStep?.(completed);
+  return {
+    ...answer,
+    run_context: completed
+  };
+}
+
+async function recordAssistantFailureInteraction(runtime, {
+  endpoint,
+  input,
+  reservation,
+  error,
+  runContext,
+  runLogger,
+  config,
+  merchantVisible = false,
+  onRunStep
+} = {}) {
+  const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+  const publicResponse = {
+    ok: false,
+    error: publicErrorCode(error, statusCode)
+  };
+  const failedAnswer = prepareFailedAnswerForCompletion({
+    input,
+    publicResponse,
+    runContext,
+    runLogger,
+    config,
+    merchantVisible,
+    onRunStep
+  });
+  await runtime.interactions.record({
+    conversation: {
+      endpoint,
+      input,
+      answer: failedAnswer,
+      terminal_status: 'failed',
+      http_status: statusCode,
+      public_response: publicResponse
+    },
+    event: assistantResponseEvent({
+      endpoint,
+      input,
+      answer: failedAnswer,
+      terminalStatus: 'failed'
+    }),
+    reservation
+  });
+  const completedRunContext = completeFailedRunContext(failedAnswer.run_context, {
+    config,
+    runLogger,
+    onRunStep
+  });
+  return {
+    ...failedAnswer,
+    run_context: completedRunContext
+  };
+}
+
+function prepareFailedAnswerForCompletion({
+  input = {},
+  publicResponse = {},
+  runContext,
+  runLogger,
+  config,
+  merchantVisible = false,
+  onRunStep
+} = {}) {
+  let context = runContext;
+  for (const state of ['classified', 'grounded', 'generated', 'validated']) {
+    const currentIndex = runStateIndex(context?.state);
+    const targetIndex = runStateIndex(state);
+    if (currentIndex >= targetIndex) continue;
+    context = advanceRunContext(context, state);
+    emitRunStep(context, runLogger, 'failed');
+    onRunStep?.(context, 'failed');
+  }
+  context = recordRunIo(context, 'completion_writes');
+  assertRunIoBudget(context, {
+    strict: Boolean(config?.runContext?.strictIoBudget)
+  });
+  return {
+    schema_version: 'assistant.response.v1',
+    request_id: input.request_id || null,
+    idempotency_key: input.idempotency_key || null,
+    mode: merchantVisible ? 'answer' : 'error',
+    product: config?.assistant?.product || 'ClinkBill',
+    reply: merchantVisible
+      ? localizedText('model_degraded', input.response_language)
+      : '',
+    intent: 'general_support',
+    needs_handoff: merchantVisible,
+    model_status: {
+      degraded: true,
+      reason: publicResponse.error || 'provider_error'
+    },
+    run_context: context
+  };
+}
+
+function completeFailedRunContext(context, {
+  config,
+  runLogger,
+  onRunStep
+} = {}) {
+  assertRunIoBudget(context, {
+    strict: Boolean(config?.runContext?.strictIoBudget)
+  });
+  const completed = advanceRunContext(context, 'completed');
+  emitRunStep(completed, runLogger, 'failed');
+  onRunStep?.(completed, 'failed');
+  return completed;
+}
+
+function runStateIndex(state) {
+  return [
+    'received',
+    'authorized',
+    'reserved',
+    'classified',
+    'grounded',
+    'generated',
+    'validated',
+    'completed'
+  ].indexOf(state);
+}
+
+function emitRunStep(context, runLogger, status = 'ok') {
+  if (!context || typeof runLogger !== 'function') return;
+  logRunContextStep(context, {
+    logger: runLogger,
+    status
+  });
+}
+
+function createStreamStatusEmitter({ requestId, sseWriter } = {}) {
+  const seen = new Set();
+  return function emitStreamStatus(context, status = 'ok') {
+    const step = Number(context?.step);
+    const state = String(context?.state || '').trim();
+    if (!Number.isInteger(step) || !state || seen.has(step)) return;
+    seen.add(step);
+    sseWriter.writeEvent('status', {
+      schema_version: 'assistant.query_stream_status.v1',
+      request_id: requestId || context?.request_id || null,
+      step,
+      state,
+      status
+    }).catch(() => null);
+  };
+}
+
+function createStreamWorkflowIo({ emitStreamStatus, workflowIo } = {}) {
+  if (!workflowIo || typeof emitStreamStatus !== 'function') return workflowIo;
+  return {
+    advance(nextState, status = 'ok') {
+      const context = workflowIo.advance(nextState, status);
+      emitStreamStatus(context, status);
+      return context;
+    },
+    count(...args) {
+      return workflowIo.count(...args);
+    },
+    current() {
+      return workflowIo.current();
+    },
+    emitStep(status = 'ok') {
+      const context = workflowIo.emitStep(status);
+      emitStreamStatus(context, status);
+      return context;
+    },
+    record(...args) {
+      return workflowIo.record(...args);
+    },
+    replace(...args) {
+      return workflowIo.replace(...args);
+    },
+    run(...args) {
+      return workflowIo.run(...args);
+    }
+  };
+}
+
+async function writeCommittedReply({
+  config,
+  reply,
+  signal,
+  sseWriter
+} = {}) {
+  const chunks = splitCommittedReply(reply, {
+    maxChars: config?.workflowEnhancements?.sseReplyChunkChars
+  });
+  const delayMs = committedReplyDelayMs(config, chunks.length);
+  for (let index = 0; index < chunks.length; index += 1) {
+    await sseWriter.pushDelta(chunks[index]);
+    await sseWriter.flush();
+    if (index < chunks.length - 1 && delayMs > 0) {
+      await waitForCommittedReplyPace(delayMs, signal);
+    }
+  }
+}
+
+function splitCommittedReply(value, { maxChars = 4 } = {}) {
+  const max = Math.max(2, Math.min(48, Math.round(Number(maxChars) || 4)));
+  const min = Math.max(1, Math.floor(max / 2));
+  const chunks = [];
+  let current = [];
+  for (const char of Array.from(String(value || ''))) {
+    current.push(char);
+    if (
+      current.length >= max
+      || (current.length >= min && STREAM_REPLY_BOUNDARY.test(char))
+    ) {
+      chunks.push(current.join(''));
+      current = [];
+    }
+  }
+  if (current.length > 0) chunks.push(current.join(''));
+  return chunks;
+}
+
+function committedReplyDelayMs(config, chunkCount) {
+  if (!Number.isFinite(chunkCount) || chunkCount <= 1) return 0;
+  const configured = config?.workflowEnhancements || {};
+  const baseDelay = Math.max(0, Math.min(80, Math.round(
+    Number(configured.sseReplyChunkDelayMs) || 0
+  )));
+  const maxDelay = Math.max(0, Math.min(3_000, Math.round(
+    Number(configured.sseReplyMaxDelayMs) || 0
+  )));
+  if (baseDelay <= 0 || maxDelay <= 0) return 0;
+  return Math.max(1, Math.min(baseDelay, Math.floor(maxDelay / (chunkCount - 1))));
+}
+
+function waitForCommittedReplyPace(delayMs, signal) {
+  if (signal?.aborted) return Promise.reject(abortReason(signal));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', handleAbort);
+      resolve();
+    }, delayMs);
+    timer.unref?.();
+    const handleAbort = () => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    signal?.addEventListener?.('abort', handleAbort, { once: true });
+  });
+}
+
+function completeReplayRunContext(runContext, runLogger) {
+  let context = recordRunIo(runContext, 'replay_reads');
+  for (const state of ['classified', 'grounded', 'generated', 'validated', 'completed']) {
+    context = advanceRunContext(context, state);
+    emitRunStep(context, runLogger);
+  }
+  assertRunIoBudget(context);
+  return context;
+}
+
+function interactionInProgressError() {
+  const error = new Error('dynamodb_interaction_in_progress');
+  error.code = 'dynamodb_interaction_in_progress';
+  error.statusCode = 409;
+  return error;
+}
+
+async function sendAssistantReplayStream({
+  res,
+  answer = {},
+  signal,
+  backpressureEnabled = false,
+  config,
+  onBackpressure,
+  workflowIo
+} = {}) {
+  beginSse(res);
+  const requestId = answer.request_id || null;
+  const sseWriter = createSseWriter({
+    res,
+    requestId,
+    signal,
+    backpressureEnabled,
+    onBackpressure
+  });
+  try {
+    await sseWriter.writeEvent('start', {
+      schema_version: 'assistant.query_stream.v1',
+      request_id: requestId
+    });
+    await writeCommittedReply({
+      config,
+      reply: String(answer.reply || ''),
+      signal,
+      sseWriter
+    });
+    await sseWriter.writeEvent('done', {
+      schema_version: 'assistant.query_stream_done.v1',
+      request_id: requestId,
+      answer
+    });
+    res.end();
+    workflowIo?.record('response_write', {
+      status: 'ok',
+      attempts: 1,
+      latencyMs: 0
+    });
+    return null;
+  } finally {
+    sseWriter.close();
+  }
+}
+
+function assistantResponseEvent({
+  endpoint = '',
+  input = {},
+  answer = {},
+  terminalStatus = 'completed'
+} = {}) {
+  const identityScope = safeGatewayAuthContext(input.auth_context || input.identity_scope || {});
+  const sessionId = String(
+    input.session_id
+      || input.sessionId
+      || input.conversation?.session_id
+      || input.conversation?.sessionId
+      || ''
+  );
+  const conversationId = String(
+    input.conversation_id
+      || input.conversationId
+      || input.conversation?.conversation_id
+      || input.conversation?.conversationId
+      || input.conversation?.id
+      || sessionId
+      || ''
+  );
+  const requestId = String(answer.request_id || input.request_id || input.requestId || '');
+
+  return {
+    request_id: requestId,
+    caller: input.caller || '',
+    auth_context: identityScope,
+    identity_scope: identityScope,
+    event: {
+      event_type: `assistant.response.${terminalStatus}`,
+      session_id: sessionId,
+      conversation_id: conversationId,
+      assistant_request_id: requestId,
+      page_context: input.page_context || input.pageContext || {},
+      payload: {
+        endpoint,
+        intent: answer.intent || '',
+        mode: answer.mode || '',
+        has_reliable_answer: Boolean(answer.has_reliable_answer),
+        model_degraded: Boolean(answer.model_status?.degraded)
+      }
+    }
+  };
+}
+
+function publicAnswerProjection(answer = {}) {
+  return {
+    schema_version: answer.schema_version || 'assistant.response.v1',
+    request_id: answer.request_id || null,
+    idempotency_key: answer.idempotency_key || null,
+    mode: answer.mode || 'answer',
+    product: answer.product || 'ClinkBill',
+    reply: answer.reply || '',
+    intent: answer.intent || 'general_support',
+    model_status: publicModelStatusProjection(answer.model_status),
+    sources: publicAnswerSourcesProjection(answer),
+    ...(publicAnswerHandoffProjection(answer)
+      ? { handoff: publicAnswerHandoffProjection(answer) }
+      : {})
+  };
+}
+
+function publicAnswerHandoffProjection(answer = {}) {
+  if (answer.handoff?.recommended === true || answer.needs_handoff === true) {
+    const source = answer.handoff?.recommended === true
+      ? answer.handoff
+      : answer.handoff_decision || {};
+    const priority = ['P0', 'P1', 'P2'].includes(String(source.priority || ''))
+      ? String(source.priority)
+      : '';
+    const type = [
+      'sensitive_or_high_risk',
+      'production_incident_or_high_impact',
+      'human_authority_or_judgment_required',
+      'agent_unable_to_resolve_reliably',
+      'explicit_human_request'
+    ].includes(String(source.type || ''))
+      ? String(source.type)
+      : '';
+    const reason = /^[a-z0-9_]{1,80}$/i.test(String(source.reason || ''))
+      ? String(source.reason)
+      : '';
+    return {
+      recommended: true,
+      ...(priority ? { priority } : {}),
+      ...(type ? { type } : {}),
+      ...(reason ? { reason } : {})
+    };
+  }
+  return null;
+}
+
+function publicModelStatusProjection(value = {}) {
+  const degraded = Boolean(value.degraded);
+  return {
+    degraded,
+    ...(degraded && value.reason ? { reason: publicModelDegradationReason(value.reason) } : {})
+  };
+}
+
+function publicModelDegradationReason(reason = '') {
+  const text = String(reason || '').toLowerCase();
+  if ([
+    'timeout',
+    'no_grounding',
+    'missing_model_config',
+    'model_queue_full',
+    'model_queue_timeout',
+    'answer_boundary_replaced'
+  ].includes(text)) return text;
+  return 'provider_error';
+}
+
+function publicAnswerSourcesProjection(answer = {}) {
+  const rawItems = [
+    ...(Array.isArray(answer.citations) ? answer.citations : []),
+    ...(Array.isArray(answer.evidence) ? answer.evidence : [])
+  ];
+  const seen = new Map();
+  const projected = [];
+  for (const item of rawItems) {
+    const card = publicAnswerSourceProjection(item);
+    if (!card) continue;
+    const signature = card.url;
+    if (seen.has(signature)) continue;
+    seen.set(signature, projected.length);
+    projected.push(card);
+    if (projected.length >= 4) break;
+  }
+  return projected;
+}
+
+function publicAnswerSourceProjection(item = {}) {
+  if (!item || typeof item !== 'object') return null;
+  const url = normalizePublicSourceUrl(item.url);
+  if (!url) return null;
+  const parsedUrl = new URL(url);
+  const isDocsHome = parsedUrl.pathname === '/' && !parsedUrl.search && !parsedUrl.hash;
+  return {
+    id: publicSourceText(item.id, 200) || url,
+    title: publicSourceText(item.title, 200)
+      || (isDocsHome ? CLINK_DOCS_HOME_SOURCE.title : publicSourceTitle(parsedUrl)),
+    label: publicSourceText(item.label, 80) || CLINK_DOCS_HOME_SOURCE.label,
+    kind: CLINK_DOCS_HOME_SOURCE.kind,
+    url: isDocsHome ? CLINK_DOCS_HOME_SOURCE.url : url
+  };
+}
+
+function publicSourceText(value, maxLength) {
+  return String(value || '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
+}
+
+function publicSourceTitle(url) {
+  const rawSegment = String(url.pathname || '')
+    .split('/')
+    .filter(Boolean)
+    .at(-1) || '';
+  if (!rawSegment) return CLINK_DOCS_HOME_SOURCE.title;
+
+  let segment = rawSegment;
+  try {
+    segment = decodeURIComponent(rawSegment);
+  } catch {
+    return CLINK_DOCS_HOME_SOURCE.title;
+  }
+  return publicSourceText(segment.replace(/[-_]+/g, ' '), 200)
+    || CLINK_DOCS_HOME_SOURCE.title;
+}
+
+function normalizePublicSourceUrl(value) {
+  return normalizePublicClinkDocsUrl(value);
+}
+
+function publicContextCardsProjection(envelope = {}) {
+  return {
+    schema_version: envelope.schema_version || 'assistant.context_cards.v1',
+    request_id: envelope.request_id || null,
+    cards: (Array.isArray(envelope.cards) ? envelope.cards : [])
+      .slice(0, 4)
+      .map(publicContextCardProjection)
+  };
+}
+
+function publicContextCardProjection(card = {}) {
+  return {
+    id: card.id || '',
+    label: card.label || card.question || '建议问题',
+    question: card.question || card.label || '',
+    intent: 'general_support',
+    action: {
+      type: 'ask_assistant',
+      label: card.action?.label || card.label || card.question || '建议问题',
+      question: card.action?.question || card.question || card.label || ''
+    }
+  };
+}
+
+function publicConversationListProjection(envelope = {}) {
+  return {
+    schema_version: envelope.schema_version || 'assistant.conversations.list.v1',
+    request_id: envelope.request_id || null,
+    conversations: (Array.isArray(envelope.conversations)
+      ? envelope.conversations
+      : [])
+      .map(publicConversationSummaryProjection)
+      .filter(conversation => conversation.conversation_id),
+    pagination: {
+      limit: Number(envelope.pagination?.limit) || 0,
+      returned: Number(envelope.pagination?.returned) || 0,
+      total_available: Number(envelope.pagination?.total_available) || 0,
+      has_more: envelope.pagination?.has_more === true,
+      next_cursor: envelope.pagination?.next_cursor || null
+    }
+  };
+}
+
+function publicConversationSummaryProjection(conversation = {}) {
+  return {
+    id: conversation.id || '',
+    conversation_id: conversation.conversation_id || '',
+    request_id: conversation.request_id || '',
+    created_at: conversation.created_at || conversation.received_at || '',
+    updated_at: conversation.updated_at || conversation.received_at || '',
+    received_at: conversation.updated_at || conversation.received_at || '',
+    turn_count: Number(conversation.turn_count) || 0,
+    title: conversation.title || conversation.question || '',
+    summary: conversation.summary || conversation.answer_preview || '',
+    intent: conversation.intent || '',
+    mode: conversation.mode || 'answer',
+    fallback: Boolean(conversation.fallback),
+    question: conversation.question || conversation.title || '',
+    answer_preview: conversation.answer_preview || conversation.summary || '',
+    page: publicConversationPageProjection(conversation.page)
+  };
+}
+
+function publicConversationDetailProjection(envelope = {}) {
+  return {
+    schema_version: envelope.schema_version || 'assistant.conversation.detail.v1',
+    request_id: envelope.request_id || null,
+    conversation_id: envelope.conversation_id || '',
+    turns: (Array.isArray(envelope.turns) ? envelope.turns : [])
+      .map(publicConversationTurnProjection)
+  };
+}
+
+function publicConversationTurnProjection(turn = {}) {
+  return {
+    id: turn.id || '',
+    conversation_id: turn.conversation_id || '',
+    request_id: turn.request_id || '',
+    received_at: turn.received_at || '',
+    question: turn.question || '',
+    answer: turn.answer || '',
+    intent: turn.intent || '',
+    mode: turn.mode || 'answer',
+    fallback: Boolean(turn.fallback),
+    page_context: publicConversationPageProjection(turn.page_context),
+    knowledge: publicConversationKnowledgeProjection(turn.knowledge)
+  };
+}
+
+function publicConversationPageProjection(page = {}) {
+  return {
+    title: page?.title || '',
+    product_area: page?.product_area || '',
+    visible_section: page?.visible_section || ''
+  };
+}
+
+function publicConversationKnowledgeProjection(items = []) {
+  const seenUrls = new Set();
+  const projected = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    const source = publicAnswerSourceProjection(item);
+    if (!source || seenUrls.has(source.url)) continue;
+    seenUrls.add(source.url);
+    projected.push({
+      id: source.id,
+      source: source.kind,
+      title: source.title,
+      url: source.url
+    });
+    if (projected.length >= 4) break;
+  }
+  return projected;
+}
+
+function withGatewayAuthContext(input = {}, authContext = null) {
+  const safeContext = safeGatewayAuthContext(authContext);
+  return {
+    ...input,
+    auth_context: safeContext,
+    identity_scope: safeContext,
+    metadata: {
+      ...(input.metadata || {}),
+      auth_context: safeContext,
+      identity_scope: safeContext
+    }
+  };
+}
+
+function safeGatewayAuthContext(authContext = {}) {
+  return normalizeIdentityScope(authContext || {});
+}
+
+function isMainModule() {
+  return Boolean(process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href);
+}
+
+function createConfiguredCompanyIdentityResolver(config = {}) {
+  const identityConfig = config.companyIdentity || {};
+  if (!isCompanyIdentityBaseUrl(identityConfig.baseUrl)) return null;
+  return createCompanyIdentityResolver({
+    baseUrl: identityConfig.baseUrl,
+    timeoutMs: identityConfig.timeoutMs
+  });
+}
+
+function createConfiguredCompanyFeatureAccessResolver(config = {}) {
+  const identityConfig = config.companyIdentity || {};
+  if (!isCompanyIdentityBaseUrl(identityConfig.baseUrl)) return null;
+  return createCompanyFeatureAccessResolver({
+    baseUrl: identityConfig.baseUrl,
+    timeoutMs: identityConfig.timeoutMs
+  });
+}

@@ -1,0 +1,722 @@
+{
+  "merchant": {
+    "title": "Merchant",
+    "id": "Merchant ID",
+    "name": "Merchant Name",
+    "nameRule": "Merchant name can only contain letters, numbers, and spaces",
+    "contact": "Contact",
+    "email": "Email",
+    "phone": "Phone",
+    "createTime": "Create Time",
+    "updateTime": "Update Time",
+    "updateBy": "Update by",
+    "status": "Status",
+    "emailRequired": "Please enter email",
+    "note": "Note",
+    "details": "Merchant Details",
+    "timezone": "Timezone",
+    "companyInfo": "Company Information",
+    "companyInfoAdd": "Add Company Information",
+    "companyName": "Company Name",
+    "companyAddress": "Company Address",
+    "companyCode": "Company Code",
+    "companyTaxId": "Company Tax ID",
+    "companyIntro": "Company Introduction",
+    "companyRegisterArea": "Company Register Area",
+    "officialWebsite": "Official Website",
+    "contractType": "Contract Type",
+    "disableContent": "Are you sure you want to disable this merchant? It needs to be reviewed before it can be enabled again.",
+    "enableContent": "Are you sure to activate this merchant?",
+    "auditFailed": "Audit failed",
+    "confirmAuditFailed": "Are you sure to change the merchant status to audit failed?",
+    "logoRequired": "Please upload the merchant logo.",
+    "setting": {
+      "title": "Merchant Setting",
+      "addMerchantId": "Add Merchant",
+      "tabs": {
+        "accountDetails": "Account Details",
+        "bankAccountsAndCurrencies": "Bank Accounts and Currencies",
+        "linkedPaymentServicesPlatforms": "Payment Method And Channel Management",
+        "themeSetting": "Theme Setting"
+      },
+      "accountDetails": {
+        "quickTips": "Quick tips",
+        "tip1": "Make sure your business name matches your official documents",
+        "tip2": "Keep your contact information up to date for important notifications",
+        "tip3": "Set your timezone correctly for accurate reporting",
+        "needHelp": "Need help?",
+        "help1": "Visit our Help Center",
+        "help2": "Contact support",
+        "save": "Save",
+        "saveConfirm": "Are you sure to save the changes?",
+        "cancel": "Cancel"
+      },
+      "linked": {
+        "existingConnections": "Existing Channels",
+        "name": "Name",
+        "integration": "Integration",
+        "channelMerchantId": "Channel Merchant ID",
+        "retryWithClink": "Retry with Clink",
+        "dateCreated": "Date Created",
+        "newConnection": "Add new channel",
+        "connectTo": "Connect to",
+        "credentials": "Credentials",
+        "credentialsRequired": "{0} requires the information below to finish the setup",
+        "apiKey": "API Key",
+        "channelEndpointUrl": "Channel Endpoint URL",
+        "webhookSignatureKey": "Webhook Signature Key",
+        "clinkGenerated": "Webhook URL",
+        "clinkGeneratedPlaceholder": "Automatically generated",
+        "endpointValidate": "Must be an HTTPS link",
+        "confirmDelete": "Are you sure to delete?",
+        "channelAlias": "Channel Alias",
+        "liveUrlPrefix": "URL Prefix",
+        "clientId": "Client ID",
+        "publishableKey": "Publishable Key",
+        "supportsConnectAccount": "Supports Connect Account",
+        "merchantIdLabel": {
+          "airwallex": "Client ID",
+          "checkout": "Processing Channel ID",
+          "adyen": "Merchant Account"
+        }
+      },
+      "bank": {
+        "title": "Settlement currencies and bank accounts",
+        "subtitle": "To accept funds in a new currency, add it here. Attach a bank account to pay out the funds.",
+        "currency": "Currency",
+        "payBankAccount": "Payout Bank Account",
+        "payFee": "Payout Fee",
+        "addBankAccount": "Add a Bank Account"
+      },
+      "portal": {
+        "title": "Customer Portal",
+        "portalLink": "Customer portal link",
+        "portalLinkTip": "Use this link to test your customer portal.",
+        "name": "Portal Title",
+        "redirectUrl": "Redirect address",
+        "terms": "Terms of Service",
+        "privacy": "Privacy Policy",
+        "powerBy": "Provide support",
+        "learnMore": "Learn more",
+        "section2title": "Business Information",
+        "section2subtitle": "Display business information to customers",
+        "redirectUrlTip": "Choose where to redirect customer after they manage their account。",
+        "termsPlaceholder": "Enter terms of service URL",
+        "privacyPlaceholder": "Enter privacy policy URL",
+        "allowPromotionCodes": "Promotion codes",
+        "allowPromotionCodesExtra": "Allow customers to use promotion codes when updating subscriptions.",
+        "allowUpgrade": "Allow upgrade",
+        "allowUpgradeExtra": "Customers can upgrade to a higher plan in the Customer Portal.",
+        "allowDowngrade": "Allow downgrade",
+        "allowDowngradeExtra": "Customers can downgrade to a lower plan in the Customer Portal."
+      }
+    }
+  },
+  "audit": {
+    "title": "Audit",
+    "operationLogs": "Operation Log",
+    "loginLogs": "Login Log",
+    "systemModule": "System module",
+    "operationType": "Type",
+    "operator": "Operator",
+    "ipAddress": "IP address",
+    "resourceId": "Resource ID",
+    "operationStatus": "status",
+    "createDate": "Create Date",
+    "operationTime": "Operation Time",
+    "module": "Module",
+    "response": "Response params",
+    "request": "Request params",
+    "errorStack": "Error stack",
+    "operationUrl": "Request URL",
+    "operationLogInfo": "Operation Log Details",
+    "userAccount": "User Email",
+    "loginPlatform": "Login platform",
+    "ipLocation": "IP location",
+    "browser": "Browser",
+    "system": "System",
+    "loginResult": "Login result",
+    "information": "Information",
+    "date": "Date",
+    "resourceIdLimitTip": "Please enter a resource ID greater than or equal to 12 digits",
+    "operationDesc": "Operation Description"
+  },
+  "user": {
+    "title": "User",
+    "userManagement": "User",
+    "onlineUsers": "Online Users"
+  },
+  "company": {
+    "title": "Company",
+    "general": "General",
+    "companyName": "Company name",
+    "registrationNumber": "Registration Number",
+    "taxRegistrationNumber": "Tax Registration Number",
+    "officialWebsite": "Official website",
+    "address": "Address",
+    "registrationCountry": "Registration Country",
+    "note": "Note",
+    "companyIntroduction": "Company introduction",
+    "contact": "Contact",
+    "email": "User email",
+    "name": "Name",
+    "phoneNumber": "Contact number",
+    "files": "Files",
+    "registrationCertificate": "Registration Certificate",
+    "individual": {
+      "legalName": "Legal name",
+      "idType": "ID type",
+      "address": "Address",
+      "nationality": "Nationality / Region",
+      "residenceCountry": "Residence country",
+      "officialWebsite": "Official website",
+      "businessIntroduction": "Business introduction",
+      "accountType": "Account type",
+      "verificationStatus": "Verification status",
+      "userEmail": "User email",
+      "name": "Name",
+      "contactNumber": "Contact number",
+      "identityVerification": "Identity Verification",
+      "verificationProvider": "Verification provider",
+      "identityStatus": "Identity status",
+      "accountOpeningStatus": "Account opening status",
+      "accountTypeIndividual": "Individual"
+    },
+    "file": {
+      "allowTypes": "Allow file types: {0}",
+      "sizeLimit": "File size cannot exceed {0} MB",
+      "uploadFail": "Upload failed",
+      "uploadSuccess": "Upload success",
+      "confirmDelete": "Confirm to delete?",
+      "upload": "Upload",
+      "fileTypeTip": "File format: The uploaded document must meet the following file format and size requirements:Formats: PDF (maximum 1 file)Size for PDFs: minimum 1 KB, maximum 15 MBSize",
+      "fileRequirementsTip": "File requirements:  The registration document must be:Be issued by a public authority, government agency or judicial authority. The registration document is typically issued when a business is registered at the local commercial register.State the legal entity name and registration number.Contain an issuance date within the last 12 months, or be signed and dated by a legal representative within the last 12 months.",
+      "save": "Save",
+      "confirmSave": "Are you sure to save?",
+      "fileRequiredMessage": "Please upload the file: {type}",
+      "fileRequired": "* File required"
+    }
+  },
+  "migration": {
+    "configuration": {
+      "title": "Stripe Migration Configuration"
+    },
+    "dashboard": {
+      "title": "Migrations",
+      "new": "New Migration",
+      "stats": {
+        "total": "Total Migrations",
+        "active": "Active Migrations",
+        "sync": "Data in Sync",
+        "ready": "Ready to Upgrade"
+      },
+      "overview": {
+        "title": "Migration Overview",
+        "desc": "Manage all your account migrations in one place"
+      },
+      "table": {
+        "accountId": "Account ID",
+        "type": "Migration Type",
+        "progress": "Progress",
+        "lastUpdate": "Last Update",
+        "actions": "Actions"
+      },
+      "actions": {
+        "pending": "Pending",
+        "viewProgress": "View Progress",
+        "info": "Info",
+        "delete": "Delete",
+        "syncCard": "Sync Card Data",
+        "orderMigration": "Transaction Migration"
+      },
+      "cleanup": {
+        "title": "Migration Delete",
+        "content": "Are you sure you want to delete this migration task?",
+        "ok": "Delete",
+        "cancel": "Cancel"
+      }
+    },
+    "account": {
+      "pageTitle": "Migration Setup",
+      "reviewBtn": "Review Data",
+      "connectStripe": {
+        "title": "Connect Stripe Account",
+        "desc": "Enter your Stripe account credentials to begin migration"
+      },
+      "secretKey": {
+        "label": "Stripe Secret Key",
+        "extra": "Your secret key from Stripe Dashboard > Developers > API keys"
+      },
+      "connectBtn": "Connect",
+      "selectProductBtn": "Select Products",
+      "dataSync": {
+        "title": "Data Synchronization",
+        "desc": "The following data will be synced from your Stripe account"
+      },
+      "items": {
+        "customers": "Customers",
+        "products": "Products",
+        "subscriptions": "Subscriptions",
+        "paymentMethods": "Payment Methods",
+        "paymentMethodsNote": "This doesn't include raw card data. Raw card data can be migrated after this migration with the upgrade feature",
+        "price": "Prices",
+        "invoice": "Invoices",
+        "coupons": "Coupons",
+        "promotionCodes": "Promotion Code"
+      },
+      "cardSubtitles": {
+        "customers": "Customer profiles, contact information, and billing details",
+        "products": "Product catalog, pricing, and service configuration",
+        "subscriptions": "Active subscriptions, billing cycles, and renewal dates",
+        "paymentMethods": "Saved payment methods and billing preferences",
+        "price": "Pricing tiers, recurring billing amounts, and price configurations",
+        "invoice": "Invoice history, payment status, and billing records",
+        "coupons": "Discount codes, coupon configurations, and redemption settings",
+        "promotionCodes": "Active promotion codes, usage limits, and customer restrictions"
+      },
+      "safeAlert": {
+        "title": "Safe Migration Process",
+        "desc": "This process creates a secure backup of your data without affecting your current Stripe operations."
+      },
+      "migrationOptions": {
+        "title": "Migration Options",
+        "one": "Products Selection: Choose specific products to migrate from Stripe.",
+        "two": "Review Data: Migrate all products and directly."
+      }
+    },
+    "card": {
+      "guide": {
+        "title": "Sync Card Data",
+        "desc": "This will unlock the ability to mirror card data at Clink's vault",
+        "startBtn": "Start Card Data Migration",
+        "remindLater": "Remind me later",
+        "beforeTitle": "Before You Start",
+        "beforeDesc": "Complete this step to ensure a smooth migration process",
+        "steps": {
+          "forwardingApiTitle": "Enable Forwarding API in your Stripe dashboard",
+          "forwardingApiDesc": "Configure Stripe to forward payment data to Clink's secure endpoints",
+          "webhookTitle": "Configure webhook endpoints",
+          "webhookDesc": "Set up real-time event notifications for seamless data synchronization",
+          "scheduleTitle": "Schedule during off-peak hours",
+          "scheduleDesc": "Migration typically takes 15-30 minutes depending on data volume"
+        },
+        "help": {
+          "title": "Need Help?",
+          "linkText": "Stripe Forwarding API Setup Guide"
+        },
+        "ready": {
+          "title": "Ready to Migrate",
+          "desc": "Your payment card data will be securely transferred to Clink's vault",
+          "records": "Complete Payment Card Records",
+          "estimatedTime": "Estimated Time",
+          "timeValue": "{minutes} minutes",
+          "security": {
+            "label": "Security",
+            "value": "PCI DSS Compliant"
+          },
+          "encryption": {
+            "label": "Encryption",
+            "value": "256-bit AES"
+          },
+          "status": {
+            "label": "Status",
+            "value": "Ready"
+          }
+        },
+        "confirm": {
+          "title": "Card Migration",
+          "content": "Are you sure you want to start the card migration task?"
+        }
+      },
+      "progress": {
+        "title": "Card Data Sync",
+        "desc": "You are migrating your payment data.",
+        "status": {
+          "inProgress": "In Progress",
+          "pause": "Pause Migration",
+          "paused": "Paused",
+          "resume": "Resume Migration"
+        },
+        "pauseConfirm": "Are you sure you want to pause the migration?",
+        "resumeConfirm": "Are you sure you want to resume the migration?",
+        "main": {
+          "title": "Card Data Migration Progress",
+          "desc": "Securely transferring encrypted card data to Clink's vault",
+          "walletWarning": "Digital wallets cannot be migrated",
+          "overallProgress": "Overall Progress",
+          "started": "Started {0} ago",
+          "remaining": "Est. {0} remaining",
+          "records": "Complete Payment Card Records",
+          "encrypting": "Encrypting & Transferring",
+          "successRate": "Success Rate",
+          "failedCards": "Failed Cards",
+          "viewError": "Click to view error details",
+          "items": "items",
+          "actionRequired": "Action Required",
+          "allGood": "All Good",
+          "viewDetails": "View Details"
+        },
+        "details": {
+          "title": "Migration Details",
+          "type": "Migration Type",
+          "typeValue": "Card Data Sync",
+          "started": "Started",
+          "estCompletion": "Est. Completion",
+          "totalCards": "Total Cards",
+          "speed": "Cards/Second"
+        },
+        "complete": {
+          "title": "Migration Completed",
+          "content": "The card migration task has been completed."
+        }
+      },
+      "result": {
+        "title": "Card Data Sync",
+        "status": {
+          "ready": "Ready for Payment",
+          "desc": "Your card data has been successfully synchronized to Clink's secure vault.\nYou can now process payments using Clink's payment technology.",
+          "complete": "Complete",
+          "back": "Back to Migrations"
+        },
+        "alert": {
+          "title": "Payment Processing Enabled",
+          "desc": "Your card data is now securely stored in Clink's PCI DSS Level 1 certified vault. You can start processing payments through Clink's payment gateway with enhanced features including smart routing, local payment methods, and advanced fraud protection."
+        },
+        "stats": {
+          "cardsSynchronized": "Cards Synchronized",
+          "successRate": "Success Rate",
+          "syncDuration": "Sync Duration"
+        },
+        "details": {
+          "title": "Migration Details",
+          "sourceAccount": "Source Account",
+          "startDate": "Start Date",
+          "encryption": "Encryption",
+          "completionDate": "Completion Date",
+          "vaultStatus": "Vault Status",
+          "duration": "Duration"
+        },
+        "synchronized": {
+          "title": "Synchronized Card Data",
+          "records": "Complete Card Records",
+          "checklist": {
+            "cardNumbers": "Card Numbers (Encrypted)",
+            "expirationDates": "Expiration Dates",
+            "cardholderNames": "Cardholder Names"
+          }
+        },
+        "errors": {
+          "title": "Sync Errors",
+          "found": "{0} errors found",
+          "cardNumbers": "Card Numbers",
+          "processed": "{0} Processed",
+          "count": "{0} Errors",
+          "view": "View Errors"
+        },
+        "nextStep": {
+          "title": "Next Step",
+          "desc": "Configure how you want to gradually route payment traffic to Clink while maintaining Stripe as a fallback."
+        },
+        "actions": {
+          "back": "Back to Migrations",
+          "start": "Start Payment Rollout"
+        }
+      }
+    },
+    "preview": {
+      "pageTitle": "Preview Migration Data",
+      "productSelection": {
+        "pageTitle": "Product Migration",
+        "title": "Product Selection",
+        "desc": "Choose which products to migrate. All related data (customers, subscriptions, prices, payment methods, invoices, and promotion codes) will also be migrated accordingly.",
+        "continueToOverview": "Continue to Data Overview",
+        "all": "All Products",
+        "selected": "Select Specific Products",
+        "totalCount": "{0} Products",
+        "selectAtLeastOne": "Please select at least one product.",
+        "confirmTitle": "Confirm Product Migration",
+        "contentAll": "Are you sure you want to migrate all products?",
+        "contentSelected": "Are you sure you want to migrate {0} selected products?"
+      },
+      "cards": {
+        "customers": {
+          "title": "Customers",
+          "subTitle": "Active customer record",
+          "unit": "records"
+        },
+        "subscriptions": {
+          "title": "Subscriptions",
+          "subTitle": "Recurring subscriptions",
+          "unit": "active"
+        },
+        "products": {
+          "title": "Products",
+          "subTitle": "Products catalog",
+          "unit": "products"
+        },
+        "prices": {
+          "title": "Prices",
+          "subTitle": "Pricing configurations",
+          "unit": "prices"
+        },
+        "invoices": {
+          "title": "Invoices",
+          "subTitle": "Invoice records",
+          "unit": "invoices"
+        },
+        "promotionCode": {
+          "title": "Promotion Codes",
+          "subTitle": "Promotional Codes",
+          "unit": "codes"
+        },
+        "coupons": {
+          "title": "Coupons",
+          "subTitle": "Discount coupons",
+          "unit": "coupons"
+        },
+        "paymentMethods": {
+          "title": "Payment methods",
+          "subTitle": "Stored payment methods",
+          "unit": "methods",
+          "warn": "This doesn't include raw card data. Raw card data can be migrated after this migration with the upgrade feature."
+        }
+      },
+      "currencyNotice": {
+        "title": "Currency Support Notice",
+        "desc": "Clink currently only supports the following currencies. Subscriptions using unsupported currencies will not be migrated or need to be adjusted:"
+      },
+      "estimatedTimeline": "Estimated Timeline",
+      "migrationDuration": "Migration Duration",
+      "basedOn": "Based on data volume and complexity",
+      "estimatedCompletion": "Estimated completion",
+      "dataProcessing": "Data processing",
+      "validationVerification": "Validation & verification",
+      "backToSetup": "Back to Setup",
+      "exportSummary": "Export Summary",
+      "startMigration": "Start Migration",
+      "modalStart": {
+        "title": "Start Migration",
+        "content": "Confirm to start migration?",
+        "ok": "Start",
+        "cancel": "Cancel"
+      }
+    },
+    "monitor": {
+      "header": {
+        "status": "Data Mirroring"
+      },
+      "pauseBtn": "Pause Migration",
+      "pauseBtnWarning": "If you pause the migration, any new data added to Stripe after this point will be lost. You will need to re-run the migration to include this data.",
+      "resumeBtn": "Resume Migration",
+      "details": {
+        "title": "Migration Details",
+        "account": "Account",
+        "status": "Status"
+      },
+      "performance": {
+        "title": "Performance",
+        "successRate": "Success Rate",
+        "errors": "Errors"
+      },
+      "progress": {
+        "title": "Migration Progress",
+        "subTitle": "Copying data from source to destination Stripe account",
+        "overall": "Overall Progress",
+        "startedAt": "Started at {0}",
+        "etaHours": "Est. {0} minutes remaining"
+      },
+      "activity": {
+        "title": "Live Activity Feed",
+        "autoRefreshing": "Auto-refreshing",
+        "processed": "Processed",
+        "errors": "Errors"
+      },
+      "completedModal": {
+        "title": "Migration Completed",
+        "content": "Data migration completed"
+      },
+      "pauseConfirm": {
+        "title": "Pause Migration",
+        "content": "Confirm to pause the migration?"
+      },
+      "resumeConfirm": {
+        "title": "Resume Migration",
+        "content": "Confirm to resume the migration?"
+      },
+      "errorModal": {
+        "title": "Migration Errors",
+        "objectId": "Object Id",
+        "errorMessage": "Error Message",
+        "time": "Time",
+        "name": "Name"
+      }
+    },
+    "result": {
+      "title": "Data in Sync",
+      "successDesc": "Your migration has been successfully completed. All payment data is now being synchronized in real-time to provide a secure backup of your Stripe operations.",
+      "dataBackup": "Data Backup",
+      "migration": "Migration",
+      "complete": "Complete",
+      "continuousSyncActive": "Continuous Synchronization Active",
+      "continuousSyncDesc": "Clink will continue to receive and sync real-time updates from your Stripe account through webhooks. Any new customers, payments, subscriptions, or changes made in your Stripe portal will be automatically synchronized to maintain an up-to-date backup.",
+      "recordsSynchronized": "Successful synchronization records",
+      "successRate": "Success Rate",
+      "runningTime": "Running Time",
+      "detailsTitle": "Migration Details",
+      "sourceAccount": "Source Account",
+      "startDate": "Start Date",
+      "dataValidation": "Data Validation",
+      "passed": "Passed",
+      "completionDate": "Completion Date",
+      "backupStatus": "Backup Status",
+      "activeSyncing": "Active & Syncing",
+      "duration": "Duration",
+      "categoriesTitle": "Synchronized Data Categories",
+      "customers": "Customers",
+      "paymentMethods": "Payment Methods",
+      "subscriptions": "Subscriptions",
+      "products": "Products",
+      "minutes": "minutes",
+      "prices": "Prices",
+      "invoices": "Invoices",
+      "promotionCode": "Promotion Codes",
+      "coupons": "Coupons"
+    },
+    "payment": {
+      "title": "Payment Rollout",
+      "status": "Production Environment",
+      "pauseRollout": "Pause Rollout",
+      "viewAnalytics": "View Analytics",
+      "prerequisites": {
+        "title": "Migration Prerequisites",
+        "completed": "Completed Items",
+        "pending": "Pending Items",
+        "items": {
+          "mirroring": "Data Mirroring completed and active",
+          "cardSync": "Card data synchronization completed",
+          "apiIntegration": "Clink API basic integration",
+          "flowsValidated": "Critical payment flows validated",
+          "checklist": "Complete all Go Live checklist items",
+          "viewChecklist": "View Go Live Checklist",
+          "validateFlows": "Validate critical payment flows in test environment",
+          "notify": "Notify customers about payment provider change",
+          "notificationTemplates": "Customer Notification Templates",
+          "plan": "Prepare customer communication plan",
+          "schedule": "Schedule during business off-peak hours"
+        }
+      },
+      "limitations": {
+        "title": "Limitations Awareness",
+        "currencies": {
+          "title": "Supported Transaction Currencies",
+          "desc": "Clink currently supports {0} currencies:",
+          "warning": "Warning: Subscriptions using other currencies cannot be processed in Clink"
+        },
+        "methods": {
+          "title": "Payment Method Support",
+          "supported": "Supported",
+          "supportedDesc": "Card payments (Visa/MasterCard, debit cards, corporate cards)",
+          "notSupported": "Not Supported",
+          "notSupportedDesc": "Digital wallets, bank transfers, local payment methods, BNPL",
+          "impact": "Impact: Customers using non-card payments need to rebind payment methods"
+        }
+      },
+      "traffic": {
+        "title": "Traffic Control",
+        "desc": "Adjust the percentage of customers routed through Clink",
+        "fullWarning": "You selected 100% migration. Distribution cannot be changed after confirmation.",
+        "integration": {
+          "title": "Integration Required",
+          "desc": "Before routing traffic to Clink, ensure you have fully integrated with Clink's API and completed all go-live checklists."
+        },
+        "percentage": "% of customers through Clink",
+        "distribution": {
+          "title": "Current Customer Distribution",
+          "toClink": "to Clink",
+          "toStripe": "to Stripe"
+        }
+      },
+      "processors": {
+        "clink": {
+          "name": "Clink Payments",
+          "desc": "New payment processor",
+          "testing": "Testing"
+        },
+        "stripe": {
+          "name": "Stripe Payments",
+          "desc": "Current payment processor",
+          "live": "Live"
+        },
+        "methods": "Payment Methods",
+        "processed": "Processed",
+        "avgTime": "Avg. Time",
+        "customers": "Customers",
+        "subscriptions": "Subscriptions"
+      },
+      "metrics": {
+        "title": "Real-time Metrics",
+        "overallTitle": "Overall Performance Metrics",
+        "live": "Live",
+        "volume": "Volume (Last Hour)",
+        "transactions": "Transactions",
+        "successRate": "Success Rate",
+        "paymentSuccessRate": "Payment Success Rate",
+        "successRateDesc": "Across both processors",
+        "avgResponse": "Avg Response",
+        "vsLastHour": "vs last hour",
+        "improvement": "improvement",
+        "totalTransactions": "Total Transactions",
+        "totalTransactionsDesc": "Combined transaction count"
+      },
+      "chart": {
+        "title": "Traffic Distribution Over Time",
+        "clink": "Clink",
+        "stripe": "Stripe",
+        "day": "Day {0}"
+      },
+      "save": "Save",
+      "modal": {
+        "title": "Traffic Migration",
+        "content": "Confirm migrating {0}% of traffic to Clink?",
+        "success": "Traffic migration confirmed"
+      }
+    },
+    "modal": {
+      "title": "How to generate Stripe API Keys in your Stripe Dashboard",
+      "subtitle": "To create a Clink required API key in Stripe dashboard:",
+      "step1": {
+        "title": "Create Restricted Key",
+        "desc": "Open the {link}, and click on \"+ Create restricted key\" button",
+        "linkText": "API keys page"
+      },
+      "step2": {
+        "title": "Select Website Integration",
+        "desc": "Select \"Providing this key to another website\""
+      },
+      "step3": {
+        "title": "Enter Details",
+        "desc": "In the Name field, enter {name}, in the URL field, enter {url}, and toggle \"Customize permissions for this key\""
+      },
+      "step4": {
+        "title": "Set Permissions",
+        "desc": "Select the permission that Clink will be needed to process using this key. Available permissions are None, Read, or Write. Clink will require permissions below:",
+        "read": "Read permissions:",
+        "write": "Write permissions："
+      },
+      "step5": {
+        "title": "Create Key",
+        "desc": "Click Create key."
+      },
+      "permissions": {
+        "connect": "Connect",
+        "files": "Files",
+        "products": "Products",
+        "billing": "Billing",
+        "customers": "Customers",
+        "paymentMethods": "PaymentMethods",
+        "webhook": "Webhook"
+      },
+      "triggerBtn": "How to get the Stripe restricted key?"
+    }
+  }
+}

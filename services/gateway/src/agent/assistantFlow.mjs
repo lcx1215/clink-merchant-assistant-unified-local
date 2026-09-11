@@ -1,0 +1,225 @@
+import crypto from 'node:crypto';
+import { isPublicClinkDocsUrl } from './publicSources.mjs';
+import {
+  sanitizeContextText,
+  sanitizePageContextText,
+  sanitizeContextString,
+  sanitizeSafeMetadata
+} from './contextAudit.mjs';
+import { normalizeIdentityScope } from '../security/identityScope.mjs';
+import {
+  localizedText,
+  resolveResponseLanguage
+} from './language.mjs';
+
+const REQUEST_FIELD_LIMITS = Object.freeze({
+  request_id: 120,
+  idempotency_key: 300,
+  caller: 100,
+  message: 20_000,
+  quick_question: 4_000
+});
+
+const BROWSER_IDENTITY_FIELDS = new Set([
+  'authorization',
+  'authcontext',
+  'clientid',
+  'identityscope',
+  'tenantid',
+  'merchantid',
+  'personid',
+  'user'
+]);
+
+export function stripBrowserIdentityFields(value) {
+  if (Array.isArray(value)) {
+    return value.map(stripBrowserIdentityFields);
+  }
+  if (!isPlainObject(value)) return value;
+
+  const stripped = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (BROWSER_IDENTITY_FIELDS.has(canonicalFieldName(key))) continue;
+    stripped[key] = stripBrowserIdentityFields(child);
+  }
+  return stripped;
+}
+
+export function assertAssistantRequestEnvelope(input, {
+  requireMessage = true
+} = {}) {
+  if (!isPlainObject(input)) {
+    throw requestValidationError('request_body_must_be_object');
+  }
+
+  validateOptionalStringAliases(input, ['request_id', 'requestId'], 'request_id');
+  validateOptionalStringAliases(input, ['idempotency_key', 'idempotencyKey'], 'idempotency_key');
+  validateOptionalStringAliases(input, ['caller'], 'caller');
+  validateOptionalStringAliases(input, ['message', 'question'], 'message');
+  validateOptionalStringAliases(input, ['quick_question'], 'quick_question');
+  validateOptionalObjectAliases(input, ['page_context', 'pageContext'], 'page_context');
+  validateOptionalObjectAliases(input, ['conversation'], 'conversation');
+  validateOptionalObjectAliases(input, ['metadata'], 'metadata');
+  validateOptionalObjectAliases(input, ['user'], 'user');
+
+  if (
+    'request_human' in input
+    && typeof input.request_human !== 'boolean'
+  ) {
+    throw requestValidationError('request_human_must_be_boolean');
+  }
+  if (
+    'requestHuman' in input
+    && typeof input.requestHuman !== 'boolean'
+  ) {
+    throw requestValidationError('request_human_must_be_boolean');
+  }
+
+  if (requireMessage) {
+    const message = firstNonEmptyString(
+      input.message,
+      input.question,
+      input.quick_question
+    );
+    if (!message) throw requestValidationError('message_required');
+  }
+
+  return input;
+}
+
+export function normalizeAssistantQuery(input = {}) {
+  const message = String(input.message || input.question || input.quick_question || '').trim();
+  const pageContext = input.page_context || input.pageContext || {};
+  const authContext = normalizeAuthContext(input.auth_context || input.authContext || input.metadata?.auth_context);
+  const identityScope = normalizeIdentityScope(input.identity_scope || input.identityScope || input.metadata?.identity_scope || authContext);
+  const normalizedPageContext = {
+    url: sanitizePageContextText(pageContext.url, 300),
+    title: sanitizePageContextText(pageContext.title || pageContext.name, 120),
+    product_area: sanitizePageContextText(pageContext.product_area || pageContext.area, 80),
+    entity_type: sanitizePageContextText(pageContext.entity_type, 80),
+    entity_id: sanitizeContextText(pageContext.entity_id || pageContext.account_id || pageContext.customer_id, 120),
+    visible_section: sanitizePageContextText(pageContext.visible_section || pageContext.section, 120),
+    scroll_percent: normalizeScrollPercent(pageContext.scroll_percent ?? pageContext.scrollPercent),
+    visible_text: sanitizePageContextText(pageContext.visible_text || pageContext.summary, 1600),
+    safe_metadata: sanitizeSafeMetadata(pageContext.safe_metadata || {})
+  };
+  const conversation = normalizeConversation(input.conversation || {});
+
+  return {
+    request_id: input.request_id || input.requestId || crypto.randomUUID(),
+    idempotency_key: input.idempotency_key || input.idempotencyKey || '',
+    caller: input.caller || '',
+    experiment: input.experiment || null,
+    user: input.user || {},
+    message,
+    quick_question: input.quick_question || '',
+    request_human: Boolean(input.request_human || input.requestHuman),
+    auth_context: authContext,
+    identity_scope: identityScope,
+    page_context: normalizedPageContext,
+    conversation,
+    response_language: resolveResponseLanguage({
+      message,
+      conversation,
+      pageContext: normalizedPageContext,
+      metadata: input.metadata || {}
+    }),
+    metadata: input.metadata || {}
+  };
+}
+
+function normalizeAuthContext(value = {}) {
+  return normalizeIdentityScope(value);
+}
+
+function validateOptionalStringAliases(input, aliases, field) {
+  for (const alias of aliases) {
+    if (!(alias in input)) continue;
+    if (typeof input[alias] !== 'string') {
+      throw requestValidationError(`${field}_must_be_string`);
+    }
+    const limit = REQUEST_FIELD_LIMITS[field];
+    if (limit && input[alias].length > limit) {
+      throw requestValidationError(`${field}_too_long`);
+    }
+  }
+}
+
+function validateOptionalObjectAliases(input, aliases, field) {
+  for (const alias of aliases) {
+    if (!(alias in input)) continue;
+    if (!isPlainObject(input[alias])) {
+      throw requestValidationError(`${field}_must_be_object`);
+    }
+  }
+}
+
+function firstNonEmptyString(...values) {
+  return values.find(value => typeof value === 'string' && value.trim()) || '';
+}
+
+function isPlainObject(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function canonicalFieldName(value) {
+  return String(value || '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toLowerCase();
+}
+
+function requestValidationError(code) {
+  const error = new Error(code);
+  error.code = code;
+  error.statusCode = 400;
+  return error;
+}
+
+function normalizeScrollPercent(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.min(100, Math.max(0, parsed));
+}
+
+function normalizeConversation(conversation = {}) {
+  return {
+    session_id: sanitizeContextText(conversation.session_id || conversation.sessionId, 120),
+    conversation_id: sanitizeContextText(conversation.conversation_id || conversation.conversationId || conversation.id, 120),
+    last_intent: sanitizeContextText(conversation.last_intent || conversation.lastIntent, 80),
+    unresolved_issue: sanitizeContextText(conversation.unresolved_issue || conversation.unresolvedIssue, 240),
+    last_answer_summary: sanitizeContextText(conversation.last_answer_summary || conversation.lastAnswerSummary, 500),
+    preferred_language: sanitizeContextText(conversation.preferred_language || conversation.preferredLanguage, 40),
+    last_confidence_label: sanitizeContextText(conversation.last_confidence_label || conversation.lastConfidenceLabel, 40)
+  };
+}
+
+export function confidenceLabel(confidence, threshold) {
+  if (confidence >= Math.max(0.85, threshold)) return 'high';
+  if (confidence >= threshold) return 'medium';
+  return 'low';
+}
+
+export function buildOpenActions({ citations, pageContext, responseLanguage }) {
+  const actionLanguage = responseLanguage || 'en-US';
+  const citationActions = citations
+    .filter((citation) => isPublicClinkDocsUrl(citation.url))
+    .map((citation) => ({
+      type: 'open_url',
+      label: citation.title || citation.id || localizedText('open_evidence', actionLanguage),
+      url: citation.url
+    }));
+
+  if (citationActions.length > 0) return citationActions;
+
+  if (pageContext.url) {
+    return [
+      {
+        type: 'open_url',
+        label: localizedText('open_current_page', actionLanguage),
+        url: pageContext.url
+      }
+    ];
+  }
+
+  return [];
+}

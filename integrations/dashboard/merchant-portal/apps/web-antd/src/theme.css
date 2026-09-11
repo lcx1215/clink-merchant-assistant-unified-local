@@ -1,0 +1,39 @@
+/* vxe下面的分页在英文无法显示完整的文案 修改宽度 */
+.vxe-pager--wrapper .vxe-select > .vxe-input {
+  width: 120px !important;
+}
+
+[data-theme='default'] {
+  .vben-menu.is-dark {
+    /* 菜单选中的背景色 */
+    --menu-item-active-background-color: linear-gradient(
+      to right,
+      #ff7c40,
+      #ff7da9
+    );
+
+    /* 菜单item(最末级)颜色 */
+    --menu-item-background-color: 222 12% 21%;
+
+    /* submenu颜色 */
+    --menu-submenu-background-color: 222 12% 21%;
+  }
+}
+
+/**
+主题色 按UI的颜色改
+*/
+.ant-btn-primary:not(:disabled):not(.ant-btn-background-ghost):not(
+    .ant-btn-dangerous
+  ) {
+  @apply from-primary bg-gradient-to-r to-[#ff7da9];
+}
+
+:root {
+  /** #F8F8F8 */
+  --background-deep: 0, 0%, 96%;
+}
+
+div.ant-card.ant-card-small .ant-card-head {
+  padding: 8px 12px;
+}

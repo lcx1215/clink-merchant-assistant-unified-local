@@ -1,0 +1,42 @@
+{
+  "menu": {
+    "name": "菜单名称",
+    "status": "菜单状态",
+    "show": "显示状态",
+    "tableTitle": "菜单列表",
+    "icon": "菜单图标",
+    "menuType": "菜单类型",
+    "auth": "权限标识",
+    "componentPath": "组件路径",
+    "createTime": "创建时间",
+    "parentMenu": "上级菜单",
+    "path": "路由地址",
+    "isFrame": "是否外链",
+    "isShow": "是否显示",
+    "params": "菜单参数",
+    "isCache": "是否缓存",
+    "searchIcon": "搜索图标"
+  },
+  "user": {
+    "title": "用户管理",
+    "userId": "用户ID",
+    "role": "角色",
+    "name": "名称",
+    "nickName": "昵称",
+    "email": "邮箱",
+    "emailRequired": "请输入正确的邮箱",
+    "avatar": "头像",
+    "createTime": "创建时间",
+    "phoneNumber": "手机号",
+    "merchantAccess": "商户权限",
+    "remark": "备注",
+    "details": "用户详情",
+    "resetPwd": "重置密码",
+    "resetUserPwd": "将向 {0} 发送重置密码邮件，是否继续？",
+    "resetMFA": "重置MFA",
+    "resetMFAConfirm": "确认要重置该用户的MFA密钥吗？"
+  },
+  "online": {
+    "onlineNum": "在线用户列表 (共 {0} 人在线)"
+  }
+}

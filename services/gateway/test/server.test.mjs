@@ -1,0 +1,2763 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import path from 'node:path';
+import {
+  createGatewayServer as createGatewayServerRuntime,
+  startGatewayServer
+} from '../src/server.mjs';
+import { loadConfig } from '../src/config.mjs';
+
+const packageRoot = path.resolve(import.meta.dirname, '../../..');
+const workspaceRoot = path.resolve(packageRoot, '../..');
+const gatewayPrefix = '/prod-api/customer-support-agent';
+
+test('standard health probes are public and readiness checks runtime state', async () => {
+  const runtime = createRuntimeStub();
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: { askAssistant: async () => ({ ok: true }) }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const health = await fetch(`${baseUrl}/healthz`);
+    const livez = await fetch(`${baseUrl}/livez`);
+    const readyz = await fetch(`${baseUrl}/readyz`);
+    const actuator = await fetch(`${baseUrl}/actuator/health/readiness`);
+
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), {
+      ok: true,
+      service: 'customer-support-agent-gateway',
+      engine: 'local',
+      api_version: 'v1'
+    });
+    assert.equal(livez.status, 200);
+    assert.deepEqual(await livez.json(), {
+      status: 'UP',
+      service: 'customer-support-agent-gateway'
+    });
+    assert.equal(readyz.status, 200);
+    assert.equal(actuator.status, 200);
+  });
+});
+
+test('gateway reports request and SSE endpoint lifecycles through one event loop monitor', async () => {
+  const activities = [];
+  let monitorCloseCalls = 0;
+  const eventLoopMonitor = {
+    trackRequest({ sse = false } = {}) {
+      const activity = {
+        sse,
+        closeCalls: 0
+      };
+      activities.push(activity);
+      return {
+        close() {
+          activity.closeCalls += 1;
+        }
+      };
+    },
+    recordBackpressure() {},
+    recordCancellation() {},
+    close() {
+      monitorCloseCalls += 1;
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    eventLoopMonitor,
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: { askAssistant: async () => ({ ok: true }) }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const health = await fetch(`${baseUrl}/healthz`);
+    const invalidStream = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+      postJsonOptions({ request_id: 'req-invalid-stream' })
+    );
+
+    assert.equal(health.status, 200);
+    assert.equal(invalidStream.status, 400);
+    assert.deepEqual(activities, [
+      { sse: false, closeCalls: 1 },
+      { sse: true, closeCalls: 1 }
+    ]);
+  });
+
+  assert.equal(monitorCloseCalls, 1);
+});
+
+test('gateway launcher installs removable signal handlers and sanitizes Nacos start failures', async () => {
+  const sigtermBefore = new Set(process.listeners('SIGTERM'));
+  const sigintBefore = new Set(process.listeners('SIGINT'));
+  const warnings = [];
+  const nacosRegistrar = {
+    async start() {
+      const error = new Error('private Nacos host detail');
+      error.code = 'nacos_start_failed';
+      error.reason = 'connection_failed';
+      throw error;
+    },
+    async stop() {
+      return { ok: true };
+    },
+    assertReady() {}
+  };
+  const server = startGatewayServer({
+    config: testConfig({ PORT: '0' }),
+    identityResolver: async () => resolvedIdentity(),
+    runtime: createRuntimeStub(),
+    configureRunStore: false,
+    installSignalHandlers: true,
+    nacosRegistrar,
+    logger: {
+      log() {},
+      warn(event, detail) {
+        warnings.push({ event, detail });
+      }
+    }
+  });
+
+  try {
+    await waitFor(() => server.listening);
+    await waitFor(() => Boolean(server.nacosRegistrationStart));
+    await server.nacosRegistrationStart;
+    assert.deepEqual(warnings, [{
+      event: 'nacos_registration_blocked',
+      detail: {
+        code: 'nacos_start_failed',
+        reason: 'connection_failed'
+      }
+    }]);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await server.nacosRegistrationStop;
+    for (const listener of process.listeners('SIGTERM')) {
+      if (!sigtermBefore.has(listener)) process.removeListener('SIGTERM', listener);
+    }
+    for (const listener of process.listeners('SIGINT')) {
+      if (!sigintBefore.has(listener)) process.removeListener('SIGINT', listener);
+    }
+  }
+});
+
+test('readiness fails closed without leaking runtime details', async () => {
+  const runtime = createRuntimeStub();
+  runtime.runs.ready = async () => {
+    const error = new Error('secret runtime table unavailable');
+    error.code = 'dynamodb_internal_detail';
+    throw error;
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: { askAssistant: async () => ({ ok: true }) }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/readyz`);
+    const body = await response.json();
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(body, {
+      status: 'DOWN',
+      service: 'customer-support-agent-gateway'
+    });
+  });
+});
+
+test('readiness fails closed for an invalid configured model request variant', async () => {
+  const server = createGatewayServer({
+    config: testConfig({
+      LLM_REQUEST_VARIANT: 'probe-all-protocols'
+    }),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: { askAssistant: async () => ({ ok: true }) }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/readyz`);
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      status: 'DOWN',
+      service: 'customer-support-agent-gateway'
+    });
+  });
+});
+
+test('direct and legacy browser-token routes are not exposed', async () => {
+  let gatewayAuthCalls = 0;
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: async (input) => {
+      gatewayAuthCalls += 1;
+      return testGatewayAuthVerifier(input);
+    },
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      askAssistant: async () => assert.fail('direct route reached orchestrator')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const probes = [
+      fetch(`${baseUrl}/assistant/query`, postJsonOptions({ message: 'direct' })),
+      fetch(`${baseUrl}/runtime`),
+      fetch(`${baseUrl}/manifest`),
+      fetch(`${baseUrl}/events`, postJsonOptions({})),
+      fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/runtime`, {
+        headers: sessionHeaders()
+      }),
+      fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/capabilities`, {
+        headers: sessionHeaders()
+      }),
+      fetch(`${baseUrl}${gatewayPrefix}/v1/agent/capabilities`, {
+        headers: sessionHeaders()
+      })
+    ];
+    const responses = await Promise.all(probes);
+
+    for (const response of responses) {
+      assert.equal(response.status, 404);
+      assert.deepEqual(await response.json(), {
+        ok: false,
+        error: 'not_found'
+      });
+    }
+    assert.equal(gatewayAuthCalls, 0);
+  });
+});
+
+test('company gateway allows prefixed conversation history list and detail routes', async () => {
+  let gatewayAuthCalls = 0;
+  const runtime = createRuntimeStub();
+  runtime.conversations.list = async () => ({
+    schema_version: 'assistant.conversations.list.v1',
+    conversations: []
+  });
+  runtime.conversations.get = async ({ conversation_id: conversationId }) => ({
+    schema_version: 'assistant.conversation.detail.v1',
+    conversation_id: conversationId,
+    turns: [{ request_id: 'req-route-detail' }]
+  });
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: async (input) => {
+      gatewayAuthCalls += 1;
+      return testGatewayAuthVerifier(input);
+    },
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('conversation GET reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const list = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations`,
+      { headers: sessionHeaders() }
+    );
+    const detail = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-route`,
+      { headers: sessionHeaders() }
+    );
+    const direct = await fetch(
+      `${baseUrl}/v1/assistant/conversations`,
+      { headers: sessionHeaders() }
+    );
+    const nested = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-route/turns`,
+      { headers: sessionHeaders() }
+    );
+    const invalid = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/%2F`,
+      { headers: sessionHeaders() }
+    );
+    const overlong = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/${'a'.repeat(181)}`,
+      { headers: sessionHeaders() }
+    );
+
+    assert.equal(list.status, 200);
+    assert.equal(detail.status, 200);
+    assert.equal(direct.status, 404);
+    assert.equal(nested.status, 404);
+    assert.equal(invalid.status, 404);
+    assert.equal(overlong.status, 404);
+    assert.equal(gatewayAuthCalls, 2);
+  });
+});
+
+test('company gateway conversation history rejects authentication failures before runtime reads', async () => {
+  const runtime = createRuntimeStub();
+  runtime.conversations.list = async () => assert.fail('unauthenticated list reached runtime');
+  runtime.conversations.get = async () => assert.fail('unauthenticated detail reached runtime');
+  const server = createGatewayServer({
+    config: testConfig(),
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('conversation GET reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const responses = await Promise.all([
+      fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/conversations`),
+      fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-auth`)
+    ]);
+
+    for (const response of responses) {
+      assert.equal(response.status, 401);
+      assert.deepEqual(await response.json(), {
+        ok: false,
+        error: {
+          code: 'company_gateway_login_headers_missing',
+          message: 'Authorization and ClientID are required.'
+        }
+      });
+    }
+  });
+});
+
+test('company gateway conversation history rejects incomplete authenticated identity', async () => {
+  const runtime = createRuntimeStub();
+  runtime.conversations.list = async () => assert.fail('incomplete identity reached runtime');
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: async () => ({
+      ok: true,
+      authContext: {
+        tenant_id: 'tnt_clinkpay',
+        merchant_id: 'mch_live',
+        scoped: true
+      }
+    }),
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('conversation GET reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations`,
+      { headers: sessionHeaders() }
+    );
+
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), {
+      ok: false,
+      error: {
+        code: 'identity_rejected',
+        message: 'Company identity was rejected.'
+      }
+    });
+  });
+});
+
+test('company gateway conversation history passes authContext to list and detail reads', async () => {
+  const authContext = {
+    ...resolvedIdentity(),
+    roles: ['merchant_history_reader'],
+    scopes: ['assistant:conversations:read']
+  };
+  const captured = [];
+  const runtime = createRuntimeStub();
+  runtime.conversations.list = async (input) => {
+    captured.push({ operation: 'list', input });
+    return {
+      schema_version: 'assistant.conversations.list.v1',
+      conversations: []
+    };
+  };
+  runtime.conversations.get = async (input) => {
+    captured.push({ operation: 'get', input });
+    return {
+      schema_version: 'assistant.conversation.detail.v1',
+      conversation_id: input.conversation_id,
+      turns: [{ request_id: 'req-auth-context' }]
+    };
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: async () => ({
+      ok: true,
+      authContext
+    }),
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('conversation GET reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const list = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations?limit=12&q=invoice&cursor=cursor-page-2`,
+      { headers: sessionHeaders() }
+    );
+    const detail = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-auth-context`,
+      { headers: sessionHeaders() }
+    );
+
+    assert.equal(list.status, 200);
+    assert.equal(detail.status, 200);
+    assert.deepEqual(captured, [
+      {
+        operation: 'list',
+        input: {
+          limit: '12',
+          cursor: 'cursor-page-2',
+          q: 'invoice',
+          exact_identity_scope: true,
+          auth_context: authContext
+        }
+      },
+      {
+        operation: 'get',
+        input: {
+          conversation_id: 'conv-auth-context',
+          exact_identity_scope: true,
+          auth_context: authContext
+        }
+      }
+    ]);
+  });
+});
+
+test('company gateway conversation list returns runtime data without model or knowledge readiness', async () => {
+  const expected = {
+    schema_version: 'assistant.conversations.list.v1',
+    request_id: 'req-list-history',
+    conversations: [
+      {
+        created_at: '2026-08-03T10:00:00.000Z',
+        conversation_id: 'conv-list',
+        question: 'How do I find an invoice?',
+        answer_preview: 'Open Billing and select Invoices.',
+        fallback: false,
+        id: '',
+        intent: '',
+        mode: 'answer',
+        page: {
+          product_area: '',
+          title: '',
+          visible_section: ''
+        },
+        received_at: '2026-08-03T10:05:00.000Z',
+        request_id: '',
+        summary: 'Open Billing and select Invoices.',
+        title: 'How do I find an invoice?',
+        turn_count: 2,
+        updated_at: '2026-08-03T10:05:00.000Z'
+      }
+    ],
+    pagination: {
+      limit: 5,
+      returned: 1,
+      total_available: 1,
+      has_more: true,
+      next_cursor: 'cursor-next-page'
+    }
+  };
+  const runtime = createRuntimeStub();
+  runtime.runs.ready = async () => assert.fail('conversation list checked run readiness');
+  runtime.knowledge = {
+    warmup: async () => assert.fail('conversation list checked knowledge readiness')
+  };
+  runtime.model = {
+    ready: async () => assert.fail('conversation list checked model readiness')
+  };
+  runtime.conversations.list = async ({ limit, q }) => {
+    assert.equal(limit, '5');
+    assert.equal(q, 'invoice');
+    return {
+      ...expected,
+      conversations: [
+        {
+          ...expected.conversations[0],
+          knowledge_count: 3,
+          model: {
+            latency_ms: 12,
+            model: 'internal-model',
+            status: 'ok'
+          }
+        }
+      ],
+      filters: {
+        q: 'invoice'
+      },
+      source: 'dynamodb-conversation-store'
+    };
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('conversation list reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations?limit=5&q=invoice`,
+      { headers: sessionHeaders() }
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), expected);
+  });
+});
+
+test('company gateway conversation detail returns only public history fields', async () => {
+  const expected = {
+    schema_version: 'assistant.conversation.detail.v1',
+    request_id: 'req-detail-history',
+    conversation_id: 'conv-detail',
+    turns: [
+      {
+        request_id: 'req-detail-turn',
+        conversation_id: 'conv-detail',
+        fallback: false,
+        id: '',
+        intent: '',
+        knowledge: [
+          {
+            id: 'internal-doc-id',
+            source: 'docs',
+            title: 'Internal source title',
+            url: 'https://docs.clinkbill.com/api-reference/introduction'
+          }
+        ],
+        mode: 'answer',
+        page_context: {
+          product_area: 'Billing',
+          title: 'Invoices',
+          visible_section: 'Invoice list'
+        },
+        question: 'Where is my invoice?',
+        answer: 'Open Billing and select Invoices.',
+        received_at: ''
+      }
+    ]
+  };
+  const runtime = createRuntimeStub();
+  runtime.conversations.get = async ({ conversation_id: conversationId }) => {
+    assert.equal(conversationId, 'conv-detail');
+    return {
+      ...expected,
+      turns: [
+        {
+          ...expected.turns[0],
+          caller: 'internal-caller',
+          identity_scope: resolvedIdentity(),
+          knowledge: [
+            {
+              id: 'internal-doc-id',
+              canonical_id: 'internal-canonical-id',
+              mount_id: 'internal-mount',
+              source: 'knowledge-mount',
+              title: 'Internal source title',
+              url: 'https://docs.clinkbill.com/api-reference/introduction'
+            },
+            {
+              id: 'private-source',
+              title: 'Private source',
+              url: 'https://internal.example.test/private'
+            }
+          ],
+          model: {
+            model: 'internal-model',
+            status: 'ok'
+          }
+        }
+      ],
+      source: 'dynamodb-conversation-store'
+    };
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('conversation detail reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-detail`,
+      { headers: sessionHeaders() }
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), expected);
+  });
+});
+
+test('company gateway conversation detail returns 404 when no scoped turns are visible', async () => {
+  const runtime = createRuntimeStub();
+  runtime.conversations.get = async () => ({
+    schema_version: 'assistant.conversation.detail.v1',
+    conversation_id: 'conv-hidden-or-missing',
+    turns: []
+  });
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('empty conversation detail reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-hidden-or-missing`,
+      { headers: sessionHeaders() }
+    );
+
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), {
+      ok: false,
+      error: 'not_found'
+    });
+  });
+});
+
+test('company gateway conversation history rejects malformed runtime envelopes', async () => {
+  const runtime = createRuntimeStub();
+  runtime.conversations.list = async () => ({
+    schema_version: 'assistant.conversations.list.v1'
+  });
+  runtime.conversations.get = async () => ({
+    schema_version: 'assistant.conversation.detail.v1',
+    conversation_id: 'conv-malformed'
+  });
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('malformed history reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const list = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations`,
+      { headers: sessionHeaders() }
+    );
+    const detail = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-malformed`,
+      { headers: sessionHeaders() }
+    );
+
+    for (const response of [list, detail]) {
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), {
+        ok: false,
+        error: 'conversation_history_unavailable'
+      });
+    }
+  });
+});
+
+test('HTTP parsing rejects empty, invalid, and oversized JSON and serves favicon without auth', async () => {
+  const server = createGatewayServer({
+    config: testConfig({
+      MAX_REQUEST_BODY_BYTES: '32'
+    }),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      askAssistant: async () => assert.fail('invalid HTTP body reached orchestrator')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const favicon = await fetch(`${baseUrl}/favicon.ico`);
+    assert.equal(favicon.status, 204);
+    assert.match(favicon.headers.get('content-type') || '', /^image\/x-icon/);
+
+    const empty = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      }
+    });
+    assert.equal(empty.status, 400);
+    assert.equal((await empty.json()).error, 'empty_json_body');
+
+    const invalid = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: '{'
+    });
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).error, 'invalid_json_body');
+
+    const oversized = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({
+        message: 'x'.repeat(100)
+      })
+    });
+    assert.equal(oversized.status, 413);
+    assert.equal((await oversized.json()).error, 'request_body_too_large');
+  });
+});
+
+test('HTTP errors hide unsafe internal codes', async () => {
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      async askAssistant() {
+        const error = new Error('private validation detail');
+        error.code = 'private error with spaces';
+        error.statusCode = 400;
+        throw error;
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req-unsafe-error',
+        message: 'trigger unsafe error'
+      })
+    );
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), {
+      ok: false,
+      error: 'invalid_request'
+    });
+  });
+});
+
+test('company gateway endpoints reject invalid request shapes before orchestration', async () => {
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      askAssistant: async () => assert.fail('invalid query reached orchestrator'),
+      suggestContextCards: async () => assert.fail('invalid context request reached orchestrator')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const cases = [
+      {
+        path: '/v1/assistant/query',
+        body: { message: {} },
+        error: 'message_must_be_string'
+      },
+      {
+        path: '/v1/assistant/query',
+        body: { message: 'valid', request_id: {} },
+        error: 'request_id_must_be_string'
+      },
+      {
+        path: '/v1/assistant/query-stream',
+        body: { message: '   ' },
+        error: 'message_required'
+      },
+      {
+        path: '/v1/assistant/context-cards',
+        body: { page_context: [] },
+        error: 'page_context_must_be_object'
+      },
+      {
+        path: '/v1/assistant/query',
+        body: [],
+        error: 'request_body_must_be_object'
+      }
+    ];
+
+    for (const item of cases) {
+      const response = await fetch(`${baseUrl}${gatewayPrefix}${item.path}`, postJsonOptions(item.body));
+      assert.equal(response.status, 400, item.error);
+      assert.deepEqual(await response.json(), {
+        ok: false,
+        error: item.error
+      });
+    }
+  });
+});
+
+test('company gateway query rejects requests missing forwarded login headers', async () => {
+  let orchestratorCalled = false;
+  const server = createGatewayServer({
+    config: testConfig(),
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      askAssistant: async () => {
+        orchestratorCalled = true;
+        assert.fail('missing login headers reached orchestrator');
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'missing gateway session' })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 401);
+    assert.deepEqual(body, {
+      ok: false,
+      error: {
+        code: 'company_gateway_login_headers_missing',
+        message: 'Authorization and ClientID are required.'
+      }
+    });
+    assert.equal(orchestratorCalled, false);
+  });
+});
+
+test('company gateway query rejects overlong resolved identity before model or persistence', async () => {
+  let modelCalls = 0;
+  let persistenceCalls = 0;
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    reserve: async () => {
+      persistenceCalls += 1;
+      assert.fail('overlong identity reached persistence');
+    }
+  };
+  const server = createGatewayServer({
+    identityResolver: async () => ({
+      ...resolvedIdentity(),
+      tenant_id: 't'.repeat(121)
+    }),
+    runtime,
+    orchestrator: {
+      askAssistant: async () => {
+        modelCalls += 1;
+        assert.fail('overlong identity reached model');
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({ message: 'identity length check' })
+    });
+
+    assert.equal(response.status, 401);
+    assert.deepEqual(await response.json(), {
+      ok: false,
+      error: {
+        code: 'identity_rejected',
+        message: 'Company identity was rejected.'
+      }
+    });
+    assert.equal(modelCalls, 0);
+    assert.equal(persistenceCalls, 0);
+  });
+});
+
+test('company gateway query denies login users outside feature access before model or persistence', async () => {
+  let featureAccessCalls = 0;
+  let modelCalls = 0;
+  let persistenceCalls = 0;
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    reserve: async () => {
+      persistenceCalls += 1;
+      assert.fail('disabled login user reached persistence');
+    }
+  };
+  const server = createGatewayServer({
+    featureAccessResolver: async () => {
+      featureAccessCalls += 1;
+      return false;
+    },
+    runtime,
+    orchestrator: {
+      askAssistant: async () => {
+        modelCalls += 1;
+        assert.fail('disabled login user reached model');
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({ message: 'feature access check' })
+    });
+
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), {
+      ok: false,
+      error: {
+        code: 'customer_support_agent_not_enabled',
+        message: 'Customer support agent is not enabled for this login user.'
+      }
+    });
+    assert.equal(featureAccessCalls, 1);
+    assert.equal(modelCalls, 0);
+    assert.equal(persistenceCalls, 0);
+  });
+});
+
+test('company gateway query discards browser identity while preserving ordinary business context', async () => {
+  let capturedInput = null;
+  let recordedTurn = null;
+  let recordedEvent = null;
+  const runtime = createRuntimeStub();
+  runtime.interactions.record = async (input) => {
+    recordedTurn = input.conversation;
+    recordedEvent = input.event;
+    return { ok: true, reused: false };
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    identityResolver: async () => resolvedIdentity(),
+    runtime,
+    orchestrator: {
+      askAssistant: async (input) => {
+        capturedInput = input;
+        return {
+          schema_version: 'assistant.response.v1',
+          request_id: input.request_id,
+          mode: 'answer',
+          product: 'ClinkBill',
+          reply: '标准网关路径已到达 Agent。',
+          intent: 'go_live',
+          confidence: 0.94,
+          needs_handoff: false,
+          citations: [
+            {
+              id: 'go-live-guide',
+              source: 'clink-official-docs',
+              title: 'Go-live guide',
+              url: 'https://docs.clinkbill.com/go-live'
+            }
+          ],
+          tool_results: [{ tool: 'llm.openai-compatible', status: 'ok' }],
+          context_audit: { hidden: true },
+          source: 'runtime:model:openai-compatible'
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({
+        request_id: 'req_standard_query',
+        caller: 'clinkbill-web-antd',
+        message: '我现在要干什么？',
+        authorization: 'Bearer body-authorization-secret',
+        ClientID: 'body-client-secret',
+        tenant_id: 'tnt_spoof_root',
+        merchantId: 'mch_spoof_root',
+        'person-id': 'person_spoof_root',
+        auth_context: spoofedScope(),
+        identity_scope: spoofedScope(),
+        metadata: {
+          safe_label: 'keep-me',
+          tenant: { label: 'Current tenant workspace' },
+          user: {
+            email: 'metadata-user@example.com'
+          },
+          credentials: {
+            authorization: 'Bearer nested-authorization-secret',
+            client_id: 'nested-client-secret'
+          },
+          auth_context: spoofedScope(),
+          identity_scope: spoofedScope(),
+          nested: {
+            tenantId: 'tnt_spoof_nested',
+            list: [
+              {
+                merchant: { label: 'Merchant settings page' },
+                merchant_id: 'mch_spoof_nested',
+                identityScope: spoofedScope(),
+                person: { label: 'Support contact section' },
+                user: {
+                  email: 'nested-user@example.com'
+                }
+              }
+            ]
+          }
+        },
+        user: {
+          email: 'merchant@example.com',
+          person_id: 'person_spoof_user',
+          profile: {
+            authContext: spoofedScope()
+          }
+        }
+      })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(body.reply, '标准网关路径已到达 Agent。');
+    assert.equal(body.confidence, undefined);
+    assert.equal(body.tool_results, undefined);
+    assert.equal(body.context_audit, undefined);
+    assert.equal(body.needs_handoff, undefined);
+    assert.equal(body.handoff, undefined);
+    assert.deepEqual(body.sources, [
+      {
+        id: 'go-live-guide',
+        title: 'Go-live guide',
+        label: 'Clink Docs',
+        kind: 'docs',
+        url: 'https://docs.clinkbill.com/go-live'
+      }
+    ]);
+    assert.equal(capturedInput.auth_context.scoped, true);
+    assert.equal(capturedInput.auth_context.source, 'company_identity_services');
+    assert.equal(capturedInput.auth_context.tenant_id, 'tnt_clinkpay');
+    assert.equal(capturedInput.auth_context.merchant_id, 'mch_live');
+    assert.equal(capturedInput.auth_context.person_id, 'person_10001');
+    assert.equal(capturedInput.metadata.auth_context.scoped, true);
+    assert.equal(capturedInput.metadata.safe_label, 'keep-me');
+    assert.deepEqual(capturedInput.metadata.tenant, {
+      label: 'Current tenant workspace'
+    });
+    assert.deepEqual(capturedInput.metadata.nested.list[0].merchant, {
+      label: 'Merchant settings page'
+    });
+    assert.deepEqual(capturedInput.metadata.nested.list[0].person, {
+      label: 'Support contact section'
+    });
+    assert.equal('user' in capturedInput, false);
+    assert.equal('user' in capturedInput.metadata, false);
+    assert.equal('user' in capturedInput.metadata.nested.list[0], false);
+    assert.doesNotMatch(
+      JSON.stringify(capturedInput),
+      /tnt_spoof|mch_spoof|person_spoof|authorization-secret|client-secret|dashboard-access-token|dashboard-client-id|merchant@example|metadata-user@example|nested-user@example/
+    );
+    assert.equal(recordedTurn.endpoint, `${gatewayPrefix}/v1/assistant/query`);
+    assert.equal(recordedEvent.event.event_type, 'assistant.response.completed');
+    assert.equal(recordedEvent.auth_context.scoped, true);
+    assert.equal(recordedEvent.auth_context.tenant_id, capturedInput.auth_context.tenant_id);
+    assert.doesNotMatch(
+      JSON.stringify({ recordedTurn, recordedEvent }),
+      /tnt_spoof|mch_spoof|person_spoof|authorization-secret|client-secret|dashboard-access-token|dashboard-client-id|merchant@example|metadata-user@example|nested-user@example/
+    );
+  });
+});
+
+test('company gateway query logs the eight RunContext stages and records completion once', async () => {
+  const logs = [];
+  let completionWrites = 0;
+  let recordedAnswer = null;
+  const runtime = createRuntimeStub();
+  runtime.conversations.get = async () => ({ turns: [] });
+  runtime.knowledge = {
+    async retrieve() {
+      return [];
+    }
+  };
+  runtime.tools = {
+    async loadBillingContext() {
+      return {
+        source: 'test',
+        customer: { verified: false },
+        transactions: [],
+        invoices: [],
+        subscriptions: []
+      };
+    },
+    async validateClinkSupportInput() {
+      return [];
+    }
+  };
+  runtime.model = {
+    async generateAnswer() {
+      return {
+        reply: 'RunContext answer',
+        intent: 'ignored-model-intent',
+        confidence: 0.9,
+        needs_handoff: false,
+        citations: [],
+        tool_results: [],
+        response_strategy: { answer_mode: 'open_answer' },
+        source: 'runtime:model:test',
+        knowledge_base: 'ClinkBill'
+      };
+    }
+  };
+  runtime.interactions.record = async (input) => {
+    completionWrites += 1;
+    recordedAnswer = input.conversation.answer;
+    return { ok: true, reused: false };
+  };
+  const server = createGatewayServer({
+    config: testConfig({
+      RUN_CONTEXT_IO_DETAIL_ENABLED: 'true'
+    }),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    runLogger(line) {
+      logs.push(JSON.parse(line));
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req-run-context-http',
+        message: '当前页面下一步做什么？',
+        conversation: {
+          conversation_id: 'conversation-run-context-http'
+        },
+        page_context: {
+          title: 'Developers',
+          product_area: 'Developers',
+          visible_text: 'API Keys Webhooks Checkout Session'
+        }
+      })
+    );
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.intent, 'general_support');
+    assert.equal('run_context' in body, false);
+    assert.equal('io_detail' in body, false);
+  });
+
+  assert.equal(completionWrites, 1);
+  assert.equal(recordedAnswer.run_context.io.completion_writes, 1);
+  assert.deepEqual(Object.keys(recordedAnswer.run_context.io_detail.operations), [
+    'gateway_auth',
+    'request_readiness',
+    'interaction_reservation',
+    'conversation_read',
+    'knowledge_read',
+    'billing_context_read',
+    'support_validation',
+    'model_generate',
+    'answer_boundary'
+  ]);
+  for (const operation of Object.values(recordedAnswer.run_context.io_detail.operations)) {
+    assert.equal(operation.status, 'ok');
+    assert.equal(operation.attempts, 1);
+    assert.equal(Number.isInteger(operation.latency_ms), true);
+  }
+  const stepLogs = logs.filter(item => item.event === 'assistant_run_step');
+  const ioLogs = logs.filter(item => item.event === 'assistant_run_io');
+  assert.deepEqual(stepLogs.map((item) => item.step), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(stepLogs.map((item) => item.state), [
+    'received',
+    'authorized',
+    'reserved',
+    'classified',
+    'grounded',
+    'generated',
+    'validated',
+    'completed'
+  ]);
+  assert.equal(stepLogs.at(-1).io.conversation_reads, 1);
+  assert.equal(stepLogs.at(-1).io.knowledge_reads, 1);
+  assert.equal(stepLogs.at(-1).io.model_calls, 1);
+  assert.equal(stepLogs.at(-1).io.completion_writes, 1);
+  assert.equal(stepLogs.at(-1).io.orchestrator_reentries, 0);
+  assert.equal(stepLogs.at(-1).io.tool_reads, 2);
+  assert.deepEqual(ioLogs.map(item => item.operation), [
+    'gateway_auth',
+    'request_readiness',
+    'interaction_reservation',
+    'conversation_read',
+    'knowledge_read',
+    'billing_context_read',
+    'support_validation',
+    'model_generate',
+    'answer_boundary',
+    'interaction_commit',
+    'response_write'
+  ]);
+  assert.equal(ioLogs.every(item => item.request_id === 'req-run-context-http'), true);
+});
+
+test('human support requests remain inside all eight monitored RunContext stages', async () => {
+  const logs = [];
+  let completionWrites = 0;
+  let recordedAnswer = null;
+  const runtime = createRuntimeStub();
+  runtime.knowledge = {
+    async retrieve() {
+      return [];
+    }
+  };
+  runtime.tools = {
+    async loadBillingContext() {
+      return {
+        source: 'test',
+        customer: { verified: false },
+        transactions: [],
+        invoices: [],
+        subscriptions: []
+      };
+    },
+    async validateClinkSupportInput() {
+      return [];
+    }
+  };
+  runtime.model = {
+    async generateAnswer() {
+      return {
+        reply: '我可以帮你整理问题和需要提供给人工支持的信息。',
+        confidence: 0.9,
+        needs_handoff: false,
+        citations: [],
+        tool_results: [],
+        response_strategy: { answer_mode: 'open_answer' },
+        source: 'runtime:model:test',
+        knowledge_base: 'ClinkBill'
+      };
+    }
+  };
+  runtime.interactions.record = async (input) => {
+    completionWrites += 1;
+    recordedAnswer = input.conversation.answer;
+    return { ok: true, reused: false };
+  };
+  const server = createGatewayServer({
+    config: testConfig({
+      RUN_CONTEXT_IO_DETAIL_ENABLED: 'true'
+    }),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    runLogger(line) {
+      logs.push(JSON.parse(line));
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req-human-run-context-http',
+        message: '看来只能找真人帮助我了'
+      })
+    );
+
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.intent, 'human_request');
+    assert.deepEqual(body.handoff, {
+      recommended: true,
+      priority: 'P2',
+      type: 'explicit_human_request',
+      reason: 'explicit_human_request'
+    });
+    assert.equal(
+      body.reply,
+      '可以，请通过当前平台的支持入口或官方支持渠道转人工继续处理。请勿发送密钥、密码或验证码。'
+    );
+    assert.deepEqual(body.sources, []);
+  });
+
+  assert.equal(completionWrites, 1);
+  assert.equal(recordedAnswer.run_context.io.completion_writes, 1);
+  const stepLogs = logs.filter(item => item.event === 'assistant_run_step');
+  const ioLogs = logs.filter(item => item.event === 'assistant_run_io');
+  assert.deepEqual(stepLogs.map((item) => item.step), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(stepLogs.map((item) => item.state), [
+    'received',
+    'authorized',
+    'reserved',
+    'classified',
+    'grounded',
+    'generated',
+    'validated',
+    'completed'
+  ]);
+  assert.equal(stepLogs.at(-1).io.conversation_reads, 0);
+  assert.equal(stepLogs.at(-1).io.knowledge_reads, 1);
+  assert.equal(stepLogs.at(-1).io.model_calls, 1);
+  assert.equal(stepLogs.at(-1).io.tool_reads, 2);
+  assert.equal(stepLogs.at(-1).io.interaction_reservations, 1);
+  assert.equal(stepLogs.at(-1).io.completion_writes, 1);
+  assert.equal(stepLogs.at(-1).io.orchestrator_reentries, 0);
+  assert.deepEqual(ioLogs.map(item => item.operation), [
+    'gateway_auth',
+    'request_readiness',
+    'interaction_reservation',
+    'conversation_read',
+    'knowledge_read',
+    'billing_context_read',
+    'support_validation',
+    'model_generate',
+    'answer_boundary',
+    'interaction_commit',
+    'response_write'
+  ]);
+});
+
+test('company gateway query prefers the atomic interaction runtime port', async () => {
+  let recordedInteraction = null;
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    reserve: async () => ({
+      ok: true,
+      reserved: true,
+      interactionKey: 'atomic-interaction',
+      token: 'atomic-interaction-token'
+    }),
+    record: async (input) => {
+      recordedInteraction = input;
+      return { ok: true, reused: false };
+    }
+  };
+  runtime.conversations.recordTurn = async () => {
+    assert.fail('atomic interaction must not call conversation store separately');
+  };
+  runtime.events.record = async () => {
+    assert.fail('atomic interaction must not call event store separately');
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async (input) => ({
+        schema_version: 'assistant.response.v1',
+        request_id: input.request_id,
+        reply: 'atomic interaction',
+        intent: 'general_support'
+      })
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, postJsonOptions({
+      request_id: 'req_atomic_interaction',
+      message: 'record atomically'
+    }));
+
+    assert.equal(response.status, 200);
+    assert.equal(recordedInteraction.conversation.answer.request_id, 'req_atomic_interaction');
+    assert.equal(recordedInteraction.event.event.event_type, 'assistant.response.completed');
+  });
+});
+
+test('company gateway query fails closed when the atomic interaction port is unavailable', async () => {
+  let modelCalls = 0;
+  const runtime = createRuntimeStub();
+  delete runtime.interactions;
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async () => {
+        modelCalls += 1;
+        return {
+          schema_version: 'assistant.response.v1',
+          reply: 'must not run',
+          intent: 'general_support'
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, postJsonOptions({
+      request_id: 'req_missing_atomic_store',
+      message: 'must fail closed'
+    }));
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), {
+      ok: false,
+      error: 'atomic_interaction_store_not_configured'
+    });
+    assert.equal(modelCalls, 0);
+  });
+});
+
+test('company gateway query replays a completed duplicate without calling the model again', async () => {
+  let modelCalls = 0;
+  let replayResponse = null;
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    reserve: async () => {
+      if (!replayResponse) {
+        return {
+          ok: true,
+          reserved: true,
+          interactionKey: 'duplicate-query',
+          token: 'duplicate-query-token'
+        };
+      }
+      return {
+        ok: true,
+        replay: true,
+        status: 'completed',
+        response: replayResponse
+      };
+    },
+    record: async (input) => {
+      replayResponse = input.conversation.public_response;
+      return { ok: true, reused: false };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async (input) => {
+        modelCalls += 1;
+        return {
+          schema_version: 'assistant.response.v1',
+          request_id: input.request_id,
+          reply: `answer-${modelCalls}`,
+          intent: 'general_support'
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const request = {
+      request_id: 'req_duplicate_query',
+      idempotency_key: 'idem_duplicate_query',
+      message: 'same request'
+    };
+    const first = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions(request)
+    );
+    const second = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions(request)
+    );
+
+    assert.equal(first.status, 200);
+    assert.equal((await first.json()).reply, 'answer-1');
+    assert.equal(second.status, 200);
+    assert.equal((await second.json()).reply, 'answer-1');
+    assert.equal(modelCalls, 1);
+  });
+});
+
+test('company gateway query rejects a reused key with a different payload before orchestration', async () => {
+  let modelCalls = 0;
+  let reserved = false;
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    reserve: async () => {
+      if (!reserved) {
+        reserved = true;
+        return {
+          ok: true,
+          reserved: true,
+          interactionKey: 'payload-conflict',
+          token: 'payload-conflict-token'
+        };
+      }
+      const error = new Error('dynamodb_interaction_duplicate');
+      error.code = 'dynamodb_interaction_duplicate';
+      error.statusCode = 409;
+      throw error;
+    },
+    record: async () => ({ ok: true, reused: false }),
+    release: async () => {
+      reserved = false;
+      return { ok: true, released: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async (input) => {
+        modelCalls += 1;
+        return {
+          schema_version: 'assistant.response.v1',
+          request_id: input.request_id,
+          reply: input.message,
+          intent: 'general_support'
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const first = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req_payload_conflict',
+        idempotency_key: 'idem_payload_conflict',
+        message: 'first payload'
+      })
+    );
+    const second = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req_payload_conflict',
+        idempotency_key: 'idem_payload_conflict',
+        message: 'different payload'
+      })
+    );
+
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 409);
+    assert.equal((await second.json()).error, 'dynamodb_interaction_duplicate');
+    assert.equal(modelCalls, 1);
+  });
+});
+
+test('company gateway query atomically rejects a concurrent duplicate before orchestration', async () => {
+  let reserved = false;
+  let modelCalls = 0;
+  const firstModel = deferred();
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    reserve: async () => {
+      if (reserved) {
+        const error = new Error('dynamodb_interaction_duplicate');
+        error.code = 'dynamodb_interaction_duplicate';
+        error.statusCode = 409;
+        throw error;
+      }
+      reserved = true;
+      return {
+        ok: true,
+        reserved: true,
+        interactionKey: 'concurrent-duplicate',
+        token: 'concurrent-duplicate-token'
+      };
+    },
+    record: async () => ({ ok: true, reused: false }),
+    release: async () => {
+      reserved = false;
+      return { ok: true, released: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      askAssistant: async (input) => {
+        modelCalls += 1;
+        await firstModel.promise;
+        return {
+          schema_version: 'assistant.response.v1',
+          request_id: input.request_id,
+          reply: 'first answer',
+          intent: 'general_support'
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const request = {
+      request_id: 'req_concurrent_duplicate',
+      idempotency_key: 'idem_concurrent_duplicate',
+      message: 'same concurrent request'
+    };
+    const firstPromise = fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions(request)
+    );
+    await waitFor(() => modelCalls === 1);
+    const second = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions(request)
+    );
+
+    assert.equal(second.status, 409);
+    assert.equal((await second.json()).error, 'dynamodb_interaction_duplicate');
+    assert.equal(modelCalls, 1);
+
+    firstModel.resolve();
+    const first = await firstPromise;
+    assert.equal(first.status, 200);
+    assert.equal((await first.json()).reply, 'first answer');
+  });
+});
+
+test('company gateway query records one failed terminal receipt without releasing its reservation', async () => {
+  const ioLogs = [];
+  let records = 0;
+  let releases = 0;
+  let failedConversation = null;
+  const reservation = {
+    ok: true,
+    reserved: true,
+    interactionKey: 'failed-query',
+    token: 'failed-query-token'
+  };
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    reserve: async () => reservation,
+    record: async (input) => {
+      records += 1;
+      failedConversation = input.conversation;
+      return { ok: true, status: 'failed' };
+    },
+    release: async (input) => {
+      releases += 1;
+      assert.deepEqual(input.reservation, reservation);
+      return { ok: true, released: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig({
+      RUN_CONTEXT_IO_DETAIL_ENABLED: 'true'
+    }),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    runLogger(line) {
+      const value = JSON.parse(line);
+      if (value.event === 'assistant_run_io') ioLogs.push(value);
+    },
+    orchestrator: {
+      askAssistant: async () => {
+        const error = new Error('provider failed');
+        error.code = 'provider_failed';
+        throw error;
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req_failed_query',
+        idempotency_key: 'idem_failed_query',
+        message: 'release failed request'
+      })
+    );
+
+    assert.equal(response.status, 500);
+    assert.equal((await response.json()).error, 'provider_failed');
+    assert.equal(records, 1);
+    assert.equal(releases, 0);
+    assert.equal(failedConversation.terminal_status, 'failed');
+    assert.deepEqual(failedConversation.public_response, {
+      ok: false,
+      error: 'provider_failed'
+    });
+    assert.deepEqual(
+      ioLogs
+        .filter(item => item.operation === 'interaction_commit')
+        .map(item => ({
+          request_id: item.request_id,
+          status: item.status
+        })),
+      [{
+        request_id: 'req_failed_query',
+        status: 'ok'
+      }]
+    );
+  });
+});
+
+test('company gateway cancellation aborts one model call, releases the reservation, and allows retry', async () => {
+  const ioLogs = [];
+  let activeReservation = false;
+  let cancellationMetrics = 0;
+  let modelCalls = 0;
+  let records = 0;
+  let releases = 0;
+  let releaseFirstModel;
+  const runtime = createRuntimeStub();
+  runtime.conversations.get = async () => ({ turns: [] });
+  runtime.knowledge = { retrieve: async () => [] };
+  runtime.tools = {
+    loadBillingContext: async () => ({ transactions: [], invoices: [], subscriptions: [] }),
+    validateClinkSupportInput: async () => []
+  };
+  runtime.model = {
+    async generateAnswer(_query, context = {}) {
+      modelCalls += 1;
+      if (modelCalls === 1) {
+        await new Promise((resolve, reject) => {
+          releaseFirstModel = resolve;
+          context.signal?.addEventListener('abort', () => {
+            const error = context.signal.reason || new Error('client disconnected');
+            error.code ||= 'client_disconnected';
+            reject(error);
+          }, { once: true });
+        });
+      }
+      return {
+        reply: 'retry answer',
+        intent: 'general_support',
+        confidence: 0.9,
+        needs_handoff: false,
+        citations: [],
+        tool_results: [],
+        response_strategy: { answer_mode: 'open_answer' },
+        source: 'runtime:model:test',
+        knowledge_base: 'ClinkBill'
+      };
+    }
+  };
+  runtime.interactions = {
+    async reserve() {
+      if (activeReservation) {
+        return { ok: true, in_progress: true, status: 'processing' };
+      }
+      activeReservation = true;
+      return {
+        ok: true,
+        reserved: true,
+        interactionKey: 'cancelled-request',
+        token: `token-${modelCalls + 1}`
+      };
+    },
+    async record() {
+      records += 1;
+      activeReservation = false;
+      return { ok: true };
+    },
+    async release() {
+      releases += 1;
+      activeReservation = false;
+      return { ok: true, released: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig({
+      REQUEST_ABORT_PROPAGATION_ENABLED: 'true',
+      RUN_CONTEXT_IO_DETAIL_ENABLED: 'true'
+    }),
+    eventLoopMonitor: {
+      trackRequest() {
+        return { close() {} };
+      },
+      recordBackpressure() {},
+      recordCancellation() {
+        cancellationMetrics += 1;
+      },
+      close() {}
+    },
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runLogger(line) {
+      const value = JSON.parse(line);
+      if (value.event === 'assistant_run_io') ioLogs.push(value);
+    },
+    runtime
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const target = new URL(`${baseUrl}${gatewayPrefix}/v1/assistant/query`);
+    const firstRequest = http.request({
+      hostname: target.hostname,
+      port: target.port,
+      path: target.pathname,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      }
+    });
+    firstRequest.on('error', () => {});
+    firstRequest.end(JSON.stringify({
+      request_id: 'req-cancel-retry',
+      idempotency_key: 'idem-cancel-retry',
+      message: 'cancel this request'
+    }));
+
+    try {
+      await waitFor(() => modelCalls === 1);
+      firstRequest.destroy();
+      await waitFor(() => releases === 1, { timeoutMs: 1_000 });
+
+      const retry = await fetch(
+        `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+        postJsonOptions({
+          request_id: 'req-cancel-retry',
+          idempotency_key: 'idem-cancel-retry',
+          message: 'cancel this request'
+        })
+      );
+
+      assert.equal(retry.status, 200);
+      assert.equal((await retry.json()).reply, 'retry answer');
+      assert.equal(modelCalls, 2);
+      assert.equal(records, 1);
+      assert.equal(releases, 1);
+      assert.equal(cancellationMetrics, 1);
+      assert.deepEqual(
+        ioLogs
+          .filter(item => item.operation === 'interaction_release')
+          .map(item => ({
+            request_id: item.request_id,
+            status: item.status
+          })),
+        [{
+          request_id: 'req-cancel-retry',
+          status: 'ok'
+        }]
+      );
+    } finally {
+      releaseFirstModel?.();
+      firstRequest.destroy();
+    }
+  });
+});
+
+test('company gateway cancellation discards a late model result before interaction commit', async () => {
+  let cancellationMetrics = 0;
+  let modelCalls = 0;
+  let records = 0;
+  let releases = 0;
+  let releaseModel;
+  const modelGate = new Promise(resolve => {
+    releaseModel = resolve;
+  });
+  const runtime = createRuntimeStub();
+  runtime.conversations.get = async () => ({ turns: [] });
+  runtime.knowledge = { retrieve: async () => [] };
+  runtime.tools = {
+    loadBillingContext: async () => ({ transactions: [], invoices: [], subscriptions: [] }),
+    validateClinkSupportInput: async () => []
+  };
+  runtime.model = {
+    async generateAnswer() {
+      modelCalls += 1;
+      await modelGate;
+      return {
+        reply: 'late answer',
+        intent: 'general_support',
+        confidence: 0.9,
+        needs_handoff: false,
+        citations: [],
+        tool_results: [],
+        response_strategy: { answer_mode: 'open_answer' },
+        source: 'runtime:model:test',
+        knowledge_base: 'ClinkBill'
+      };
+    }
+  };
+  runtime.interactions = {
+    async reserve() {
+      return {
+        ok: true,
+        reserved: true,
+        interactionKey: 'late-cancelled-request',
+        token: 'late-cancelled-token'
+      };
+    },
+    async record() {
+      records += 1;
+      return { ok: true };
+    },
+    async release() {
+      releases += 1;
+      return { ok: true, released: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig({
+      REQUEST_ABORT_PROPAGATION_ENABLED: 'true'
+    }),
+    eventLoopMonitor: {
+      trackRequest() {
+        return { close() {} };
+      },
+      recordBackpressure() {},
+      recordCancellation() {
+        cancellationMetrics += 1;
+      },
+      close() {}
+    },
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const target = new URL(`${baseUrl}${gatewayPrefix}/v1/assistant/query`);
+    const request = http.request({
+      hostname: target.hostname,
+      port: target.port,
+      path: target.pathname,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      }
+    });
+    request.on('error', () => {});
+    request.end(JSON.stringify({
+      request_id: 'req-late-cancelled',
+      idempotency_key: 'idem-late-cancelled',
+      message: 'discard late result'
+    }));
+
+    try {
+      await waitFor(() => modelCalls === 1);
+      request.destroy();
+      await waitFor(() => cancellationMetrics === 1);
+      releaseModel();
+      await waitFor(() => records + releases === 1);
+
+      assert.equal(records, 0);
+      assert.equal(releases, 1);
+    } finally {
+      releaseModel();
+      request.destroy();
+    }
+  });
+});
+
+test('company gateway query-stream emits SSE public projection', async () => {
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      askAssistant: async (input, stream = {}) => {
+        await stream.onReplyDelta?.('流式');
+        await stream.onReplyDelta?.('回答');
+        return {
+          schema_version: 'assistant.response.v1',
+          request_id: input.request_id,
+          mode: 'answer',
+          reply: '流式回答完成。',
+          intent: 'docs_qa',
+          confidence: 0.91,
+          needs_handoff: true
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({
+        request_id: 'req_standard_stream',
+        message: '请流式回答'
+      })
+    });
+    const events = parseSseEvents(await response.text());
+    const done = events.at(-1).data;
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') || '', /^text\/event-stream/);
+    assert.equal(events[0].event, 'start');
+    assert.equal(events.at(-1).event, 'done');
+    assert.deepEqual(
+      events
+        .filter(event => event.event === 'status')
+        .map(event => ({
+          schema_version: event.data.schema_version,
+          state: event.data.state,
+          status: event.data.status
+        })),
+      [
+        {
+          schema_version: 'assistant.query_stream_status.v1',
+          state: 'classified',
+          status: 'ok'
+        },
+        {
+          schema_version: 'assistant.query_stream_status.v1',
+          state: 'grounded',
+          status: 'ok'
+        },
+        {
+          schema_version: 'assistant.query_stream_status.v1',
+          state: 'generated',
+          status: 'ok'
+        },
+        {
+          schema_version: 'assistant.query_stream_status.v1',
+          state: 'validated',
+          status: 'ok'
+        },
+        {
+          schema_version: 'assistant.query_stream_status.v1',
+          state: 'completed',
+          status: 'ok'
+        }
+      ]
+    );
+    assert.equal(
+      events
+        .filter(event => event.event === 'delta')
+        .map(event => event.data.delta)
+        .join(''),
+      '流式回答完成。'
+    );
+    assert.equal(events.filter(event => event.event === 'delta').length > 1, true);
+    assert.equal(done.schema_version, 'assistant.query_stream_done.v1');
+    assert.equal(done.answer.reply, '流式回答完成。');
+    assert.equal(done.answer.confidence, undefined);
+    assert.equal(done.answer.needs_handoff, undefined);
+    assert.deepEqual(done.answer.handoff, { recommended: true });
+  });
+});
+
+test('company gateway query-stream replays committed answers through visible delta chunks', async () => {
+  const reply = '重放回答也需要保持自然流式输出。';
+  const runtime = createRuntimeStub();
+  runtime.interactions.reserve = async () => ({
+    ok: true,
+    replay: true,
+    status: 'completed',
+    response: {
+      schema_version: 'assistant.response.v1',
+      request_id: 'req_replay_stream',
+      mode: 'answer',
+      reply,
+      intent: 'general_support',
+      model_status: { degraded: false },
+      sources: []
+    }
+  });
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({
+        request_id: 'req_replay_stream',
+        idempotency_key: 'idem_replay_stream',
+        message: '重放这条回答'
+      })
+    });
+    const events = parseSseEvents(await response.text());
+    const deltas = events.filter(event => event.event === 'delta');
+
+    assert.equal(response.status, 200);
+    assert.equal(deltas.length > 1, true);
+    assert.equal(deltas.map(event => event.data.delta).join(''), reply);
+    assert.equal(events.at(-1).event, 'done');
+    assert.equal(events.at(-1).data.answer.reply, reply);
+  });
+});
+
+test('company gateway query-stream paces large committed replies with bounded SSE chunks', async () => {
+  const reply = '测'.repeat(120);
+  const server = createGatewayServer({
+    config: testConfig({
+      SSE_REPLY_CHUNK_CHARS: '4',
+      SSE_REPLY_CHUNK_DELAY_MS: '5',
+      SSE_REPLY_MAX_DELAY_MS: '500'
+    }),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      askAssistant: async (input, stream = {}) => {
+        await stream.onReplyDelta?.(reply);
+        return {
+          schema_version: 'assistant.response.v1',
+          request_id: input.request_id,
+          mode: 'answer',
+          reply,
+          intent: 'docs_qa',
+          needs_handoff: false
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const startedAt = Date.now();
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({
+        request_id: 'req_large_stream',
+        message: '请返回长回答'
+      })
+    });
+    const raw = await response.text();
+    const elapsedMs = Date.now() - startedAt;
+    const events = parseSseEvents(raw);
+    const deltas = events.filter(event => event.event === 'delta');
+
+    assert.equal(response.status, 200);
+    assert.equal(deltas.map(event => event.data.delta).join(''), reply);
+    assert.equal(deltas.length > 12, true);
+    assert.equal(deltas.length <= 40, true);
+    assert.equal(elapsedMs >= 80, true);
+    assert.equal(Buffer.byteLength(raw, 'utf8') < 65_536, true);
+  });
+});
+
+test('company gateway query-stream coalesces a committed reply after single-character candidates', async () => {
+  const reply = '测'.repeat(1_000);
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      askAssistant: async (input, stream = {}) => {
+        for (const char of reply) {
+          await stream.onReplyDelta?.(char);
+        }
+        return {
+          schema_version: 'assistant.response.v1',
+          request_id: input.request_id,
+          mode: 'answer',
+          reply,
+          intent: 'docs_qa',
+          needs_handoff: false
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({
+        request_id: 'req_single_character_stream',
+        message: '请逐字返回长回答'
+      })
+    });
+    const raw = await response.text();
+    const events = parseSseEvents(raw);
+    const deltas = events.filter(event => event.event === 'delta');
+
+    assert.equal(response.status, 200);
+    assert.equal(deltas.map(event => event.data.delta).join(''), reply);
+    assert.equal(deltas.length > 12, true);
+    assert.equal(deltas.length <= 256, true);
+    assert.equal(Buffer.byteLength(raw, 'utf8') < 65_536, true);
+  });
+});
+
+test('company gateway query-stream completes with a degraded answer when failure occurs before reply output', async () => {
+  let recordedConversation = null;
+  const runtime = createRuntimeStub();
+  runtime.interactions.record = async (input) => {
+    recordedConversation = input.conversation;
+    return { ok: true, status: 'failed' };
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      async askAssistant() {
+        const error = new Error('Private provider host and token detail');
+        error.code = 'provider_failed';
+        error.statusCode = 503;
+        throw error;
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+      postJsonOptions({
+        request_id: 'req-provider-failed-before-output',
+        message: '订阅状态分别是什么意思？'
+      })
+    );
+    const events = parseSseEvents(await response.text());
+    const reply = events
+      .filter(event => event.event === 'delta')
+      .map(event => event.data.delta)
+      .join('');
+    const done = events.at(-1);
+
+    assert.equal(response.status, 200);
+    assert.equal(events[0].event, 'start');
+    assert.equal(events.some(event => event.event === 'status'), true);
+    assert.equal(events.some(event => event.event === 'error'), false);
+    assert.equal(done.event, 'done');
+    assert.match(reply, /当前模型暂时无法生成可靠回答/);
+    assert.equal(done.data.answer.reply, reply);
+    assert.equal(done.data.answer.mode, 'answer');
+    assert.deepEqual(done.data.answer.model_status, {
+      degraded: true,
+      reason: 'provider_error'
+    });
+    assert.deepEqual(done.data.answer.handoff, { recommended: true });
+    assert.equal(recordedConversation.terminal_status, 'failed');
+    assert.equal(recordedConversation.answer.reply, reply);
+  });
+});
+
+test('company gateway query-stream hides candidate deltas and completes late failures safely', async () => {
+  const failures = [
+    {
+      statusCode: 400,
+      code: 'invalid_stream_request',
+      message: 'Visible validation message'
+    },
+    {
+      statusCode: 503,
+      code: 'provider_failed',
+      message: 'Private provider host and token detail'
+    }
+  ];
+
+  for (const failure of failures) {
+    const ioLogs = [];
+    let records = 0;
+    let releases = 0;
+    const runtime = createRuntimeStub();
+    runtime.interactions.record = async (input) => {
+      records += 1;
+      assert.equal(input.conversation.terminal_status, 'failed');
+      return { ok: true, status: 'failed' };
+    };
+    runtime.interactions.release = async () => {
+      releases += 1;
+      return { ok: true, released: true };
+    };
+    const server = createGatewayServer({
+      config: testConfig({
+        RUN_CONTEXT_IO_DETAIL_ENABLED: 'true'
+      }),
+      gatewayAuthVerifier: testGatewayAuthVerifier,
+      runtime,
+      runLogger(line) {
+        const value = JSON.parse(line);
+        if (value.event === 'assistant_run_io') ioLogs.push(value);
+      },
+      orchestrator: {
+        async askAssistant(_input, stream = {}) {
+          await stream.onReplyDelta?.('p'.repeat(96));
+          const error = new Error(failure.message);
+          error.code = failure.code;
+          error.statusCode = failure.statusCode;
+          throw error;
+        }
+      }
+    });
+
+    await withListeningServer(server, async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+        postJsonOptions({
+          request_id: `req-${failure.code}`,
+          message: 'trigger stream failure'
+        })
+      );
+      const events = parseSseEvents(await response.text());
+      const reply = events
+        .filter(event => event.event === 'delta')
+        .map(event => event.data.delta)
+        .join('');
+      const done = events.at(-1);
+
+      assert.equal(response.status, 200);
+      assert.equal(events[0].event, 'start');
+      assert.equal(
+        events
+          .filter(event => event.event === 'status')
+          .at(-1)
+          ?.data
+          ?.status,
+        'failed'
+      );
+      assert.equal(events.some(event => event.event === 'error'), false);
+      assert.equal(done.event, 'done');
+      assert.match(reply, /当前模型暂时无法生成可靠回答/);
+      assert.doesNotMatch(reply, /^p+$/);
+      assert.equal(done.data.answer.reply, reply);
+      assert.deepEqual(done.data.answer.model_status, {
+        degraded: true,
+        reason: 'provider_error'
+      });
+      assert.equal(records, 1);
+      assert.equal(releases, 0);
+      assert.deepEqual(
+        ioLogs
+          .filter(item => ['interaction_commit', 'response_write'].includes(item.operation))
+          .map(item => ({
+            operation: item.operation,
+            request_id: item.request_id,
+            status: item.status
+          })),
+        [
+          {
+            operation: 'interaction_commit',
+            request_id: `req-${failure.code}`,
+            status: 'ok'
+          },
+          {
+            operation: 'response_write',
+            request_id: `req-${failure.code}`,
+            status: 'ok'
+          }
+        ]
+      );
+    });
+  }
+});
+
+test('company gateway query-stream publishes only the validated terminal reply', async () => {
+  let recordedEventType = '';
+  const runLogs = [];
+  const runtime = createRuntimeStub();
+  runtime.interactions.record = async (input) => {
+    recordedEventType = input.event.event.event_type;
+    return { ok: true, status: 'completed' };
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    runLogger(line) {
+      runLogs.push(JSON.parse(line));
+    },
+    orchestrator: {
+      async askAssistant(input, stream = {}) {
+        await stream.onReplyDelta?.('provider reply');
+        return {
+          schema_version: 'assistant.response.v1',
+          request_id: input.request_id,
+          mode: 'answer',
+          reply: 'backend replacement',
+          intent: 'general_support',
+          needs_handoff: false
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+      postJsonOptions({
+        request_id: 'req-stream-terminal-mismatch',
+        message: 'trigger terminal mismatch'
+      })
+    );
+    const events = parseSseEvents(await response.text());
+    const reply = events
+      .filter(event => event.event === 'delta')
+      .map(event => event.data.delta)
+      .join('');
+
+    assert.equal(response.status, 200);
+    assert.equal(reply, 'backend replacement');
+    assert.deepEqual(
+      events
+        .filter(event => event.event === 'status')
+        .map(event => event.data.state),
+      ['classified', 'grounded', 'generated', 'validated', 'completed']
+    );
+    assert.equal(events.some(event => event.event === 'error'), false);
+    assert.equal(events.at(-1).event, 'done');
+    assert.equal(events.at(-1).data.answer.reply, reply);
+    assert.equal(recordedEventType, 'assistant.response.completed');
+    assert.deepEqual(runLogs.map((item) => item.step), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(runLogs.map((item) => item.status), Array(8).fill('ok'));
+  });
+});
+
+test('public answer projection normalizes model degradation and source kinds safely', async () => {
+  let calls = 0;
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      async askAssistant(input) {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            request_id: input.request_id,
+            reply: 'source projection one',
+            model_status: {
+              degraded: true,
+              reason: 'timeout'
+            },
+            citations: [
+              { id: 'home', title: 'Docs home', source: 'knowledge', url: 'https://docs.clinkbill.com' },
+              { id: 'relative', title: 'Relative guide', source: 'knowledge', url: '/docs/clinkbill/assistant/page-guidance' },
+              {
+                id: 'docs',
+                title: 'Official docs',
+                source: 'clink-official-docs',
+                url: 'https://docs.clinkbill.com/api-reference/endpoint/create-refund#request'
+              },
+              { id: 'skill', title: 'Skill guide', source: 'clink-integ-skills', url: 'https://github.com/clinkbillcom/clink-integ-skills' },
+              { id: 'page', title: 'Current page', source: 'page_context', url: 'https://dashboard.clinkbill.dev/docs/internal' },
+              { id: 'tool', title: 'Billing lookup', source: 'billing.tool' }
+            ]
+          };
+        }
+        return {
+          request_id: input.request_id,
+          ...(calls === 2
+            ? {
+                reply: 'source projection two',
+                model_status: {
+                  degraded: true,
+                  reason: 'private-provider-host'
+                },
+                needs_handoff: true,
+                evidence: [
+                  null,
+                  { title: '   ', source: 'knowledge' },
+                  { title: 'Knowledge item', source: 'knowledge', url: '/docs/local' },
+                  { title: 'Other public item', source: 'knowledge', url: 'https://example.com/docs' },
+                  { title: 'Localhost item', source: 'knowledge', url: 'http://localhost/private' },
+                  { title: 'Malformed item', source: 'knowledge', url: 'https://[invalid' },
+                  { title: 'Unsupported URL', source: 'knowledge', url: 'ftp://example.com/file' }
+                ]
+              }
+            : {
+                reply: 'source projection three',
+                citations: [{
+                  id: 'malformed-percent',
+                  url: 'https://docs.clinkbill.com/%E0%A4%A'
+                }]
+              })
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const first = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req-source-one',
+        message: 'source one'
+      })
+    );
+    const firstBody = await first.json();
+    assert.deepEqual(firstBody.model_status, {
+      degraded: true,
+      reason: 'timeout'
+    });
+    assert.deepEqual(firstBody.sources, [
+      {
+        id: 'home',
+        title: 'Docs home',
+        label: 'Clink Docs',
+        kind: 'docs',
+        url: 'https://docs.clinkbill.com'
+      },
+      {
+        id: 'docs',
+        title: 'Official docs',
+        label: 'Clink Docs',
+        kind: 'docs',
+        url: 'https://docs.clinkbill.com/api-reference/endpoint/create-refund#request'
+      }
+    ]);
+
+    const second = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req-source-two',
+        message: 'source two'
+      })
+    );
+    const secondBody = await second.json();
+    assert.deepEqual(secondBody.model_status, {
+      degraded: true,
+      reason: 'provider_error'
+    });
+    assert.deepEqual(secondBody.sources, []);
+    assert.deepEqual(secondBody.handoff, { recommended: true });
+
+    const third = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req-source-three',
+        message: 'source three'
+      })
+    );
+    const thirdBody = await third.json();
+    assert.equal(third.status, 200);
+    assert.deepEqual(thirdBody.sources, [{
+      id: 'malformed-percent',
+      title: 'Clink Documentation',
+      label: 'Clink Docs',
+      kind: 'docs',
+      url: 'https://docs.clinkbill.com/%E0%A4%A'
+    }]);
+  });
+});
+
+test('company gateway context-cards returns only public card fields', async () => {
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      suggestContextCards: async () => ({
+        schema_version: 'assistant.context_cards.v1',
+        request_id: 'req_cards',
+        cards: [
+          {
+            id: 'go-live-next-step',
+            label: '下一步',
+            question: '我现在要干什么？',
+            intent: 'page_guidance',
+            priority: 99,
+            reasons: ['internal ranking'],
+            evidence: [{ source: 'internal' }],
+            action: {
+              type: 'ask_assistant',
+              label: '下一步',
+              question: '我现在要干什么？'
+            }
+          }
+        ],
+        context_audit: { hidden: true }
+      })
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/context-cards`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({
+        page_context: { title: 'Dashboard' }
+      })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(body, {
+      schema_version: 'assistant.context_cards.v1',
+      request_id: 'req_cards',
+      cards: [
+        {
+          id: 'go-live-next-step',
+          label: '下一步',
+          question: '我现在要干什么？',
+          intent: 'general_support',
+          action: {
+            type: 'ask_assistant',
+            label: '下一步',
+            question: '我现在要干什么？'
+          }
+        }
+      ]
+    });
+  });
+});
+
+function createGatewayServer(options = {}) {
+  return createGatewayServerRuntime({
+    featureAccessResolver: async () => true,
+    identityResolver: async () => resolvedIdentity(),
+    ...options
+  });
+}
+
+function testConfig(env = {}) {
+  return loadConfig({
+    WORKSPACE_ROOT: workspaceRoot,
+    AGENT_PACKAGE_ROOT: packageRoot,
+    AGENT_ENGINE: 'local',
+    NODE_ENV: 'production',
+    DYNAMODB_RUNTIME_TABLE: 'fixture-runtime-table',
+    AWS_REGION: 'us-west-2',
+    LLM_API_KEY: 'fixture-model-key',
+    SSE_REPLY_CHUNK_DELAY_MS: '0',
+    SSE_REPLY_MAX_DELAY_MS: '0',
+    ...env
+  });
+}
+
+function createRuntimeStub() {
+  return {
+    runs: {
+      configure: async () => ({ ok: true }),
+      ready: async () => ({ ok: true })
+    },
+    conversations: {
+      recordTurn: async () => ({ ok: true })
+    },
+    events: {
+      record: async () => ({ accepted: 1 })
+    },
+    interactions: {
+      reserve: async () => ({
+        ok: true,
+        reserved: true,
+        interactionKey: 'runtime-stub-interaction',
+        token: 'runtime-stub-token'
+      }),
+      record: async () => ({ ok: true, reused: false }),
+      release: async () => ({ ok: true, released: true })
+    }
+  };
+}
+
+function postJsonOptions(value = {}) {
+  return {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...sessionHeaders()
+    },
+    body: JSON.stringify(value)
+  };
+}
+
+function sessionHeaders() {
+  return {
+    authorization: 'Bearer dashboard-access-token',
+    clientid: 'dashboard-client-id'
+  };
+}
+
+async function testGatewayAuthVerifier({ headers = {} } = {}) {
+  const authorization = String(headers.authorization || '');
+  const clientId = String(headers.clientid || headers['client-id'] || '');
+  if (!authorization || !clientId) {
+    return {
+      ok: false,
+      statusCode: 401,
+      reason: 'company_gateway_login_headers_missing',
+      message: 'Authorization and ClientID are required.'
+    };
+  }
+  return {
+    ok: true,
+    authContext: {
+      ...resolvedIdentity(),
+      scoped: true,
+      source: 'company_identity_services'
+    },
+    reason: 'company_gateway_identity_resolved'
+  };
+}
+
+function resolvedIdentity() {
+  return {
+    schema_version: 'assistant.identity_scope.v1',
+    tenant_id: 'tnt_clinkpay',
+    merchant_id: 'mch_live',
+    person_id: 'person_10001',
+    roles: ['merchant_admin'],
+    scopes: ['assistant:query'],
+    scoped: true,
+    source: 'company_identity_services'
+  };
+}
+
+function spoofedScope() {
+  return {
+    tenant_id: 'tnt_spoof',
+    merchant_id: 'mch_spoof',
+    person_id: 'person_spoof',
+    scoped: true
+  };
+}
+
+async function withListeningServer(server, fn) {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  try {
+    await fn(baseUrl);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+function parseSseEvents(raw) {
+  return String(raw || '')
+    .split('\n\n')
+    .map(block => block.trim())
+    .filter(Boolean)
+    .map(block => {
+      const event = block.match(/^event: (.+)$/m)?.[1] || 'message';
+      const data = block.match(/^data: (.+)$/m)?.[1] || '{}';
+      return { event, data: JSON.parse(data) };
+    });
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
+async function waitFor(predicate, {
+  intervalMs = 5,
+  timeoutMs = 1_000
+} = {}) {
+  const expiresAt = Date.now() + timeoutMs;
+  while (Date.now() <= expiresAt) {
+    if (await predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, intervalMs));
+  }
+  assert.fail('condition was not met before timeout');
+}

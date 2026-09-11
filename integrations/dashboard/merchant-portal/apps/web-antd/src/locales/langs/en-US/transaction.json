@@ -1,0 +1,191 @@
+{
+  "title": "Transactions",
+  "listTitle": "Transaction List",
+  "searchPlaceholder": "OrderID, InvoiceID, Merchant Order ID, Customer ID, PIID, PED ID, Channel Transaction ID",
+  "expandSearch": "Expand Search",
+  "collapseSearch": "Collapse Search",
+  "amount": "Amount",
+  "currency": "Currency",
+  "paymentType": "Payment Method",
+  "email": "Email",
+  "customerEmail": "Customer Email",
+  "merchantName": "Merchant Name",
+  "orderId": "Order ID",
+  "merchantOrderId": "Merchant order ID",
+  "customerId": "Customer ID",
+  "piId": "Payment instrument ID",
+  "pedId": "PED ID",
+  "channelTransactionId": "Channel Transaction ID",
+  "createTime": "Created",
+  "amountCondition": {
+    "eq": "Equal",
+    "gt": "Greater than",
+    "lt": "Less than"
+  },
+  "and": "And",
+  "cardLastFour": "Card last four",
+  "priceType": "Transaction Mode",
+  "priceTypeOptions": {
+    "ONETIME": "One-time",
+    "SUBSCRIPTION": "Subscription"
+  },
+  "ipCountry": "IP Country",
+  "issuerRegion": "Issuer Country",
+  "channel": "Channel",
+  "isRetry": "Retry",
+  "flag3DS": "3DS",
+  "routingStrategy": "Routing Strategy",
+  "matchedRoutingStrategy": "Matched Routing Rule",
+  "andMore": "{status} and other {count} items",
+  "refund": "Refund",
+  "timeline": {
+    "title": "Timeline",
+    "type": "Type",
+    "createTime": "Create Time",
+    "auditType": "Audit type"
+  },
+  "orderInfo": {},
+  "paymentMethod": {
+    "title": "Payment Method",
+    "address": "Address",
+    "card": "Card number",
+    "area": "Issuing Region",
+    "expiryTime": "Expiry time",
+    "cardType": "Card type",
+    "issueBank": "Issuer",
+    "form": "Source"
+  },
+  "processing": {
+    "title": "Processing Details",
+    "authorizationCode": "Authorization code",
+    "processedBy": "Processed by",
+    "channelMerchantAccountAlias": "Channel alias",
+    "statementDescriptor": "Descriptor",
+    "failureCode": "Failure Code",
+    "failureReason": "Failure Reason",
+    "originalFailureCode": "Original Failure Code",
+    "originalFailureReason": "Original Failure Reason"
+  },
+  "paymentInfo": {
+    "title": "Amount Details",
+    "amount": "Payment amount",
+    "processingFee": "Processing fee",
+    "netAmount": "Net amount"
+  },
+  "event": {
+    "title": "Events and Logs",
+    "webhook": {
+      "title": "Webhook deliveries",
+      "tabAll": "All",
+      "tabSuccess": "Success",
+      "tabFailed": "Failed",
+      "empty": "No delivery records under this filter",
+      "resend": "Resend",
+      "resending": "Sending…",
+      "resendSuccess": "Resend submitted",
+      "httpStatus": "HTTP status",
+      "duration": "Duration",
+      "deliveryId": "Delivery ID",
+      "webhookKeyId": "Webhook Key ID",
+      "requestHeaders": "Request headers",
+      "responseHeaders": "Response headers",
+      "responseBody": "Response body"
+    }
+  },
+  "details": {
+    "title": "Details",
+    "id": "Payment ID",
+    "merchantId": "Merchant ID",
+    "copySuccess": "Copy successful",
+    "description": "Description",
+    "lastUpdateTime": "Last updated time"
+  },
+  "customer": {
+    "title": "Customer",
+    "id": "Customer ID",
+    "name": "Customer Name",
+    "description": "Description",
+    "email": "Email",
+    "phone": "Phone",
+    "locale": "Locale"
+  },
+  "charged": "Charged by {0} to",
+  "numberValidation": "Please enter a valid number.",
+  "refound": {
+    "title": "Refund",
+    "tip": "Refunds may take 5-10 days to appear on the customer's billing statement.",
+    "learnMore": "Learn more.",
+    "reason": "Reason",
+    "remark": "Description",
+    "refoundAmountRequired": "Please enter the correct refund amount.",
+    "noRefoundAmount": "No refund amount",
+    "maxRefoundAmount": "The maximum refund amount is {0}",
+    "defaultFailMessage": "Refund failed"
+  },
+  "multiProduct": {
+    "title": "Product Information",
+    "name": "Name",
+    "image": "Preview",
+    "unitAmount": "Unit Amount",
+    "quantity": "Quantity"
+  },
+  "settlement": {
+    "title": "Payment breakdown",
+    "tip": "The payment currency is {paymentCurrency}, but the funds will be transferred to your account in {settlementCurrency}.",
+    "paymentAmount": "Payment amount",
+    "initialDisputeAmount": "Final dispute amount",
+    "serviceFee": "Clink processing fee",
+    "disputeFee": "Dispute fee",
+    "disputeChallengeFee": "Dispute challenge fee",
+    "feeTotal": "Fees",
+    "refundAmount": "Refund amount",
+    "refund": "Refund",
+    "ARN": "ARN",
+    "netAmount": "Net amount",
+    "channelIncomeAmount": "({channel} Revenue)",
+    "tax": "Tax amount"
+  },
+  "subscription": {
+    "invoice": {
+      "title": "Invoice",
+      "invoiceId": "Invoice ID",
+      "amount": "Amount"
+    },
+    "subscription": {
+      "title": "Subscription",
+      "subscriptionId": "Subscription ID"
+    }
+  },
+  "checkout": {
+    "title": "Checkout",
+    "item": "Item",
+    "count": "Count",
+    "price": "Unit price",
+    "amount": "Amount",
+    "subtotal": "Subtotal",
+    "total": "Total"
+  },
+  "disputed": {
+    "title": "Dispute",
+    "id": "Dispute ID",
+    "amount": "Amount",
+    "evidenceDeadline": "Evidence Deadline",
+    "reason": "Reason",
+    "networkReasonCode": "Network Reason Code"
+  },
+  "clawRefund": {
+    "refundOrderId": "Refund Order ID",
+    "remark": "Remark",
+    "review": "Review",
+    "reviewTitle": "Refund Review",
+    "refundAmount": "Refund Amount",
+    "refundSuccessTime": "Refund Success Time",
+    "confirmRefund": "Confirm Refund",
+    "confirmRefundTitle": "Confirm Refund",
+    "rejectTitle": "Confirm Reject Refund",
+    "reviewResult": "Review Result",
+    "reviewRemark": "Review Remark",
+    "approve": "Approve",
+    "reject": "Reject"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "today": "Today",
+  "grossVolume": "Gross Volume",
+  "amount": "Amount",
+  "count": "Count",
+  "balances": "Balances",
+  "payouts": "Payouts",
+  "view": "View",
+  "overview": "Overview",
+  "viewMore": "View More",
+  "grossValue": "Gross Value",
+  "successfulPayments": "Successful Payments Count",
+  "failedPayments": "Failed Payments",
+  "authorizationRate": "Success Rate",
+  "refunds": "Refunds",
+  "newCustomers": "New Customers",
+  "subscriptions": "Subscriptions",
+  "action": {
+    "confirm": "Confirm",
+    "cancel": "Cancel"
+  },
+  "presetDate": {
+    "last7Days": "Last 7 Days",
+    "last14Days": "Last 14 Days",
+    "last30Days": "Last 1 Month",
+    "last90Days": "Last 3 Months"
+  },
+  "dataRange": "Data Range",
+  "yesterday": "Yesterday",
+  "lastWeekComparison": "Last Week Comparison",
+  "timezone": "Timezone"
+}

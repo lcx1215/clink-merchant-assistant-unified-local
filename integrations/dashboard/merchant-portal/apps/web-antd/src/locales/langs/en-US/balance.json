@@ -1,0 +1,376 @@
+{
+  "account": "Account",
+  "accountHolderName": "Account Holder Name",
+  "accountHolderTip": "The bank account holder's name must be in Latin characters",
+  "accountNumber": "Account Number",
+  "accountOwner": "Account Owner",
+  "addBankAccount": "Add Bank Account",
+  "addPayoutAccount": {
+    "title": "Add Payout Account",
+    "accountHolderLabel": "Account Holder Name",
+    "accountHolderPlaceholder": "Please ensure it matches the name registered on the bank account",
+    "accountHolderTip": "The name registered on the bank account must use Latin characters",
+    "bankNameLabel": "Bank Name",
+    "bankValidationLabel": "a bank",
+    "bankPlaceholder": "Please select a bank",
+    "branchCodeLabel": "Branch Code",
+    "branchCodePlaceholder": "Please enter the branch code",
+    "branchSupportTip": "Can't find your bank or branch?",
+    "routingNumberLabel": "ABA Routing Number",
+    "routingNumberPlaceholder": "Please enter the 9-digit ABA routing number",
+    "accountNumberLabel": "Account Number",
+    "accountNumberPlaceholder": "Please enter the bank account number",
+    "confirmAccountNumberLabel": "Confirm Bank Account Number",
+    "confirmAccountNumberPlaceholder": "Please enter the bank account number again",
+    "accountNumberMismatch": "The bank account numbers do not match"
+  },
+  "addBankAccountTip": "We will process your payouts to this bank account.",
+  "allActivities": "Activities",
+  "amount": "Withdrawal Amount",
+  "automatic": "Automatic",
+  "available": "Available On",
+  "balanceSummary": "Balance Summary",
+  "bankAccount": "Receiving account/address",
+  "bankName": "Bank Name",
+  "close": "Close",
+  "confirmAccount": "Confirm Account",
+  "contactSupport": "Contact Support",
+  "createDate": "Create Date",
+  "created": "Created",
+  "currency": "Currency",
+  "date": "Date",
+  "description": "Description",
+  "downloadPending": "Pending Generation",
+  "endDate": "End Date",
+  "failureCode": "Failure Code",
+  "failureMessage": "Failure Message",
+  "fees": "Fees",
+  "generate": "Generate",
+  "grossPayment": "Gross Payment",
+  "grossRefund": "Gross Refund",
+  "inputIsInconsistent": "Input is inconsistent",
+  "learnMore": "Learn More",
+  "overview": "Overview",
+  "payoutAccount": "Receiving account/address",
+  "payoutBankAccount": "Payout Bank Account",
+  "payoutFounds": "Submit Payout",
+  "payouts": "Payouts",
+  "payoutsTip": "Add a bank account to withdraw your funds",
+  "period": "Period",
+  "referenceId": "Reference ID",
+  "reserved": "Reserved",
+  "selectYourBank": "Select Your Bank",
+  "selectYourBranch": "Enter Your Branch",
+  "selectYourBranchTip": "Can't find your bank or branch?",
+  "startDate": "Start Date",
+  "statements": "Statements",
+  "title": "Balances",
+  "total": "Net",
+  "type": "Type",
+  "merchant": "Merchant",
+  "billType": {
+    "single": "Single",
+    "batch": "Batch"
+  },
+  "merchantSelect": {
+    "placeholder": "Search merchant name or ID",
+    "checkAll": "Select all (all merchants)",
+    "selectedCount": "Selected {selected} / {total}",
+    "empty": "No matching merchants",
+    "tip": "Select one or more merchants; selecting all reconciles the entire tenant"
+  },
+  "partialFailed": "Generation failed",
+  "viewMore": "View More",
+  "withDraw": "Withdraw",
+  "withDrawTip": "description descriptiondescriptiondescriptiondescriptiondescription",
+  "numberValidation": "Please enter a valid number.",
+  "maxLengthRequired": "Please enter characters with a length not exceeding {length}.",
+  "countryOrRegion": "Country or region",
+  "routingNumber": "Routing number",
+  "confirmAccountNumber": "Confirm account number",
+  "settlementCurrency": "Settlement Currency: {currency}",
+  "unavailable": "Unavailable",
+  "maxPayoutLimit": "Maximum withdrawal amount limit",
+  "minPayoutLimit": "Minimum withdrawal amount limit",
+  "maxPayoutLimitRequired": "Exceeding the maximum amount limit",
+  "minPayoutLimitRequired": "Less than the minimum amount limit",
+  "verificationRequired": "{type} Verification",
+  "verificationRequiredTip": "We may require additional verification for your {type} before processing withdrawals.",
+  "cannotWithdraw": "Your available cashout balance {balance} is less than the minimum cashout amount {min}, so you cannot withdraw.",
+  "availableCashBalance": "Available Withdrawable Balance",
+  "payout": {
+    "title": "Withdrawal Management",
+    "amount": "Amount",
+    "status": "Status",
+    "merchantId": "Merchant ID",
+    "merchantName": "Merchant",
+    "date": "Date",
+    "description": "Description",
+    "lastUpdate": "Last Update",
+    "bankAccount": "Bank Account",
+    "createTime": "Create time",
+    "paymentBank": "Payment Bank",
+    "paymentAddress": "Payment Address",
+    "paymentNo": "Transaction ID",
+    "paymentInfo": "Payment info"
+  },
+  "bank": {
+    "title": "Bank account/address review",
+    "status": "Status",
+    "date": "Date",
+    "id": "ID",
+    "merchantId": "Merchant ID",
+    "merchantName": "Merchant",
+    "cardHolder": "Card holder",
+    "cardNumber": "Card number",
+    "countryCode": "Country code",
+    "currency": "Currency",
+    "bankName": "Bank Name",
+    "branchName": "Branch name",
+    "createTime": "Create time",
+    "routingNumber": "Routing number"
+  },
+  "cancel": {
+    "title": "Cancel withdrawal",
+    "cancelReason": "Cancel reason",
+    "cancelButton": "Cancel"
+  },
+  "info": {
+    "section1": "Withdrawal information",
+    "section2": "Withdrawal records"
+  },
+  "payoutEdit": {
+    "description": "Description",
+    "status": "Status",
+    "failMessage": "Failure message"
+  },
+  "operatorBy": "Operator: {name}",
+  "cryptoAddress": "Crypto Address",
+  "networkType": "Network Type",
+  "addressNickname": "Address Nickname",
+  "confirmAccountNumberTip": "Confirm crypto address",
+  "accountType": "Account Type",
+  "cryptoType": "Cryptocurrency Type",
+  "bankAccountManagement": "Bank Account Management",
+  "payoutFeeEstimate": "Payout Fee Estimate",
+  "transferCurrency": "Payout Currency",
+  "multipleInput": {
+    "payoutMerchant": "Payout Merchants",
+    "current": "Current",
+    "availableBalance": "Available Balance:",
+    "enterAmount": "Enter amount",
+    "enterPayoutAmount": "Please enter withdrawal amount",
+    "maxTwoDecimals": "Up to two decimal places",
+    "exceedBalance": "Withdrawal amount cannot exceed available balance",
+    "currentPayoutAmount": "Current Withdrawal Amount",
+    "belowMinAmount": "Withdrawal amount cannot be less than {min}",
+    "exceedMaxAmount": "Withdrawal amount cannot exceed {max}"
+  },
+  "accessGate": {
+    "contactSupport": {
+      "title": "Merchant under review, please contact support",
+      "desc": "Your onboarding is complete, but the merchant account is under review. Please contact our support team.",
+      "action": "View submitted info"
+    },
+    "normalRequired": {
+      "title": "Complete onboarding to start accepting payments",
+      "desc": "Once onboarding is complete you can accept payments; withdraw after an Available balance is generated.",
+      "action": "Complete onboarding"
+    },
+    "normalReview": {
+      "title": "Onboarding under review; payments and payouts unlock once approved",
+      "desc": "You can keep configuring products, pricing and integration; payment and payout access opens automatically once approved.",
+      "action": "View submitted info"
+    },
+    "normalRejected": {
+      "title": "Onboarding not approved; resubmit to unlock payments and payouts"
+    },
+    "simpleRequired": {
+      "title": "Complete onboarding to withdraw funds",
+      "desc": "You can accept payments now — funds go to Incoming. Complete onboarding and confirm your payout account before withdrawing.",
+      "action": "Complete onboarding"
+    },
+    "simpleReview": {
+      "title": "Onboarding under review; you can withdraw once approved",
+      "desc": "Payments are enabled and funds go to Incoming; once approved you can withdraw based on your available balance.",
+      "action": "View submitted info"
+    },
+    "simpleRejected": {
+      "title": "Onboarding not approved; resubmit to withdraw funds",
+      "desc": "Payments still work and funds go to Incoming; please contact our support team to confirm the required changes and resubmit your verification — you can withdraw once approved.",
+      "action": "Resubmit verification"
+    },
+    "action": {
+      "resubmit": "Resubmit verification",
+      "reverify": "Redo identity verification"
+    },
+    "retryLater": "Please try again."
+  },
+  "channelBills": {
+    "tab": "Channel Bills",
+    "dateRange": "Date Range",
+    "count": "{n} reports in total",
+    "downloadPage": "Download Current Page",
+    "search": "Search",
+    "reset": "Reset",
+    "empty": "No matching reports. Try adjusting filters or switching to another month.",
+    "credentialMissing": "Channel credentials not configured, please contact operations.",
+    "filter": {
+      "channel": "Payment Channel",
+      "dataType": "Report Type"
+    },
+    "preset": {
+      "last3Months": "Last 3 Months",
+      "last6Months": "Last 6 Months",
+      "thisYear": "This Year"
+    },
+    "column": {
+      "period": "Year-Month",
+      "channel": "Payment Channel",
+      "dataType": "Report Type",
+      "fileSize": "File Size",
+      "fetchTime": "Generated At"
+    },
+    "action": {
+      "download": "Download"
+    },
+    "toast": {
+      "downloaded": "Downloaded: {name}",
+      "batchDownloaded": "{count} reports downloaded",
+      "downloadFailed": "Download failed. Please try again later.",
+      "noDownloadable": "No downloadable reports on the current page."
+    }
+  },
+  "monthlyBills": {
+    "tab": "Monthly Bills",
+    "summary": {
+      "currentBill": "Current Bill",
+      "currentBillSub": "{month} Billing management fee",
+      "scheduledCharge": "Scheduled Charge",
+      "scheduledChargeSub": "Charged from the bound card at around {time}",
+      "card": "Card on File",
+      "manageCard": "Manage Card"
+    },
+    "filter": {
+      "month": "Month",
+      "last12Months": "Last 12 Months",
+      "status": "Status",
+      "allStatus": "All Status"
+    },
+    "status": {
+      "s0": "Scheduled",
+      "s2": "Paid",
+      "s3": "Failed"
+    },
+    "column": {
+      "invoice": "Invoice",
+      "period": "Billing Period",
+      "amount": "Amount",
+      "card": "Card on File",
+      "chargeDate": "Charge Date",
+      "status": "Status"
+    },
+    "action": {
+      "view": "View",
+      "download": "Download",
+      "retry": "Retry Charge"
+    },
+    "count": "{n} bills in total",
+    "toast": {
+      "downloaded": "Downloaded: {name}",
+      "downloadFailed": "Download failed. Please try again later.",
+      "retrySuccess": "Charge successful.",
+      "retryPending": "Retry accepted. The invoice is scheduled for payment.",
+      "retryFailed": "Charge failed. Check the default payment card and try again.",
+      "addTodo": "Add payment method is not available yet."
+    },
+    "payment": {
+      "title": "Payment Methods",
+      "default": "Default",
+      "expires": "Expires",
+      "edit": "Edit",
+      "setDefault": "Set as Default",
+      "delete": "Delete",
+      "save": "Save",
+      "cancel": "Cancel",
+      "deleteConfirmTitle": "Delete card",
+      "deleteConfirmContent": "Are you sure you want to delete this card?",
+      "setDefaultConfirmTitle": "Set as default card",
+      "setDefaultConfirmContent": "Set this card as the default charge card?",
+      "updatePaymentMethodTitle": "Update Payment Method",
+      "add": "Add Payment Method",
+      "addressForm": {
+        "country": "Country",
+        "region": "Region",
+        "city": "City",
+        "line1": "Address line 1",
+        "line2": "Address line 2",
+        "postalCode": "Postal code"
+      },
+      "form": {
+        "cardInformation": "Card information",
+        "cardNumber": "Card number",
+        "cardholderName": "Cardholder name",
+        "expiry": "MM / YY",
+        "cvv": "CVV",
+        "billingCountry": "Billing country",
+        "billingAddress": "Billing address",
+        "required": "Please enter the card number, expiry, CVV, cardholder name and country",
+        "addressRequired": "Please complete the billing address",
+        "cardNumberRequired": "Please enter the card number",
+        "expiryRequired": "Please enter the expiry date",
+        "cvvRequired": "Please enter the CVV",
+        "cardholderNameRequired": "Please enter the cardholder name",
+        "countryRequired": "Please select a country",
+        "line1Required": "Please enter address line 1",
+        "cityRequired": "Please enter the city",
+        "regionRequired": "Please enter the region",
+        "postalCodeRequired": "Please enter the postal code",
+        "postalCodeTooLong": "The postal code cannot exceed 10 characters",
+        "cardNumberInvalid": "Invalid card number, please check and re-enter",
+        "expiryInvalid": "Invalid expiry date format",
+        "expiryExpired": "This card has expired",
+        "cvvInvalid": "Incorrect CVV length"
+      },
+      "threeDs": {
+        "title": "Identity verification",
+        "tip": "Please complete your bank's verification below. Wait a moment after finishing and do not close this window."
+      },
+      "bindFailed": "Failed to add card. Please check the details and try again.",
+      "bindPending": "Card is being processed. Please refresh later.",
+      "cvvHelp": {
+        "title": "Where to find your CVV",
+        "open": "Open CVV help",
+        "standardDescription": "Visa, Mastercard and Discover: the 3 digits on the back of the card next to the signature panel.",
+        "standardTitle": "Visa, Mastercard & Discover CVV",
+        "standardImageAlt": "CVV location on the back of a card",
+        "amexDescription": "American Express: the 4 digits on the front of the card above the card number.",
+        "amexTitle": "American Express CVV",
+        "amexImageAlt": "CVV location on the front of an American Express card"
+      },
+      "billingInfo": {
+        "title": "Billing Info",
+        "name": "Name",
+        "address": "Address",
+        "email": "Email",
+        "phone": "Phone Number",
+        "update": "Update Info",
+        "nameRequired": "Please enter the name"
+      }
+    },
+    "invoice": {
+      "title": "Invoice PDF",
+      "ref": "Invoice {id}",
+      "heading": "Monthly billing management fee invoice",
+      "intro": "This invoice covers the billing management fee generated during the billing period below. The amount will be charged to the card bound to your platform account.",
+      "amount": "Amount",
+      "chargeDate": "Charge date",
+      "period": "Billing period",
+      "cardOnFile": "Card on file",
+      "status": "Status",
+      "managementFee": "Billing management fee",
+      "totalScheduled": "Total scheduled charge",
+      "note": "No bank transfer is required. Please make sure the bound card is valid before the scheduled charge date. For billing questions, contact {email}."
+    }
+  }
+}

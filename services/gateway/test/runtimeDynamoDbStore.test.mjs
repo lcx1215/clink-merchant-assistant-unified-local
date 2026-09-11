@@ -1,0 +1,1752 @@
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {
+  CreateTableCommand,
+  DeleteItemCommand,
+  DescribeTableCommand,
+  DynamoDBClient,
+  GetItemCommand,
+  ListTablesCommand,
+  PutItemCommand,
+  QueryCommand,
+  ResourceNotFoundException,
+  ScanCommand,
+  TransactWriteItemsCommand
+} from '@aws-sdk/client-dynamodb';
+import { createDefaultRuntime } from '../src/runtime/defaultRuntime.mjs';
+import {
+  createDynamoDbConversationStorePort,
+  createDynamoDbEventStorePort,
+  createDynamoDbInteractionStorePort,
+  createDynamoDbRunStorePort
+} from '../src/runtime/dynamodbRuntimeStore.mjs';
+import {
+  assertRuntimeTableReady,
+  createDynamoDbRuntimeReadiness,
+  ensureRuntimeTable
+} from '../src/runtime/dynamodbClient.mjs';
+import { loadConfig } from '../src/config.mjs';
+
+const packageRoot = path.resolve(import.meta.dirname, '../../..');
+const workspaceRoot = path.resolve(packageRoot, '../..');
+const testDynamoDb = readTestDynamoDbSettings(process.env);
+let endpoint = testDynamoDb.endpoint;
+const region = testDynamoDb.region;
+const localCredentials = {
+  accessKeyId: 'local',
+  secretAccessKey: 'local'
+};
+const requireLocalDynamoDb = parseBoolean(process.env.DYNAMODB_TEST_REQUIRED || process.env.CI_DYNAMODB_TEST_REQUIRED);
+let inMemoryDynamoDb;
+
+before(async () => {
+  if (endpoint) return;
+  const { startInMemoryDynamoDbServer } = await import(
+    '../fixtures/inMemoryDynamoDbServer.mjs'
+  );
+  inMemoryDynamoDb = await startInMemoryDynamoDbServer();
+  endpoint = inMemoryDynamoDb.endpoint;
+});
+
+after(async () => {
+  await inMemoryDynamoDb?.close();
+});
+
+test('DynamoDB integration tests ignore runtime AWS variables and require an explicit loopback endpoint', () => {
+  assert.deepEqual(readTestDynamoDbSettings({
+    AWS_REGION: 'prod-region-1',
+    DYNAMODB_ENDPOINT: 'https://dynamodb.prod.example',
+    DYNAMODB_TEST_REGION: 'test-region-1'
+  }), {
+    endpoint: '',
+    region: 'test-region-1'
+  });
+  assert.equal(
+    readTestDynamoDbSettings({
+      DYNAMODB_TEST_ENDPOINT: 'http://127.0.0.1:8000'
+    }).endpoint,
+    'http://127.0.0.1:8000'
+  );
+  assert.throws(
+    () => readTestDynamoDbSettings({
+      DYNAMODB_TEST_ENDPOINT: 'https://dynamodb.prod.example'
+    }),
+    /dynamodb_test_endpoint_must_be_loopback/
+  );
+});
+
+test('missing non-local runtime table fails without issuing CreateTable', async () => {
+  const commands = [];
+  const client = {
+    async send(command) {
+      commands.push(command.constructor.name);
+      if (command instanceof DescribeTableCommand) {
+        throw new ResourceNotFoundException({
+          $metadata: {},
+          message: 'table does not exist'
+        });
+      }
+      assert.fail(`unexpected DynamoDB command: ${command.constructor.name}`);
+    }
+  };
+
+  await assert.rejects(
+    () => ensureRuntimeTable({
+      client,
+      tableName: 'test_clink_merchant_assistant_runtime'
+    }),
+    (error) => error?.code === 'dynamodb_runtime_table_not_found'
+  );
+  assert.deepEqual(commands, ['DescribeTableCommand']);
+});
+
+test('explicit local fixture mode may create a missing runtime table', async () => {
+  const commands = [];
+  const client = {
+    async send(command) {
+      commands.push(command.constructor.name);
+      if (command instanceof DescribeTableCommand) {
+        throw new ResourceNotFoundException({
+          $metadata: {},
+          message: 'table does not exist'
+        });
+      }
+      if (command instanceof CreateTableCommand) return {};
+      assert.fail(`unexpected DynamoDB command: ${command.constructor.name}`);
+    }
+  };
+
+  const result = await ensureRuntimeTable({
+    allowCreate: true,
+    client,
+    tableName: 'assistant-local-runtime'
+  });
+
+  assert.equal(result.created, true);
+  assert.deepEqual(commands, ['DescribeTableCommand', 'CreateTableCommand']);
+});
+
+test('runtime readiness validates pk/sk and exercises write, transaction, read, and query permissions', async () => {
+  const sent = [];
+  const healthPk = { S: '__healthcheck__#runtime' };
+  const putSk = { S: 'probe#put' };
+  const transactionSk = { S: 'probe#transaction' };
+  const client = {
+    async send(command) {
+      sent.push(command);
+      if (command instanceof DescribeTableCommand) {
+        return {
+          Table: {
+            TableName: 'assistant-runtime-test',
+            TableStatus: 'ACTIVE',
+            AttributeDefinitions: [
+              { AttributeName: 'pk', AttributeType: 'S' },
+              { AttributeName: 'sk', AttributeType: 'S' }
+            ],
+            KeySchema: [
+              { AttributeName: 'pk', KeyType: 'HASH' },
+              { AttributeName: 'sk', KeyType: 'RANGE' }
+            ]
+          }
+        };
+      }
+      if (command instanceof PutItemCommand || command instanceof TransactWriteItemsCommand) {
+        return {};
+      }
+      if (command instanceof GetItemCommand) {
+        return {
+          Item: {
+            pk: healthPk,
+            sk: putSk,
+            entity_type: { S: 'runtime_healthcheck' }
+          }
+        };
+      }
+      if (command instanceof QueryCommand) {
+        return {
+          Items: [
+            { pk: healthPk, sk: putSk, entity_type: { S: 'runtime_healthcheck' } },
+            { pk: healthPk, sk: transactionSk, entity_type: { S: 'runtime_healthcheck' } }
+          ]
+        };
+      }
+      assert.fail(`unexpected DynamoDB command: ${command.constructor.name}`);
+    }
+  };
+
+  const result = await assertRuntimeTableReady({
+    client,
+    tableName: 'assistant-runtime-test',
+    now: 1_750_000_000_000,
+    probeId: 'probe-fixed'
+  });
+
+  assert.deepEqual(
+    sent.map(command => command.constructor.name),
+    [
+      'DescribeTableCommand',
+      'PutItemCommand',
+      'TransactWriteItemsCommand',
+      'GetItemCommand',
+      'QueryCommand'
+    ]
+  );
+  assert.deepEqual(sent[1].input.Item, {
+    pk: healthPk,
+    sk: putSk,
+    entity_type: { S: 'runtime_healthcheck' },
+    probe_id: { S: 'probe-fixed' },
+    updated_at: { N: '1750000000000' }
+  });
+  assert.deepEqual(sent[2].input.TransactItems, [{
+    Put: {
+      TableName: 'assistant-runtime-test',
+      Item: {
+        pk: healthPk,
+        sk: transactionSk,
+        entity_type: { S: 'runtime_healthcheck' },
+        probe_id: { S: 'probe-fixed' },
+        updated_at: { N: '1750000000000' }
+      }
+    }
+  }]);
+  assert.deepEqual(sent[3].input, {
+    TableName: 'assistant-runtime-test',
+    Key: {
+      pk: healthPk,
+      sk: putSk
+    },
+    ConsistentRead: true
+  });
+  assert.equal(sent[4].input.ConsistentRead, true);
+  assert.equal(result.table, 'assistant-runtime-test');
+  assert.equal(result.status, 'ACTIVE');
+  assert.equal(result.persistence_probe, 'ok');
+});
+
+test('runtime readiness fails closed when the runtime table cannot transact', async () => {
+  const client = {
+    async send(command) {
+      if (command instanceof DescribeTableCommand) {
+        return {
+          Table: {
+            TableName: 'assistant-runtime-test',
+            TableStatus: 'ACTIVE',
+            AttributeDefinitions: [
+              { AttributeName: 'pk', AttributeType: 'S' },
+              { AttributeName: 'sk', AttributeType: 'S' }
+            ],
+            KeySchema: [
+              { AttributeName: 'pk', KeyType: 'HASH' },
+              { AttributeName: 'sk', KeyType: 'RANGE' }
+            ]
+          }
+        };
+      }
+      if (command instanceof PutItemCommand) return {};
+      if (command instanceof TransactWriteItemsCommand) {
+        const error = new Error('not authorized to perform dynamodb:TransactWriteItems');
+        error.name = 'AccessDeniedException';
+        throw error;
+      }
+      assert.fail(`unexpected DynamoDB command: ${command.constructor.name}`);
+    }
+  };
+
+  await assert.rejects(
+    () => assertRuntimeTableReady({
+      client,
+      tableName: 'assistant-runtime-test',
+      probeId: 'probe-denied'
+    }),
+    (error) => error?.code === 'dynamodb_runtime_table_error'
+  );
+});
+
+test('runtime readiness retries transient transaction conflicts for multi-replica health checks', async () => {
+  let transactionAttempts = 0;
+  const delays = [];
+  const healthPk = { S: '__healthcheck__#runtime' };
+  const client = {
+    async send(command) {
+      if (command instanceof DescribeTableCommand) {
+        return {
+          Table: {
+            TableName: 'assistant-runtime-test',
+            TableStatus: 'ACTIVE',
+            AttributeDefinitions: [
+              { AttributeName: 'pk', AttributeType: 'S' },
+              { AttributeName: 'sk', AttributeType: 'S' }
+            ],
+            KeySchema: [
+              { AttributeName: 'pk', KeyType: 'HASH' },
+              { AttributeName: 'sk', KeyType: 'RANGE' }
+            ]
+          }
+        };
+      }
+      if (command instanceof PutItemCommand) return {};
+      if (command instanceof TransactWriteItemsCommand) {
+        transactionAttempts += 1;
+        if (transactionAttempts === 1) {
+          const error = new Error('transaction cancelled by a concurrent health check');
+          error.name = 'TransactionCanceledException';
+          error.CancellationReasons = [{ Code: 'TransactionConflict' }];
+          throw error;
+        }
+        if (transactionAttempts === 2) {
+          const error = new Error('transaction conflict');
+          error.name = 'TransactionConflictException';
+          throw error;
+        }
+        return {};
+      }
+      if (command instanceof GetItemCommand) {
+        return {
+          Item: {
+            pk: healthPk,
+            sk: { S: 'probe#put' },
+            entity_type: { S: 'runtime_healthcheck' }
+          }
+        };
+      }
+      if (command instanceof QueryCommand) {
+        return {
+          Items: [
+            { pk: healthPk, sk: { S: 'probe#put' } },
+            { pk: healthPk, sk: { S: 'probe#transaction' } }
+          ]
+        };
+      }
+      assert.fail(`unexpected DynamoDB command: ${command.constructor.name}`);
+    }
+  };
+
+  const result = await assertRuntimeTableReady({
+    client,
+    tableName: 'assistant-runtime-test',
+    probeId: 'probe-conflict',
+    transactionConflictRetry: {
+      maxAttempts: 3,
+      baseDelayMs: 10,
+      random: () => 0,
+      sleep: async (delayMs) => {
+        delays.push(delayMs);
+      }
+    }
+  });
+
+  assert.equal(result.persistence_probe, 'ok');
+  assert.equal(transactionAttempts, 3);
+  assert.deepEqual(delays, [10, 20]);
+});
+
+test('runtime readiness rejects inactive runtime tables', async () => {
+  const client = {
+    async send() {
+      return {
+        Table: {
+          TableName: 'assistant-runtime-test',
+          TableStatus: 'CREATING',
+          AttributeDefinitions: [
+            { AttributeName: 'pk', AttributeType: 'S' }
+          ],
+          KeySchema: [
+            { AttributeName: 'pk', KeyType: 'HASH' }
+          ]
+        }
+      };
+    }
+  };
+
+  await assert.rejects(
+    () => assertRuntimeTableReady({
+      client,
+      tableName: 'assistant-runtime-test'
+    }),
+    (error) => error?.code === 'dynamodb_runtime_table_not_ready'
+  );
+});
+
+test('runtime readiness rejects runtime tables with the wrong key schema', async () => {
+  const client = {
+    async send() {
+      return {
+        Table: {
+          TableName: 'assistant-runtime-test',
+          TableStatus: 'ACTIVE',
+          AttributeDefinitions: [
+            { AttributeName: 'pk', AttributeType: 'S' }
+          ],
+          KeySchema: [
+            { AttributeName: 'pk', KeyType: 'HASH' }
+          ]
+        }
+      };
+    }
+  };
+
+  await assert.rejects(
+    () => assertRuntimeTableReady({
+      client,
+      tableName: 'assistant-runtime-test'
+    }),
+    (error) => error?.code === 'dynamodb_runtime_table_schema_invalid'
+  );
+});
+
+test('runtime readiness caches success briefly and retries immediately after an expired failure', async () => {
+  let now = 1_750_000_000_000;
+  let denyTransaction = false;
+  let commandCount = 0;
+  const healthPk = { S: '__healthcheck__#runtime' };
+  const client = {
+    async send(command) {
+      commandCount += 1;
+      if (command instanceof DescribeTableCommand) {
+        return {
+          Table: {
+            TableName: 'assistant-runtime-test',
+            TableStatus: 'ACTIVE',
+            AttributeDefinitions: [
+              { AttributeName: 'pk', AttributeType: 'S' },
+              { AttributeName: 'sk', AttributeType: 'S' }
+            ],
+            KeySchema: [
+              { AttributeName: 'pk', KeyType: 'HASH' },
+              { AttributeName: 'sk', KeyType: 'RANGE' }
+            ]
+          }
+        };
+      }
+      if (command instanceof PutItemCommand) return {};
+      if (command instanceof TransactWriteItemsCommand) {
+        if (denyTransaction) {
+          const error = new Error('not authorized to perform dynamodb:TransactWriteItems');
+          error.name = 'AccessDeniedException';
+          throw error;
+        }
+        return {};
+      }
+      if (command instanceof GetItemCommand) {
+        return {
+          Item: {
+            pk: healthPk,
+            sk: { S: 'probe#put' },
+            entity_type: { S: 'runtime_healthcheck' }
+          }
+        };
+      }
+      if (command instanceof QueryCommand) {
+        return {
+          Items: [
+            { pk: healthPk, sk: { S: 'probe#put' } },
+            { pk: healthPk, sk: { S: 'probe#transaction' } }
+          ]
+        };
+      }
+      assert.fail(`unexpected DynamoDB command: ${command.constructor.name}`);
+    }
+  };
+  const ready = createDynamoDbRuntimeReadiness({
+    client,
+    tableName: 'assistant-runtime-test',
+    cacheMs: 30_000,
+    now: () => now
+  });
+
+  await ready();
+  assert.equal(commandCount, 5);
+  await ready();
+  assert.equal(commandCount, 5);
+
+  now += 30_001;
+  denyTransaction = true;
+  await assert.rejects(
+    () => ready(),
+    (error) => error?.code === 'dynamodb_runtime_table_error'
+  );
+  assert.equal(commandCount, 8);
+
+  denyTransaction = false;
+  await ready();
+  assert.equal(commandCount, 13);
+});
+
+test('runtime store configure calls the strict readiness hook before counting runs', async () => {
+  let ensureCalls = 0;
+  const state = {
+    config: { runtimeTable: 'assistant-runtime-test' },
+    merge() {},
+    getClient() {
+      return {
+        async send(command) {
+          assert.equal(command instanceof ScanCommand, true);
+          return { Count: 0 };
+        }
+      };
+    },
+    async ensure() {
+      ensureCalls += 1;
+    }
+  };
+  const runs = createDynamoDbRunStorePort(state);
+
+  const result = await runs.configure();
+
+  assert.equal(ensureCalls, 1);
+  assert.equal(result.runs, 0);
+});
+
+test('DynamoDB event and conversation records write primary and scope index atomically', async () => {
+  const sent = [];
+  const fakeClient = {
+    async send(command) {
+      sent.push(command);
+      return {};
+    }
+  };
+  const state = {
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  };
+  const events = createDynamoDbEventStorePort(state);
+  const conversations = createDynamoDbConversationStorePort(state);
+
+  await events.record({
+    event_type: 'assistant.answer',
+    session_id: 'sess_atomic',
+    auth_context: scopedIdentity()
+  });
+  await conversations.recordTurn({
+    input: {
+      caller: 'dashboard-customer-support-agent',
+      message: 'Atomic conversation',
+      conversation: {
+        conversation_id: 'conversation_atomic',
+        session_id: 'sess_atomic'
+      },
+      auth_context: scopedIdentity(),
+      identity_scope: scopedIdentity()
+    },
+    answer: {
+      request_id: 'req_atomic',
+      reply: 'Atomic answer',
+      intent: 'invoice',
+      mode: 'answer',
+      needs_handoff: false
+    }
+  });
+
+  assert.equal(sent.length, 2);
+  for (const command of sent) {
+    assert.equal(command instanceof TransactWriteItemsCommand, true);
+    assert.equal(command.input.TransactItems.length, 2);
+  }
+  assert.deepEqual(
+    sent[0].input.TransactItems.map(item => item.Put.Item.entity_type.S).sort(),
+    ['event', 'event_scope_index']
+  );
+  assert.deepEqual(
+    sent[1].input.TransactItems.map(item => item.Put.Item.entity_type.S).sort(),
+    ['conversation_turn', 'conversation_turn_scope_index']
+  );
+  const persistedTurns = sent[1].input.TransactItems
+    .map(item => item.Put.Item)
+    .map(item => JSON.parse(item.turn_json.S));
+  assert.deepEqual(
+    persistedTurns.map(turn => turn.conversation_id),
+    ['conversation_atomic', 'conversation_atomic']
+  );
+});
+
+test('DynamoDB interaction writes conversation, event, indexes, and idempotency receipt in one transaction', async () => {
+  const sent = [];
+  const fakeClient = {
+    async send(command) {
+      sent.push(command);
+      return {};
+    }
+  };
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+
+  const fixture = interactionFixture();
+  const reservation = await interactions.reserve({
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  });
+  const result = await interactions.record({
+    ...fixture,
+    reservation
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.reused, false);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0] instanceof PutItemCommand, true);
+  assert.equal(sent[0].input.Item.status.S, 'processing');
+  assert.equal(sent[0].input.ConditionExpression.includes('attribute_not_exists(pk)'), true);
+  assert.equal(sent[1] instanceof TransactWriteItemsCommand, true);
+  assert.deepEqual(
+    sent[1].input.TransactItems
+      .filter(item => item.Put)
+      .map(item => item.Put.Item.entity_type.S)
+      .sort(),
+    [
+      'conversation_turn',
+      'conversation_turn_scope_index',
+      'event',
+      'event_scope_index'
+    ]
+  );
+  const receiptUpdate = sent[1].input.TransactItems.find(item => item.Update).Update;
+  assert.match(receiptUpdate.ConditionExpression, /reservation_token/);
+  assert.equal(
+    receiptUpdate.ExpressionAttributeValues[':reservation_token'].S,
+    reservation.token
+  );
+});
+
+test('DynamoDB interaction persists compact internal I/O summary without exposing it publicly', async () => {
+  const sent = [];
+  const fakeClient = {
+    async send(command) {
+      sent.push(command);
+      return {};
+    }
+  };
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+  const fixture = interactionFixture();
+  fixture.conversation.answer.run_context = {
+    schema_version: 'assistant.run_context.v1',
+    io_detail: {
+      schema_version: 'assistant.run_io_detail.v1',
+      operations: {
+        gateway_auth: {
+          status: 'ok',
+          attempts: 1,
+          latency_ms: 11
+        },
+        model_generate: {
+          status: 'error',
+          attempts: 1,
+          latency_ms: 900,
+          queue_ms: 20,
+          reason: 'provider_error'
+        },
+        hidden_operation: {
+          status: 'ok',
+          attempts: 99,
+          latency_ms: 99
+        }
+      }
+    }
+  };
+
+  const reservation = await interactions.reserve({
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  });
+  await interactions.record({
+    ...fixture,
+    reservation
+  });
+
+  const transaction = sent.find(command => command instanceof TransactWriteItemsCommand);
+  const conversationPut = transaction.input.TransactItems
+    .find(item => item.Put?.Item?.entity_type?.S === 'conversation_turn');
+  const storedTurn = JSON.parse(conversationPut.Put.Item.turn_json.S);
+
+  assert.deepEqual(storedTurn.io_summary, {
+    schema_version: 'assistant.run_io_summary.v1',
+    operations: {
+      gateway_auth: {
+        status: 'ok',
+        attempts: 1,
+        latency_ms: 11
+      },
+      model_generate: {
+        status: 'error',
+        attempts: 1,
+        latency_ms: 900,
+        queue_ms: 20,
+        reason: 'provider_error'
+      }
+    }
+  });
+  assert.equal('run_context' in storedTurn, false);
+});
+
+test('DynamoDB interaction preserves reusable knowledge references for later turns', async () => {
+  const sent = [];
+  const fakeClient = {
+    async send(command) {
+      sent.push(command);
+      return {};
+    }
+  };
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+  const fixture = interactionFixture();
+  fixture.conversation.answer.evidence = [{
+    id: 'subscription-status',
+    document_id: 'subscription-status',
+    mount_id: 'clink-official-docs',
+    canonical_id: 'subscription-status',
+    source: 'official_clink_docs',
+    title: 'Subscription status',
+    url: 'https://docs.clinkbill.com/subscriptions/status'
+  }];
+
+  const reservation = await interactions.reserve({
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  });
+  await interactions.record({
+    ...fixture,
+    reservation
+  });
+
+  const transaction = sent.find(command => command instanceof TransactWriteItemsCommand);
+  const conversationPut = transaction.input.TransactItems
+    .find(item => item.Put?.Item?.entity_type?.S === 'conversation_turn');
+  const storedTurn = JSON.parse(conversationPut.Put.Item.turn_json.S);
+
+  assert.deepEqual(storedTurn.knowledge, [{
+    id: 'subscription-status',
+    document_id: 'subscription-status',
+    mount_id: 'clink-official-docs',
+    canonical_id: 'subscription-status',
+    source: 'official_clink_docs',
+    title: 'Subscription status',
+    url: 'https://docs.clinkbill.com/subscriptions/status'
+  }]);
+});
+
+test('DynamoDB interaction rejects a legacy receipt without a request hash', async () => {
+  let attempts = 0;
+  let reservationItem = null;
+  const fakeClient = {
+    async send(command) {
+      if (command instanceof PutItemCommand) {
+        attempts += 1;
+        if (attempts === 2) {
+          const error = new Error('interaction receipt already reserved');
+          error.name = 'ConditionalCheckFailedException';
+          throw error;
+        }
+        reservationItem = command.input.Item;
+        return {};
+      }
+      if (command instanceof GetItemCommand) {
+        const {
+          request_hash: _requestHash,
+          ...legacyItem
+        } = reservationItem;
+        return { Item: legacyItem };
+      }
+      assert.fail(`unexpected command: ${command.constructor.name}`);
+    }
+  };
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+
+  const request = interactionReservationRequest();
+  await interactions.reserve(request);
+  await assert.rejects(
+    () => interactions.reserve(request),
+    (error) => (
+      error?.code === 'dynamodb_interaction_duplicate'
+      && error?.statusCode === 409
+    )
+  );
+  assert.equal(attempts, 2);
+});
+
+test('DynamoDB interaction replays a completed receipt with the same payload', async () => {
+  let reservationItem = null;
+  const publicResponse = {
+    schema_version: 'assistant.response.v1',
+    request_id: 'req_atomic',
+    mode: 'answer',
+    product: 'ClinkBill',
+    reply: 'Stored answer',
+    intent: 'general_support',
+    model_status: { degraded: false },
+    sources: []
+  };
+  const fakeClient = {
+    async send(command) {
+      if (command instanceof PutItemCommand) {
+        if (!reservationItem) {
+          reservationItem = command.input.Item;
+          return {};
+        }
+        const error = new Error('interaction receipt already exists');
+        error.name = 'ConditionalCheckFailedException';
+        throw error;
+      }
+      if (command instanceof TransactWriteItemsCommand) {
+        const update = command.input.TransactItems.find(item => item.Update).Update;
+        reservationItem = {
+          ...reservationItem,
+          status: update.ExpressionAttributeValues[':completed'],
+          public_response_json: update.ExpressionAttributeValues[':public_response_json']
+        };
+        return {};
+      }
+      if (command instanceof GetItemCommand) {
+        return { Item: reservationItem };
+      }
+      assert.fail(`unexpected command: ${command.constructor.name}`);
+    }
+  };
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+  const fixture = interactionFixture();
+  fixture.conversation.public_response = publicResponse;
+  const request = {
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  };
+
+  const reservation = await interactions.reserve(request);
+  await interactions.record({
+    ...fixture,
+    reservation
+  });
+  const replay = await interactions.reserve(request);
+
+  assert.equal(replay.replay, true);
+  assert.equal(replay.status, 'completed');
+  assert.deepEqual(replay.response, publicResponse);
+});
+
+test('DynamoDB interaction reports an active same-payload reservation as in progress', async () => {
+  let reservationItem = null;
+  const fakeClient = {
+    async send(command) {
+      if (command instanceof PutItemCommand) {
+        if (!reservationItem) {
+          reservationItem = command.input.Item;
+          return {};
+        }
+        const error = new Error('interaction receipt already exists');
+        error.name = 'ConditionalCheckFailedException';
+        throw error;
+      }
+      if (command instanceof GetItemCommand) {
+        return { Item: reservationItem };
+      }
+      assert.fail(`unexpected command: ${command.constructor.name}`);
+    }
+  };
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+  const request = interactionReservationRequest();
+
+  await interactions.reserve(request);
+  const duplicate = await interactions.reserve(request);
+
+  assert.equal(duplicate.in_progress, true);
+  assert.equal(duplicate.status, 'processing');
+});
+
+test('DynamoDB interaction rejects an existing receipt with a different payload', async () => {
+  let attempts = 0;
+  let reservationItem = null;
+  const fakeClient = {
+    async send(command) {
+      if (command instanceof PutItemCommand) {
+        attempts += 1;
+        if (attempts === 1) {
+          reservationItem = command.input.Item;
+          return {};
+        }
+        const error = new Error('interaction receipt already reserved');
+        error.name = 'ConditionalCheckFailedException';
+        throw error;
+      }
+      if (command instanceof GetItemCommand) {
+        return { Item: reservationItem };
+      }
+      assert.fail(`unexpected command: ${command.constructor.name}`);
+    }
+  };
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+
+  const first = interactionFixture();
+  const changed = interactionFixture();
+  changed.conversation.input.message = 'Different interaction payload';
+  changed.conversation.answer.reply = 'Different interaction answer';
+
+  await interactions.reserve({
+    endpoint: first.conversation.endpoint,
+    input: first.conversation.input
+  });
+  await assert.rejects(
+    () => interactions.reserve({
+      endpoint: changed.conversation.endpoint,
+      input: changed.conversation.input
+    }),
+    (error) => (
+      error?.code === 'dynamodb_interaction_duplicate'
+      && error?.statusCode === 409
+    )
+  );
+  assert.equal(attempts, 2);
+});
+
+test('DynamoDB interaction reserves before model execution with a conditional write', async () => {
+  let captured = null;
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        assert.equal(command instanceof PutItemCommand, true);
+        captured = command.input;
+        return {};
+      }
+    }),
+    ensure: async () => {}
+  });
+  const reservation = await interactions.reserve(interactionReservationRequest());
+
+  assert.equal(reservation.reserved, true);
+  assert.equal(typeof reservation.token, 'string');
+  assert.equal(captured.Item.reservation_token.S, reservation.token);
+  assert.equal(captured.Item.status.S, 'processing');
+  assert.match(captured.ConditionExpression, /attribute_not_exists\(pk\)/);
+});
+
+test('DynamoDB interaction releases only the owned processing reservation', async () => {
+  let captured = null;
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        assert.equal(command instanceof DeleteItemCommand, true);
+        captured = command.input;
+        return {};
+      }
+    }),
+    ensure: async () => {}
+  });
+  const result = await interactions.release({
+    reserved: true,
+    interactionKey: 'interaction-key',
+    token: 'reservation-token'
+  });
+
+  assert.equal(result.released, true);
+  assert.equal(captured.ExpressionAttributeValues[':reservation_token'].S, 'reservation-token');
+  assert.match(captured.ConditionExpression, /#status = :processing/);
+});
+
+test('DynamoDB interaction skips missing keys and rejects mismatched reservations', async () => {
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send() {
+        assert.fail('skipped or rejected interaction reached DynamoDB');
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  assert.deepEqual(await interactions.reserve({}), {
+    ok: true,
+    skipped: true,
+    reason: 'request_key_missing'
+  });
+  assert.deepEqual(await interactions.release({}), {
+    ok: true,
+    skipped: true,
+    reason: 'reservation_missing'
+  });
+
+  const fixture = interactionFixture();
+  await assert.rejects(
+    () => interactions.record({
+      ...fixture,
+      reservation: {
+        reserved: true,
+        interactionKey: 'wrong-interaction-key',
+        token: 'reservation-token'
+      }
+    }),
+    error => error?.code === 'dynamodb_interaction_reservation_required'
+  );
+});
+
+test('DynamoDB interaction treats a failed conditional release as not owned', async () => {
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        assert.equal(command instanceof DeleteItemCommand, true);
+        const error = new Error('reservation condition failed');
+        error.name = 'ConditionalCheckFailedException';
+        throw error;
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  assert.deepEqual(await interactions.release({
+    reserved: true,
+    interactionKey: 'interaction-key',
+    token: 'wrong-token'
+  }), {
+    ok: true,
+    skipped: true,
+    reason: 'reservation_not_owned'
+  });
+});
+
+test('DynamoDB conversation detail returns an empty envelope without querying for a missing id', async () => {
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send() {
+        assert.fail('missing conversation id reached DynamoDB');
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  const result = await conversations.get({
+    request_id: 'req-empty-conversation'
+  });
+  assert.deepEqual(result, {
+    schema_version: 'assistant.conversation.detail.v1',
+    request_id: 'req-empty-conversation',
+    conversation_id: '',
+    turns: [],
+    source: 'dynamodb-conversation-store'
+  });
+});
+
+test('conversation history groups persisted turns before pagination and exposes memory metadata', async () => {
+  const turns = [
+    conversationTurn({
+      answer: 'Start with the checkout guide.',
+      conversation_id: 'conversation_checkout',
+      id: 'turn_checkout_first',
+      question: 'How do I integrate checkout?',
+      received_at: '2026-08-03T10:00:00.000Z'
+    }),
+    conversationTurn({
+      answer: 'Verify the webhook signature before processing.',
+      conversation_id: 'conversation_checkout',
+      id: 'turn_checkout_latest',
+      question: 'What about webhooks?',
+      received_at: '2026-08-03T10:05:00.000Z'
+    }),
+    conversationTurn({
+      answer: 'Open the balance overview.',
+      conversation_id: 'conversation_balance',
+      id: 'turn_balance',
+      question: 'Where is my balance?',
+      received_at: '2026-08-03T09:00:00.000Z'
+    })
+  ];
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        assert.equal(
+          command.input.ExpressionAttributeValues[':pk'].S,
+          'CONVS#t=tnt_clinkpay#m=mch_demo#p=person_ops'
+        );
+        return {
+          Items: turns.map(dynamoConversationTurnItem)
+        };
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  const result = await conversations.list({
+    auth_context: scopedIdentity(),
+    exact_identity_scope: true,
+    limit: 1
+  });
+
+  assert.equal(result.conversations.length, 1);
+  assert.equal(result.pagination.returned, 1);
+  assert.equal(result.pagination.total_available, 2);
+  assert.equal(result.pagination.has_more, true);
+  assert.equal(typeof result.pagination.next_cursor, 'string');
+  assert.equal(
+    result.conversations[0].answer_preview,
+    'Verify the webhook signature before processing.'
+  );
+  assert.equal(
+    result.conversations[0].conversation_id,
+    'conversation_checkout'
+  );
+  assert.equal(
+    result.conversations[0].created_at,
+    '2026-08-03T10:00:00.000Z'
+  );
+  assert.equal(
+    result.conversations[0].question,
+    'How do I integrate checkout?'
+  );
+  assert.equal(
+    result.conversations[0].received_at,
+    '2026-08-03T10:05:00.000Z'
+  );
+  assert.equal(
+    result.conversations[0].summary,
+    'Verify the webhook signature before processing.'
+  );
+  assert.equal(
+    result.conversations[0].title,
+    'How do I integrate checkout?'
+  );
+  assert.equal(result.conversations[0].turn_count, 2);
+  assert.equal(
+    result.conversations[0].updated_at,
+    '2026-08-03T10:05:00.000Z'
+  );
+
+  const secondPage = await conversations.list({
+    auth_context: scopedIdentity(),
+    cursor: result.pagination.next_cursor,
+    exact_identity_scope: true,
+    limit: 1
+  });
+
+  assert.deepEqual(
+    secondPage.conversations.map(conversation => conversation.conversation_id),
+    ['conversation_balance']
+  );
+  assert.deepEqual(secondPage.pagination, {
+    limit: 1,
+    returned: 1,
+    total_available: 2,
+    has_more: false,
+    next_cursor: null
+  });
+});
+
+test('conversation history rejects malformed pagination cursors', async () => {
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send() {
+        assert.fail('invalid cursor reached DynamoDB');
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  await assert.rejects(
+    conversations.list({
+      auth_context: scopedIdentity(),
+      cursor: 'not-a-valid-cursor'
+    }),
+    error => error?.code === 'invalid_conversation_cursor'
+      && error?.statusCode === 400
+  );
+});
+
+test('exact conversation history reads exclude legacy partial identity scopes', async () => {
+  const conversationId = 'sess_exact_scope';
+  const exactTurn = conversationTurn({
+    conversation_id: conversationId,
+    id: 'turn_exact',
+    question: 'Exact person question'
+  });
+  const legacyTenantTurn = conversationTurn({
+    conversation_id: conversationId,
+    id: 'turn_legacy_tenant',
+    identity_scope: {
+      tenant_id: 'tnt_clinkpay',
+      scoped: true
+    },
+    question: 'Legacy tenant question'
+  });
+  const legacyMerchantTurn = conversationTurn({
+    conversation_id: conversationId,
+    id: 'turn_legacy_merchant',
+    identity_scope: {
+      tenant_id: 'tnt_clinkpay',
+      merchant_id: 'mch_demo',
+      scoped: true
+    },
+    question: 'Legacy merchant question'
+  });
+  const queriedPartitions = [];
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        const pk = command.input.ExpressionAttributeValues[':pk'].S;
+        queriedPartitions.push(pk);
+        return {
+          Items: [exactTurn, legacyTenantTurn, legacyMerchantTurn]
+            .map(dynamoConversationTurnItem)
+        };
+      }
+    }),
+    ensure: async () => {}
+  });
+  const authContext = scopedIdentity();
+
+  const listed = await conversations.list({
+    auth_context: authContext,
+    exact_identity_scope: true
+  });
+  const detail = await conversations.get({
+    auth_context: authContext,
+    conversation_id: conversationId,
+    exact_identity_scope: true
+  });
+
+  assert.deepEqual(queriedPartitions, [
+    'CONVS#t=tnt_clinkpay#m=mch_demo#p=person_ops',
+    `CONV#${conversationId}`
+  ]);
+  assert.deepEqual(
+    listed.conversations.map(turn => turn.question),
+    ['Exact person question']
+  );
+  assert.deepEqual(
+    detail.turns.map(turn => turn.question),
+    ['Exact person question']
+  );
+});
+
+test('DynamoDB interaction does not hide transaction conflicts as duplicate requests', async () => {
+  let reservation = null;
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        if (command instanceof PutItemCommand) return {};
+        const error = new Error('transaction conflict');
+        error.name = 'TransactionCanceledException';
+        error.CancellationReasons = [{ Code: 'TransactionConflict' }];
+        throw error;
+      }
+    }),
+    ensure: async () => {}
+  });
+  const fixture = interactionFixture();
+  reservation = await interactions.reserve({
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  });
+
+  await assert.rejects(
+    () => interactions.record({
+      ...fixture,
+      reservation
+    }),
+    (error) => error?.name === 'TransactionCanceledException'
+  );
+});
+
+test('DynamoDB conversation detail follows paginated Query results', async () => {
+  const conversationId = 'sess_paginated_runtime';
+  const allTurns = Array.from({ length: 250 }, (_, index) => conversationTurn({
+    conversation_id: conversationId,
+    id: `turn_${String(index).padStart(3, '0')}`,
+    received_at: `2026-07-09T12:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+    question: `Question ${String(index).padStart(3, '0')}`
+  }));
+  const firstPageKey = {
+    pk: { S: `CONV#${conversationId}` },
+    sk: { S: 'TURN#page-2' }
+  };
+  const queryInputs = [];
+  const fakeClient = {
+    async send(command) {
+      queryInputs.push(command.input);
+      assert.equal(command.input.TableName, 'assistant-runtime-test');
+      assert.equal(command.input.Limit, 200);
+      if (queryInputs.length === 1) {
+        assert.equal(command.input.ExclusiveStartKey, undefined);
+        return {
+          Items: allTurns.slice(0, 200).map(dynamoConversationTurnItem),
+          LastEvaluatedKey: firstPageKey
+        };
+      }
+      if (queryInputs.length === 2) {
+        assert.deepEqual(command.input.ExclusiveStartKey, firstPageKey);
+        return {
+          Items: allTurns.slice(200).map(dynamoConversationTurnItem)
+        };
+      }
+      assert.fail('conversation detail queried past the final DynamoDB page');
+    }
+  };
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+
+  const detail = await conversations.get({
+    conversation_id: conversationId,
+    auth_context: scopedIdentity()
+  });
+
+  assert.equal(queryInputs.length, 2);
+  assert.equal(detail.turns.length, 250);
+  assert.equal(detail.turns[0].question, 'Question 000');
+  assert.equal(detail.turns.at(-1).question, 'Question 249');
+});
+
+test('DynamoDB scoped list and insights use Query instead of table Scan', async () => {
+  const sent = [];
+  const turn = conversationTurn({
+    conversation_id: 'sess_scope_query',
+    session_id: 'sess_scope_query',
+    question: 'Invoice scoped query'
+  });
+  const event = {
+    schema_version: 'assistant.event.v1',
+    id: 'evt_scope_query',
+    received_at: '2026-07-09T12:00:00.000Z',
+    event_type: 'assistant.answer',
+    session_id: 'sess_scope_query',
+    identity_scope: scopedIdentity()
+  };
+  const fakeClient = {
+    async send(command) {
+      sent.push(command);
+      assert.equal(command instanceof ScanCommand, false, 'scoped runtime list must not Scan the runtime table');
+      assert.equal(command instanceof QueryCommand, true);
+      const pk = command.input.ExpressionAttributeValues[':pk'].S;
+      if (pk === 'EVENTS#t=tnt_clinkpay#m=mch_demo#p=person_ops') {
+        return { Items: [{ event_json: { S: JSON.stringify(event) } }] };
+      }
+      if (pk === 'CONVS#t=tnt_clinkpay#m=mch_demo#p=person_ops') {
+        return { Items: [{ turn_json: { S: JSON.stringify(turn) } }] };
+      }
+      return { Items: [] };
+    }
+  };
+  const state = {
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  };
+  const events = createDynamoDbEventStorePort(state);
+  const conversations = createDynamoDbConversationStorePort(state);
+
+  const listedEvents = await events.list({ auth_context: scopedIdentity(), limit: 10 });
+  const listedConversations = await conversations.list({ auth_context: scopedIdentity(), q: 'invoice', limit: 10 });
+  const insights = await conversations.insights({ auth_context: scopedIdentity(), limit: 10 });
+
+  assert.equal(listedEvents.events.length, 1);
+  assert.equal(listedConversations.conversations.length, 1);
+  assert.equal(insights.totals.turns, 1);
+  assert.equal(sent.length, 9);
+});
+
+test('in-repo DynamoDB HTTP fixture supports real SDK condition and persistence behavior', async () => {
+  const { startInMemoryDynamoDbServer } = await import(
+    '../fixtures/inMemoryDynamoDbServer.mjs'
+  );
+  const service = await startInMemoryDynamoDbServer();
+  const client = new DynamoDBClient({
+    region,
+    endpoint: service.endpoint,
+    credentials: localCredentials
+  });
+  const tableName = uniqueTableName('assistant-fixture-contract');
+
+  try {
+    await client.send(new CreateTableCommand({
+      TableName: tableName,
+      AttributeDefinitions: [
+        { AttributeName: 'pk', AttributeType: 'S' },
+        { AttributeName: 'sk', AttributeType: 'S' }
+      ],
+      KeySchema: [
+        { AttributeName: 'pk', KeyType: 'HASH' },
+        { AttributeName: 'sk', KeyType: 'RANGE' }
+      ],
+      BillingMode: 'PAY_PER_REQUEST'
+    }));
+    await client.send(new PutItemCommand({
+      TableName: tableName,
+      Item: {
+        pk: { S: 'PK#fixture' },
+        sk: { S: 'SK#fixture' },
+        entity_type: { S: 'fixture' },
+        status: { S: 'processing' },
+        reservation_token: { S: 'fixture-token' }
+      },
+      ConditionExpression: 'attribute_not_exists(pk)'
+    }));
+    await client.send(new TransactWriteItemsCommand({
+      TransactItems: [{
+        Update: {
+          TableName: tableName,
+          Key: {
+            pk: { S: 'PK#fixture' },
+            sk: { S: 'SK#fixture' }
+          },
+          UpdateExpression: 'SET #status = :completed, public_response_json = :response REMOVE reservation_token',
+          ConditionExpression: 'reservation_token = :token AND #status = :processing',
+          ExpressionAttributeNames: {
+            '#status': 'status'
+          },
+          ExpressionAttributeValues: {
+            ':completed': { S: 'completed' },
+            ':processing': { S: 'processing' },
+            ':response': { S: '{"ok":true}' },
+            ':token': { S: 'fixture-token' }
+          }
+        }
+      }]
+    }));
+    const stored = await client.send(new GetItemCommand({
+      TableName: tableName,
+      Key: {
+        pk: { S: 'PK#fixture' },
+        sk: { S: 'SK#fixture' }
+      }
+    }));
+
+    assert.equal(stored.Item?.entity_type?.S, 'fixture');
+    assert.equal(stored.Item?.status?.S, 'completed');
+    assert.equal(stored.Item?.public_response_json?.S, '{"ok":true}');
+    assert.equal(stored.Item?.reservation_token, undefined);
+    await assert.rejects(
+      () => client.send(new PutItemCommand({
+        TableName: tableName,
+        Item: {
+          pk: { S: 'PK#fixture' },
+          sk: { S: 'SK#fixture' }
+        },
+        ConditionExpression: 'attribute_not_exists(pk)'
+      })),
+      (error) => error?.name === 'ConditionalCheckFailedException'
+    );
+  } finally {
+    client.destroy();
+    await service.close();
+  }
+});
+
+test('runtime DynamoDB battery persists runs, events, conversations, and scoped idempotency', async (t) => {
+  if (!(await ensureLocalDynamoDb(t))) {
+    return;
+  }
+
+  const runtimeTable = uniqueTableName('assistant-runtime');
+  const config = loadConfig({
+    WORKSPACE_ROOT: workspaceRoot,
+    AGENT_PACKAGE_ROOT: packageRoot,
+    AGENT_ENGINE: 'local',
+    DYNAMODB_ENDPOINT: endpoint,
+    DYNAMODB_REGION: region,
+    DYNAMODB_RUNTIME_TABLE: runtimeTable,
+    DYNAMODB_ACCESS_KEY_ID: localCredentials.accessKeyId,
+    DYNAMODB_SECRET_ACCESS_KEY: localCredentials.secretAccessKey
+  });
+  const input = {
+    idempotency_key: 'dynamodb-runtime-idempotency-key',
+    caller: 'dashboard-customer-support-agent',
+    message: 'Invoice problem',
+    user: {
+      email: 'customer@example.com'
+    },
+    conversation: {
+      session_id: 'sess_dynamodb_runtime'
+    },
+    auth_context: scopedIdentity(),
+    identity_scope: scopedIdentity()
+  };
+
+  const firstRuntime = createDefaultRuntime(config);
+  const configureInfo = await firstRuntime.runs.configure({ reset: true });
+  const first = await firstRuntime.runs.create(input);
+  const completed = await firstRuntime.runs.execute(first.run, {
+    askAssistant: async () => ({
+      request_id: 'req_dynamodb_runtime',
+      reply: 'dynamodb persisted ok',
+      intent: 'invoice',
+      mode: 'answer',
+      needs_handoff: false
+    })
+  });
+  await firstRuntime.events.record({
+    caller: 'node-test',
+    auth_context: scopedIdentity(),
+    event_type: 'assistant.answer',
+    session_id: 'sess_dynamodb_runtime',
+    run_id: completed.id,
+    payload: {
+      status: 'ok',
+      apiKey: 'server_secret_hidden'
+    }
+  });
+  await firstRuntime.conversations.recordTurn({
+    input,
+    answer: {
+      request_id: 'req_dynamodb_runtime',
+      reply: 'Invoice answer without secrets',
+      intent: 'invoice',
+      mode: 'answer',
+      needs_handoff: false,
+      tool_results: []
+    }
+  });
+
+  const secondRuntime = createDefaultRuntime(config);
+  await secondRuntime.runs.configure();
+  const restored = await secondRuntime.runs.get(first.run.id);
+  const reused = await secondRuntime.runs.create(input);
+  const otherCaller = await secondRuntime.runs.create({
+    ...input,
+    caller: 'clinkbill-web-antd'
+  });
+  const events = await secondRuntime.events.list({
+    auth_context: scopedIdentity(),
+    session_id: 'sess_dynamodb_runtime',
+    limit: 10
+  });
+  const otherTenantEvents = await secondRuntime.events.list({
+    auth_context: scopedIdentity({ tenant_id: 'tnt_other' }),
+    session_id: 'sess_dynamodb_runtime',
+    limit: 10
+  });
+  const conversations = await secondRuntime.conversations.list({
+    auth_context: scopedIdentity(),
+    q: 'invoice',
+    limit: 10
+  });
+  const otherPersonConversations = await secondRuntime.conversations.list({
+    auth_context: scopedIdentity({ person_id: 'person_other' }),
+    q: 'invoice',
+    limit: 10
+  });
+  const conversation = await secondRuntime.conversations.get({
+    auth_context: scopedIdentity(),
+    conversation_id: 'sess_dynamodb_runtime'
+  });
+  const insights = await secondRuntime.conversations.insights({
+    auth_context: scopedIdentity(),
+    limit: 10
+  });
+  const manifest = secondRuntime.describe();
+  const runSlot = manifest.runtime_bundle.battery_slots.find((slot) => slot.slot === 'runs');
+  const eventSlot = manifest.runtime_bundle.battery_slots.find((slot) => slot.slot === 'events');
+  const conversationSlot = manifest.runtime_bundle.battery_slots.find((slot) => slot.slot === 'conversations');
+
+  assert.equal(configureInfo.source, 'dynamodb-run-store');
+  assert.equal(first.reused, false);
+  assert.equal(restored.status, 'succeeded');
+  assert.equal(restored.result.reply, 'dynamodb persisted ok');
+  assert.equal(reused.reused, true);
+  assert.equal(reused.run.id, first.run.id);
+  assert.equal(otherCaller.reused, false);
+  assert.notEqual(otherCaller.run.id, first.run.id);
+  assert.equal(events.events.length, 1);
+  assert.equal(events.events[0].run_id, completed.id);
+  assert.equal(events.events[0].payload.apiKey, '[redacted]');
+  assert.equal(otherTenantEvents.events.length, 0);
+  assert.equal(conversations.conversations.length, 1);
+  assert.equal(otherPersonConversations.conversations.length, 0);
+  assert.equal(conversation.turns.length, 1);
+  assert.equal('needs_handoff' in conversations.conversations[0], false);
+  assert.equal('needs_handoff' in conversation.turns[0], false);
+  assert.equal('handoff' in conversation.turns[0], false);
+  assert.equal('user' in conversation.turns[0], false);
+  assert.doesNotMatch(JSON.stringify(conversation), /customer@example\.com/);
+  assert.equal(insights.totals.turns, 1);
+  assert.equal('needs_handoff' in insights.totals, false);
+  assert.equal(runSlot.current_adapter, 'dynamodb-run-store');
+  assert.equal(eventSlot.current_adapter, 'dynamodb-event-store');
+  assert.equal(conversationSlot.current_adapter, 'dynamodb-conversation-store');
+});
+
+async function ensureLocalDynamoDb(t) {
+  if (await localDynamoDbAvailable()) return true;
+  const message = `local DynamoDB is not available at ${endpoint}`;
+  if (requireLocalDynamoDb) assert.fail(message);
+  t.skip(message);
+  return false;
+}
+
+async function localDynamoDbAvailable() {
+  const client = new DynamoDBClient({
+    region,
+    endpoint,
+    credentials: localCredentials
+  });
+  try {
+    await client.send(new ListTablesCommand({ Limit: 1 }));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    client.destroy();
+  }
+}
+
+function uniqueTableName(prefix) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+}
+
+function scopedIdentity(overrides = {}) {
+  return {
+    schema_version: 'assistant.identity_scope.v1',
+    tenant_id: 'tnt_clinkpay',
+    merchant_id: 'mch_demo',
+    person_id: 'person_ops',
+    scoped: true,
+    source: 'token_scope_binding',
+    ...overrides
+  };
+}
+
+function conversationTurn(overrides = {}) {
+  return {
+    schema_version: 'assistant.conversation_turn.v1',
+    conversation_id: 'sess_test',
+    session_id: 'sess_test',
+    request_id: 'req_test',
+    id: 'turn_test',
+    received_at: '2026-07-09T12:00:00.000Z',
+    caller: 'dashboard-customer-support-agent',
+    identity_scope: scopedIdentity(),
+    user: { email: 'customer@example.com' },
+    page_context: {},
+    question: 'Question',
+    answer: 'Answer',
+    intent: 'invoice',
+    mode: 'answer',
+    needs_handoff: false,
+    fallback: false,
+    model: {},
+    answer_source: '',
+    knowledge: [],
+    handoff: null,
+    ...overrides
+  };
+}
+
+function interactionFixture() {
+  const identity = scopedIdentity();
+  return {
+    conversation: {
+      endpoint: '/prod-api/customer-support-agent/v1/assistant/query',
+      input: {
+        request_id: 'req_interaction_atomic',
+        idempotency_key: 'idem_interaction_atomic',
+        caller: 'dashboard-customer-support-agent',
+        message: 'Atomic interaction',
+        conversation: { session_id: 'sess_interaction_atomic' },
+        auth_context: identity,
+        identity_scope: identity
+      },
+      answer: {
+        request_id: 'req_interaction_atomic',
+        reply: 'Atomic interaction answer',
+        intent: 'invoice',
+        mode: 'answer',
+        needs_handoff: false
+      }
+    },
+    event: {
+      request_id: 'req_interaction_atomic',
+      auth_context: identity,
+      identity_scope: identity,
+      event: {
+        event_type: 'assistant.response.completed',
+        session_id: 'sess_interaction_atomic',
+        assistant_request_id: 'req_interaction_atomic'
+      }
+    }
+  };
+}
+
+function interactionReservationRequest() {
+  const fixture = interactionFixture();
+  return {
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  };
+}
+
+function dynamoConversationTurnItem(turn) {
+  return {
+    turn_json: { S: JSON.stringify(turn) }
+  };
+}
+
+function parseBoolean(value) {
+  return /^(1|true|yes)$/i.test(String(value || '').trim());
+}
+
+function readTestDynamoDbSettings(env = {}) {
+  const endpointValue = String(env.DYNAMODB_TEST_ENDPOINT || '').trim();
+  let normalizedEndpoint = '';
+  if (endpointValue) {
+    let url;
+    try {
+      url = new URL(endpointValue);
+    } catch {
+      throw new Error('dynamodb_test_endpoint_must_be_loopback');
+    }
+    if (
+      !['http:', 'https:'].includes(url.protocol)
+      || url.username
+      || url.password
+      || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname.toLowerCase())
+    ) {
+      throw new Error('dynamodb_test_endpoint_must_be_loopback');
+    }
+    normalizedEndpoint = url.toString().replace(/\/$/, '');
+  }
+  return {
+    endpoint: normalizedEndpoint,
+    region: String(env.DYNAMODB_TEST_REGION || 'us-east-1').trim() || 'us-east-1'
+  };
+}
+
+function snapshotEnv(keys) {
+  return Object.fromEntries(keys.map(key => [key, process.env[key]]));
+}
+
+function restoreEnv(snapshot) {
+  for (const [key, value] of Object.entries(snapshot)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "menu": {
+    "name": "菜单名称",
+    "status": "菜单状态",
+    "show": "显示状态",
+    "tableTitle": "菜单列表",
+    "icon": "菜单图标",
+    "menuType": "菜单类型",
+    "auth": "权限标识",
+    "componentPath": "组件路径",
+    "createTime": "创建时间",
+    "parentMenu": "上级菜单",
+    "path": "路由地址",
+    "isFrame": "是否外链",
+    "isShow": "是否显示",
+    "params": "菜单参数",
+    "isCache": "是否缓存",
+    "searchIcon": "搜索图标"
+  },
+  "user": {
+    "title": "User",
+    "userId": "User ID",
+    "role": "Role",
+    "name": "Name",
+    "nickName": "Nickname",
+    "email": "Email",
+    "emailRequired": "Please enter the correct email address.",
+    "avatar": "Avatar",
+    "createTime": "CreateTime",
+    "phoneNumber": "Phone",
+    "merchantAccess": "Merchant Access",
+    "remark": "Note",
+    "details": "Details",
+    "resetPwd": "Reset Password",
+    "resetPwdTip": "Reset Password",
+    "resetUserPwd": "We will send a password reset email to {0}. Do you want to continue?",
+    "resetMFA": "Reset MFA",
+    "resetMFATip": "Reset Multi-factor Authentication",
+    "resetMFAConfirm": "Are you sure you want to reset the MFA key for this user?"
+  },
+  "online": {
+    "onlineNum": "Online User List (Total {0} users online)"
+  }
+}

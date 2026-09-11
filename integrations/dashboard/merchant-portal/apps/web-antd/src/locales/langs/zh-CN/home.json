@@ -1,0 +1,32 @@
+{
+  "today": "今日",
+  "grossVolume": "Gross Volume",
+  "amount": "金额",
+  "count": "数量",
+  "balances": "余额",
+  "payouts": "提现",
+  "view": "查看",
+  "overview": "总览",
+  "viewMore": "查看更多",
+  "grossValue": "总销售额",
+  "successfulPayments": "付款成功订单数",
+  "failedPayments": "付款失败",
+  "authorizationRate": "成功率",
+  "refunds": "退款",
+  "newCustomers": "新客户",
+  "subscriptions": "订阅",
+  "action": {
+    "confirm": "确认",
+    "cancel": "取消"
+  },
+  "presetDate": {
+    "last7Days": "最近7天",
+    "last14Days": "最近14天",
+    "last30Days": "最近一个月",
+    "last90Days": "最近三个月"
+  },
+  "dataRange": "数据范围",
+  "yesterday": "昨日",
+  "lastWeekComparison": "上周对比",
+  "timezone": "时区"
+}

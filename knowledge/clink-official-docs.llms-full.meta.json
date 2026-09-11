@@ -1,0 +1,8 @@
+{
+  "schema_version": "assistant.system_knowledge_artifact.v1",
+  "source_url": "https://docs.clinkbill.com/llms-full.txt",
+  "ingested_at": "2026-08-03T09:17:52.041Z",
+  "file": "knowledge/clink-official-docs.llms-full.txt",
+  "bytes": 279604,
+  "sha256": "a149b027947b5e8f238fffa8544ae2be97d1ebaef2acc048e10c3d3c26e95510"
+}

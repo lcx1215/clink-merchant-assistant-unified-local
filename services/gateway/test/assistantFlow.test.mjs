@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assertAssistantRequestEnvelope,
+  buildOpenActions,
+  normalizeAssistantQuery,
+  stripBrowserIdentityFields
+} from '../src/agent/assistantFlow.mjs';
+
+test('assistant request validation rejects malformed aliases and oversized fields', () => {
+  for (const [input, code] of [
+    [null, 'request_body_must_be_object'],
+    [{ request_human: 'yes', message: 'help' }, 'request_human_must_be_boolean'],
+    [{ requestHuman: 1, message: 'help' }, 'request_human_must_be_boolean'],
+    [{ request_id: 42, message: 'help' }, 'request_id_must_be_string'],
+    [{ request_id: 'x'.repeat(121), message: 'help' }, 'request_id_too_long'],
+    [{ pageContext: [], message: 'help' }, 'page_context_must_be_object'],
+    [{ conversation: 'invalid', message: 'help' }, 'conversation_must_be_object'],
+    [{ metadata: null, message: 'help' }, 'metadata_must_be_object'],
+    [{ user: [], message: 'help' }, 'user_must_be_object'],
+    [{ message: '   ' }, 'message_required']
+  ]) {
+    assert.throws(
+      () => assertAssistantRequestEnvelope(input),
+      error => error.code === code && error.statusCode === 400
+    );
+  }
+
+  assert.equal(
+    assertAssistantRequestEnvelope({ requestHuman: false }, { requireMessage: false }).requestHuman,
+    false
+  );
+});
+
+test('browser identity stripping recurses through arrays without deleting business fields', () => {
+  assert.deepEqual(stripBrowserIdentityFields({
+    tenant: { display_name: 'Business tenant' },
+    rows: [
+      {
+        tenant_id: 'spoofed',
+        merchant: { name: 'Business merchant' },
+        nested: {
+          Authorization: 'Bearer secret',
+          personId: 'spoofed-person',
+          label: 'keep'
+        }
+      },
+      'plain'
+    ]
+  }), {
+    tenant: { display_name: 'Business tenant' },
+    rows: [
+      {
+        merchant: { name: 'Business merchant' },
+        nested: {
+          label: 'keep'
+        }
+      },
+      'plain'
+    ]
+  });
+});
+
+test('query normalization clamps scroll values and action building uses safe fallbacks', () => {
+  const normalized = normalizeAssistantQuery({
+    question: '  help  ',
+    pageContext: {
+      name: 'Page',
+      scrollPercent: 150
+    },
+    conversation: {
+      sessionId: 'session-1',
+      lastIntent: 'docs_qa'
+    }
+  });
+
+  assert.equal(normalized.message, 'help');
+  assert.equal(normalized.page_context.scroll_percent, 100);
+  assert.equal(normalized.conversation.session_id, 'session-1');
+  assert.equal(normalized.conversation.last_intent, 'docs_qa');
+  assert.equal(normalizeAssistantQuery({
+    message: 'help',
+    page_context: { scroll_percent: 'not-a-number' }
+  }).page_context.scroll_percent, null);
+
+  assert.deepEqual(buildOpenActions({
+    citations: [{ id: 'no-url' }],
+    pageContext: { url: '/current' }
+  }), [{
+    type: 'open_url',
+    label: 'Open current page',
+    url: '/current'
+  }]);
+  assert.deepEqual(buildOpenActions({
+    citations: [],
+    pageContext: {}
+  }), []);
+
+  assert.deepEqual(buildOpenActions({
+    citations: [
+      { id: 'relative', title: 'Relative', url: '/docs/internal' },
+      { id: 'github', title: 'Playbook', url: 'https://github.com/clinkbillcom/clink-integ-skills' },
+      { id: 'dashboard', title: 'Dashboard', url: 'https://dashboard.clinkbill.dev/docs/internal' },
+      { id: 'official', title: 'Webhook guide', url: 'https://docs.clinkbill.com/developers/webhooks' }
+    ],
+    pageContext: {}
+  }), [{
+    type: 'open_url',
+    label: 'Webhook guide',
+    url: 'https://docs.clinkbill.com/developers/webhooks'
+  }]);
+});

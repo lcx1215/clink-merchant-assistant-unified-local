@@ -1,0 +1,53 @@
+{
+  "id": "customer-support/billing-resolution",
+  "name": "Billing Resolution Agent",
+  "version": 1,
+  "scope": [
+    "charges",
+    "subscriptions",
+    "plan changes",
+    "invoices",
+    "payment failures",
+    "refund eligibility",
+    "cancellations"
+  ],
+  "read_tools": [
+    "billing.lookupCustomer",
+    "billing.listSubscriptions",
+    "billing.listTransactions",
+    "billing.listInvoices",
+    "billing.refundEligibility",
+    "billing.paymentMethodUpdateLink"
+  ],
+  "write_tools_disabled_by_default": [
+    "billing.cancelSubscription",
+    "billing.createRefund",
+    "billing.extendTrial"
+  ],
+  "grounding": [
+    "knowledge/payments-support.json",
+    "billing tool results",
+    "conversation metadata"
+  ],
+  "safety": {
+    "do_not_guess_billing_state": true,
+    "require_verified_identity_for_account_specific_answers": true,
+    "suggest_company_support_on_chargeback_or_fraud": true,
+    "do_not_collect": [
+      "api keys",
+      "tokens",
+      "cookies",
+      "full card numbers",
+      "passwords",
+      "otp codes"
+    ],
+    "write_actions_blocked_by_default": true,
+    "suggest_company_support_when": [
+      "refund execution requested",
+      "subscription mutation requested",
+      "chargeback or fraud",
+      "identity is unverified",
+      "billing evidence is missing or contradictory"
+    ]
+  }
+}

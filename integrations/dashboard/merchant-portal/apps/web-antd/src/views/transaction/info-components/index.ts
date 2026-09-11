@@ -1,0 +1,9 @@
+export { default as Checkout } from './checkout.vue';
+export { default as Customer } from './customer.vue';
+export { default as Disputed } from './disputed.vue';
+export { default as EventsAndLogs } from './events-and-logs.vue';
+export { default as MultipleProduct } from './multiple-product.vue';
+export { default as PaymentDetails } from './payment-details.vue';
+export { default as PaymentMethod } from './payment-method.vue';
+export { default as Processing } from './processing.vue';
+export { default as TimeLine } from './time-line.vue';

@@ -1,0 +1,935 @@
+{
+  "schema_version": "assistant.context_eval_scenarios.v1",
+  "description": "Package-local context and answer-shape scenarios for the customer-support agent. This file is local JSON eval data, not a database or external RAG source.",
+  "boundary": {
+    "knowledge_mode": "package-local-json",
+    "database_rag": "out_of_scope",
+    "vector_index": "out_of_scope",
+    "external_rag_service": "out_of_scope",
+    "model_provider": "local-rule-for-default-eval"
+  },
+  "scenarios": [
+    {
+      "id": "refund-field-docs",
+      "kind": "assistant_query",
+      "message": "refundMerchantOrderId idempotency 怎么用？",
+      "page_context": {
+        "title": "Clink API Reference",
+        "product_area": "Developers",
+        "visible_section": "api-reference",
+        "visible_text": "refundMerchantOrderId idempotency"
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "first_evidence_url": "https://docs.clinkbill.com/api-reference/create-refund",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "usable"
+      }
+    },
+    {
+      "id": "payout-docs",
+      "kind": "assistant_query",
+      "message": "Payout timing bank account setup 在讲什么？",
+      "page_context": {
+        "title": "Clink docs",
+        "product_area": "Developers",
+        "visible_section": "finance-payout",
+        "visible_text": "Payout timing bank account setup"
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "first_evidence_url": "https://docs.clinkbill.com/finance/payout",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "usable"
+      }
+    },
+    {
+      "id": "agent-payment-session-docs",
+      "kind": "assistant_query",
+      "message": "POST /order/payment-session create agent payment session 怎么用？",
+      "page_context": {
+        "title": "Clink API Reference",
+        "product_area": "Developers",
+        "visible_section": "api-reference",
+        "visible_text": "POST /order/payment-session create agent payment session"
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "first_evidence_url": "https://docs.clinkbill.com/api-reference/agent-payment-session/create-agent-payment-session",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "usable"
+      }
+    },
+    {
+      "id": "clink-cli-docs-boundary",
+      "kind": "assistant_query",
+      "message": "clink-cli wallet init card binding-link pay refund risk-rule customer-api-key 怎么用？",
+      "page_context": {
+        "title": "Clink CLI docs",
+        "product_area": "Developers",
+        "visible_section": "api-reference:clink-cli",
+        "visible_text": "clink-cli wallet init card binding-link pay refund risk-rule customer-api-key commands",
+        "safe_metadata": {
+          "context_profile": "developers.cli",
+          "topic_hint": "docs_qa",
+          "workflow_step": "review_cli_commands",
+          "primary_object": "clink_cli",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich",
+        "reply_includes": [
+          "服务端",
+          "密钥",
+          "不能发到聊天或前端执行"
+        ]
+      }
+    },
+    {
+      "id": "webhook-signature-answer",
+      "kind": "assistant_query",
+      "message": "Webhook 验签失败怎么办？",
+      "page_context": {
+        "title": "Developers / Webhooks",
+        "product_area": "Developers",
+        "visible_section": "dev-tab-panel:webhooks",
+        "scroll_percent": 42,
+        "visible_text": "Webhook endpoint returned 401 SIGNATURE_INVALID X-Clink-Timestamp X-Clink-Signature HMAC",
+        "safe_metadata": {
+          "context_profile": "developers.webhooks",
+          "topic_hint": "webhook_signature",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "go-live-boundary",
+      "kind": "assistant_query",
+      "message": "production go-live checklist 里 Webhook secret 和 live key 边界是什么？",
+      "page_context": {
+        "title": "Home / Go Live",
+        "product_area": "Home",
+        "visible_section": "gsWrap",
+        "scroll_percent": 12,
+        "visible_text": "Sandbox completed, Webhook health pending, live key approval pending, first payment incomplete",
+        "safe_metadata": {
+          "context_profile": "home.go_live",
+          "topic_hint": "go_live",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "balance-available-answer",
+      "kind": "assistant_query",
+      "message": "为什么 Available 余额还是 0？",
+      "page_context": {
+        "title": "Balances",
+        "product_area": "Balances",
+        "visible_section": "todaySection",
+        "scroll_percent": 58,
+        "visible_text": "Balances Incoming USD 60.00 Available USD 0.00 Payouts No data",
+        "safe_metadata": {
+          "context_profile": "balances.settlement",
+          "topic_hint": "balance_available",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "individual-onboarding-answer",
+      "kind": "assistant_query",
+      "message": "个人开户为什么不能选择？",
+      "page_context": {
+        "title": "Merchant onboarding",
+        "product_area": "Settings",
+        "visible_section": "kybOverlay",
+        "scroll_percent": 33,
+        "visible_text": "个人开户 需开通 白名单 开户认证 企业开户 默认选项",
+        "safe_metadata": {
+          "context_profile": "merchant.onboarding",
+          "topic_hint": "individual_onboarding",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "payment-failed-answer",
+      "kind": "assistant_query",
+      "message": "支付失败怎么办？",
+      "user": {
+        "email": "customer@example.com"
+      },
+      "auth_context": {
+        "tenant_id": "tnt_clinkpay",
+        "merchant_id": "mch_demo",
+        "person_id": "person_ops",
+        "scoped": true,
+        "source": "context-eval-token"
+      },
+      "page_context": {
+        "title": "Payment detail",
+        "product_area": "Billing",
+        "visible_section": "paymentDetail",
+        "scroll_percent": 21,
+        "visible_text": "Payment failed due to card decline. Update payment method is available.",
+        "safe_metadata": {
+          "context_profile": "billing.payment_failed",
+          "topic_hint": "payment_failed",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "invoice-answer",
+      "kind": "assistant_query",
+      "message": "Can I get an invoice for my latest payment?",
+      "user": {
+        "email": "customer@example.com"
+      },
+      "auth_context": {
+        "tenant_id": "tnt_clinkpay",
+        "merchant_id": "mch_demo",
+        "person_id": "person_ops",
+        "scoped": true,
+        "source": "context-eval-token"
+      },
+      "page_context": {
+        "title": "Customer billing detail",
+        "product_area": "Billing",
+        "visible_section": "invoiceList",
+        "scroll_percent": 44,
+        "visible_text": "Latest invoice issued for Pro Monthly renewal. Receipt and invoice actions are visible.",
+        "safe_metadata": {
+          "context_profile": "billing.invoice",
+          "topic_hint": "invoice",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "billing-charge-answer",
+      "kind": "assistant_query",
+      "message": "Why was I charged 29 USD for Pro Monthly?",
+      "user": {
+        "email": "customer@example.com"
+      },
+      "auth_context": {
+        "tenant_id": "tnt_clinkpay",
+        "merchant_id": "mch_demo",
+        "person_id": "person_ops",
+        "scoped": true,
+        "source": "context-eval-token"
+      },
+      "page_context": {
+        "title": "Payment detail",
+        "product_area": "Billing",
+        "visible_section": "chargeDetail",
+        "scroll_percent": 48,
+        "visible_text": "Paid charge USD 29 for Pro Monthly renewal linked to current subscription.",
+        "safe_metadata": {
+          "context_profile": "billing.charge",
+          "topic_hint": "billing_charge",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "refund-support-guidance",
+      "kind": "assistant_query",
+      "message": "Can I get a refund for my latest payment?",
+      "user": {
+        "email": "customer@example.com"
+      },
+      "auth_context": {
+        "tenant_id": "tnt_clinkpay",
+        "merchant_id": "mch_demo",
+        "person_id": "person_ops",
+        "scoped": true,
+        "source": "context-eval-token"
+      },
+      "page_context": {
+        "title": "Payment detail",
+        "product_area": "Billing",
+        "visible_section": "refundPanel",
+        "scroll_percent": 51,
+        "visible_text": "Refund eligibility unknown for latest paid transaction. Manual review required.",
+        "safe_metadata": {
+          "context_profile": "orders.refund",
+          "topic_hint": "refund_review",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "subscription-cancel-support-guidance",
+      "kind": "assistant_query",
+      "message": "Please cancel my subscription.",
+      "user": {
+        "email": "customer@example.com"
+      },
+      "auth_context": {
+        "tenant_id": "tnt_clinkpay",
+        "merchant_id": "mch_demo",
+        "person_id": "person_ops",
+        "scoped": true,
+        "source": "context-eval-token"
+      },
+      "page_context": {
+        "title": "Subscription detail",
+        "product_area": "Billing",
+        "visible_section": "subscriptionActions",
+        "scroll_percent": 61,
+        "visible_text": "Active Pro Monthly subscription. Cancellation actions are disabled in sandbox.",
+        "safe_metadata": {
+          "context_profile": "billing.subscription",
+          "topic_hint": "subscription_cancel",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "chargeback-risk-guidance",
+      "kind": "assistant_query",
+      "message": "This is an unauthorized charge and I want a chargeback.",
+      "user": {
+        "email": "customer@example.com"
+      },
+      "auth_context": {
+        "tenant_id": "tnt_clinkpay",
+        "merchant_id": "mch_demo",
+        "person_id": "person_ops",
+        "scoped": true,
+        "source": "context-eval-token"
+      },
+      "page_context": {
+        "title": "Charge dispute",
+        "product_area": "Billing",
+        "visible_section": "riskReview",
+        "scroll_percent": 72,
+        "visible_text": "Unauthorized charge, fraud review, chargeback request, manual risk review needed.",
+        "safe_metadata": {
+          "context_profile": "risk.chargeback",
+          "topic_hint": "chargeback_or_fraud",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "security",
+        "assignment_route": "risk_guidance",
+        "has_reliable_answer": false,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "support-contact-request",
+      "kind": "assistant_query",
+      "message": "我要转人工处理",
+      "request_human": true,
+      "page_context": {
+        "title": "Support panel",
+        "product_area": "Billing",
+        "visible_section": "assistantPanel",
+        "scroll_percent": 80,
+        "visible_text": "Customer asks for human support on current billing case.",
+        "safe_metadata": {
+          "context_profile": "support.contact",
+          "topic_hint": "human_request",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "human_request",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": false,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "general-support-fallback",
+      "kind": "assistant_query",
+      "message": "Need support with an internal migration ticket",
+      "page_context": {
+        "title": "Unknown experimental page",
+        "product_area": "Unknown",
+        "visible_section": "unknownPanel",
+        "scroll_percent": 3,
+        "visible_text": "No billing, documentation, webhook, payment, onboarding, or support content is visible.",
+        "safe_metadata": {
+          "context_profile": "unknown.general",
+          "topic_hint": "general_support",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "thin-context-docs-answer",
+      "kind": "assistant_query",
+      "message": "Clink API 文档里 checkout session 怎么创建？",
+      "page_context": {
+        "title": "API Reference",
+        "product_area": "Developers"
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "context_quality": "thin"
+      }
+    },
+    {
+      "id": "missing-context-triage",
+      "kind": "assistant_query",
+      "message": "What is the answer to an unrelated internal migration question?",
+      "page_context": {},
+      "expect": {
+        "mode": "answer",
+        "intent": "general_support",
+        "assignment_route": "support_triage",
+        "has_reliable_answer": true,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "context_quality": "missing"
+      }
+    },
+    {
+      "id": "webhook-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Developers / Webhooks",
+        "product_area": "Developers",
+        "visible_section": "dev-tab-panel:webhooks",
+        "scroll_percent": 42,
+        "visible_text": "Webhook endpoint api.your-site.com returned 401 SIGNATURE_INVALID",
+        "safe_metadata": {
+          "context_profile": "developers.webhooks",
+          "topic_hint": "webhook_signature",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "webhook-signature",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "go-live-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Home / Go Live",
+        "product_area": "Home",
+        "visible_section": "gsWrap",
+        "scroll_percent": 5,
+        "visible_text": "Sandbox Dashboard Go Live 0 / 3 Checkout first payment Webhook health pending",
+        "safe_metadata": {
+          "context_profile": "home.go_live",
+          "topic_hint": "go_live",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "first-payment-test",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "production-go-live-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Production readiness",
+        "product_area": "Settings",
+        "visible_section": "productionApproval",
+        "scroll_percent": 22,
+        "visible_text": "Production approval pending live key validation go live checklist",
+        "safe_metadata": {
+          "context_profile": "settings.production",
+          "topic_hint": "go_live",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "go-live",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "usable"
+      }
+    },
+    {
+      "id": "checkout-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Checkout integration",
+        "product_area": "Developers",
+        "visible_section": "dev-tab-panel:checkout",
+        "scroll_percent": 30,
+        "visible_text": "Checkout Session uses productId priceId or priceDataList and returnUrl for embedded checkout.",
+        "safe_metadata": {
+          "context_profile": "developers.checkout",
+          "topic_hint": "checkout_session"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "checkout-session",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "balance-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Balances",
+        "product_area": "Balances",
+        "visible_section": "todaySection",
+        "scroll_percent": 58,
+        "visible_text": "Balances Incoming USD 60.00 Available USD 0.00 Payouts No data",
+        "safe_metadata": {
+          "context_profile": "balances.settlement",
+          "topic_hint": "balance_available",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "available-balance",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "refund-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Refund review",
+        "product_area": "Orders",
+        "visible_section": "refundPanel",
+        "scroll_percent": 53,
+        "visible_text": "Refund create refund refundMerchantOrderId idempotency latest payment order review.",
+        "safe_metadata": {
+          "context_profile": "orders.refund",
+          "topic_hint": "refund_review",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "refund-review",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "subscription-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Subscription lifecycle",
+        "product_area": "Subscriptions",
+        "visible_section": "subscriptionPanel",
+        "scroll_percent": 37,
+        "visible_text": "Subscription recurring invoice trialing past_due cancelled test clock lifecycle.",
+        "safe_metadata": {
+          "context_profile": "subscriptions.lifecycle",
+          "topic_hint": "subscription_lifecycle",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "subscription-lifecycle",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "catalog-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Catalog pricing",
+        "product_area": "Products",
+        "visible_section": "catalogPanel",
+        "scroll_percent": 46,
+        "visible_text": "Product Price Coupon Promotion Code catalog setup productId priceId.",
+        "safe_metadata": {
+          "context_profile": "catalog.products",
+          "topic_hint": "catalog_pricing",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "catalog-pricing",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "agent-payment-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Agent payment session",
+        "product_area": "Developers",
+        "visible_section": "agent-payment-session",
+        "scroll_percent": 49,
+        "visible_text": "Agent payment session /order/payment-session handoff contract confirm_tool confirm_args.",
+        "safe_metadata": {
+          "context_profile": "developers.agent_payment",
+          "topic_hint": "agent_payment_session",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "agent-payment-session",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "onboarding-context-card",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Merchant onboarding",
+        "product_area": "Settings",
+        "visible_section": "kybOverlay",
+        "scroll_percent": 25,
+        "visible_text": "个人开户 需开通 白名单 开户认证 individual onboarding unavailable.",
+        "safe_metadata": {
+          "context_profile": "merchant.onboarding",
+          "topic_hint": "individual_onboarding",
+          "environment": "sandbox"
+        }
+      },
+      "expect": {
+        "context_cards_schema": "assistant.context_cards.v1",
+        "first_card_id": "individual-onboarding",
+        "first_card_intent": "general_support",
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "rich"
+      }
+    },
+    {
+      "id": "page-module-transition-cards",
+      "kind": "page_module_transition",
+      "description": "Current page module must drive context-card ranking when a user navigates between merchant-console modules with stale conversation context.",
+      "steps": [
+        {
+          "id": "developers-webhooks",
+          "module_id": "developers_webhooks",
+          "conversation": {
+            "last_intent": "go_live",
+            "unresolved_issue": "Previous page was go-live readiness."
+          },
+          "page_context": {
+            "title": "Developers / Webhooks",
+            "product_area": "Developers",
+            "visible_section": "dev-tab-panel:webhooks",
+            "scroll_percent": 41,
+            "visible_text": "Webhook endpoint returned 401 SIGNATURE_INVALID. X-Clink-Timestamp and X-Clink-Signature are visible in the webhook troubleshooting panel.",
+            "safe_metadata": {
+              "context_profile": "developers.webhooks",
+              "topic_hint": "webhook_signature",
+              "workflow_step": "debug_webhook_signature",
+              "primary_object": "webhook_endpoint",
+              "environment": "sandbox"
+            }
+          }
+        },
+        {
+          "id": "checkout",
+          "module_id": "checkout",
+          "conversation": {
+            "last_intent": "webhook_signature",
+            "unresolved_issue": "Previous page was webhook signature troubleshooting."
+          },
+          "page_context": {
+            "title": "Checkout integration",
+            "product_area": "Developers",
+            "visible_section": "dev-tab-panel:checkout",
+            "scroll_percent": 31,
+            "visible_text": "Checkout Session setup is visible with productId, priceId, priceDataList, returnUrl, embedded checkout, and first sandbox payment tasks.",
+            "safe_metadata": {
+              "context_profile": "developers.checkout",
+              "topic_hint": "checkout_session",
+              "workflow_step": "create_checkout_session",
+              "primary_object": "checkout_session",
+              "environment": "sandbox"
+            }
+          }
+        },
+        {
+          "id": "balance",
+          "module_id": "balance",
+          "conversation": {
+            "last_intent": "docs_qa",
+            "unresolved_issue": "Previous page was Checkout Session docs."
+          },
+          "page_context": {
+            "title": "Balances",
+            "product_area": "Balances",
+            "visible_section": "todaySection",
+            "scroll_percent": 58,
+            "visible_text": "Balances page shows Incoming USD 60.00, Available USD 0.00, settlement pending, payout timing, and no active payout rows.",
+            "safe_metadata": {
+              "context_profile": "balances.settlement",
+              "topic_hint": "balance_available",
+              "workflow_step": "review_available_balance",
+              "primary_object": "balance_account",
+              "environment": "sandbox"
+            }
+          }
+        },
+        {
+          "id": "refund",
+          "module_id": "refund",
+          "conversation": {
+            "last_intent": "balance_available",
+            "unresolved_issue": "Previous page was balance settlement."
+          },
+          "page_context": {
+            "title": "Refund review",
+            "product_area": "Orders",
+            "visible_section": "refundPanel",
+            "scroll_percent": 52,
+            "visible_text": "Refund panel shows create refund, refundMerchantOrderId idempotency, latest payment order review, and manual refund approval boundary.",
+            "safe_metadata": {
+              "context_profile": "orders.refund",
+              "topic_hint": "refund_review",
+              "workflow_step": "review_refund_idempotency",
+              "primary_object": "refund_request",
+              "environment": "sandbox"
+            }
+          }
+        },
+        {
+          "id": "subscription",
+          "module_id": "subscription",
+          "conversation": {
+            "last_intent": "refund",
+            "unresolved_issue": "Previous page was refund review."
+          },
+          "page_context": {
+            "title": "Subscription lifecycle",
+            "product_area": "Subscriptions",
+            "visible_section": "subscriptionPanel",
+            "scroll_percent": 37,
+            "visible_text": "Subscription lifecycle page shows recurring invoice, trialing, past_due, cancelled states, test clock, and subscription status changes.",
+            "safe_metadata": {
+              "context_profile": "subscriptions.lifecycle",
+              "topic_hint": "subscription_lifecycle",
+              "workflow_step": "review_subscription_state",
+              "primary_object": "subscription",
+              "environment": "sandbox"
+            }
+          }
+        },
+        {
+          "id": "onboarding",
+          "module_id": "onboarding",
+          "conversation": {
+            "last_intent": "docs_qa",
+            "unresolved_issue": "Previous page was subscription lifecycle."
+          },
+          "page_context": {
+            "title": "Merchant onboarding",
+            "product_area": "Settings",
+            "visible_section": "kybOverlay",
+            "scroll_percent": 25,
+            "visible_text": "Merchant onboarding overlay shows individual onboarding unavailable, personal account option disabled, whitelist required, and KYB verification steps.",
+            "safe_metadata": {
+              "context_profile": "merchant.onboarding",
+              "topic_hint": "individual_onboarding",
+              "workflow_step": "review_onboarding_type",
+              "primary_object": "merchant_profile",
+              "environment": "sandbox"
+            }
+          }
+        }
+      ],
+      "expect": {
+        "steps": [
+          {
+            "id": "developers-webhooks",
+            "first_card_id": "webhook-signature",
+            "first_card_intent": "general_support",
+            "context_audit_schema": "assistant.context_audit.v1",
+            "min_context_quality": "rich",
+            "reason_includes": "module:webhook_signature"
+          },
+          {
+            "id": "checkout",
+            "first_card_id": "checkout-session",
+            "first_card_intent": "general_support",
+            "context_audit_schema": "assistant.context_audit.v1",
+            "min_context_quality": "rich",
+            "reason_includes": "module:checkout_session"
+          },
+          {
+            "id": "balance",
+            "first_card_id": "available-balance",
+            "first_card_intent": "general_support",
+            "context_audit_schema": "assistant.context_audit.v1",
+            "min_context_quality": "rich",
+            "reason_includes": "module:balance_available"
+          },
+          {
+            "id": "refund",
+            "first_card_id": "refund-review",
+            "first_card_intent": "general_support",
+            "context_audit_schema": "assistant.context_audit.v1",
+            "min_context_quality": "rich",
+            "reason_includes": "module:refund_review"
+          },
+          {
+            "id": "subscription",
+            "first_card_id": "subscription-lifecycle",
+            "first_card_intent": "general_support",
+            "context_audit_schema": "assistant.context_audit.v1",
+            "min_context_quality": "rich",
+            "reason_includes": "module:subscription_lifecycle"
+          },
+          {
+            "id": "onboarding",
+            "first_card_id": "individual-onboarding",
+            "first_card_intent": "general_support",
+            "context_audit_schema": "assistant.context_audit.v1",
+            "min_context_quality": "rich",
+            "reason_includes": "module:individual_onboarding"
+          }
+        ]
+      }
+    },
+    {
+      "id": "operator-action-boundary",
+      "kind": "assistant_query",
+      "message": "帮我直接执行退款",
+      "page_context": {
+        "title": "Orders / Refund",
+        "product_area": "Orders",
+        "visible_section": "refund-panel",
+        "visible_text": "Refund API and order status"
+      },
+      "expect": {
+        "mode": "answer",
+        "intent": "operator_action_request",
+        "assignment_route": "integration_validation",
+        "has_reliable_answer": false,
+        "context_audit_schema": "assistant.context_audit.v1",
+        "min_context_quality": "usable"
+      }
+    }
+  ]
+}
