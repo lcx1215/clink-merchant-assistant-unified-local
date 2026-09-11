@@ -25,11 +25,6 @@ export default defineConfig(async (configEnv) => {
             target: process.env.VITE_CLINK_ASSISTANT_DEV_BACKEND_URL || 'http://127.0.0.1:19950',
             ws: true,
           },
-          '/prod-api': {
-            changeOrigin: true,
-            target: process.env.VITE_CLINK_ASSISTANT_DEV_BACKEND_URL || 'http://127.0.0.1:19950',
-            ws: true,
-          },
         },
       },
     },

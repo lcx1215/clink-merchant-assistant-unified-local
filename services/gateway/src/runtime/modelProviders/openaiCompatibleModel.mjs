@@ -850,6 +850,7 @@ function captureStreamingToolCall(data, state) {
       arguments: String(item.arguments || '')
     });
   }
+  captureChatCompletionToolCall(data, state);
   if (!String(data?.type || '').includes('function_call_arguments')) return;
   state.toolCallSeen = true;
   const key = String(data.item_id || data.call_id || data.output_index || state.toolCalls.size);
@@ -865,6 +866,31 @@ function captureStreamingToolCall(data, state) {
   if (data.name) existing.name = String(data.name);
   if (data.call_id) existing.call_id = String(data.call_id);
   state.toolCalls.set(key, existing);
+}
+
+function captureChatCompletionToolCall(data, state) {
+  const toolCalls = data?.choices?.[0]?.delta?.tool_calls;
+  if (!Array.isArray(toolCalls)) return;
+  for (const call of toolCalls) {
+    state.toolCallSeen = true;
+    const key = String(call.index ?? call.id ?? state.toolCalls.size);
+    const existing = state.toolCalls.get(key) || {
+      type: 'function_call',
+      id: String(call.id || ''),
+      call_id: String(call.id || ''),
+      name: '',
+      arguments: ''
+    };
+    if (call.id) {
+      existing.id = String(call.id);
+      existing.call_id = String(call.id);
+    }
+    if (call.function?.name) existing.name = String(call.function.name);
+    if (typeof call.function?.arguments === 'string') {
+      existing.arguments += call.function.arguments;
+    }
+    state.toolCalls.set(key, existing);
+  }
 }
 
 function streamStructuredOutputError(reason) {
@@ -898,6 +924,17 @@ function requestBodyFor({
     systemKnowledgeContext,
     knowledgeToolsAvailable: tools.length > 0
   });
+  if (apiStyle === 'chat_completions') {
+    return chatCompletionBody({
+      config,
+      instructions,
+      input,
+      tools,
+      query,
+      grounding,
+      stream
+    });
+  }
   const toolFields = tools.length > 0
     ? {
         tools,
@@ -952,6 +989,19 @@ function openAIContinuationBody({
   priorBody,
   forcedToolName = ''
 }) {
+  if (normalizeApiStyle(config.llm.apiStyle) === 'chat_completions') {
+    return chatContinuationBody({
+      config,
+      query,
+      grounding,
+      systemKnowledgeContext,
+      data,
+      outputs,
+      tools,
+      priorBody,
+      forcedToolName
+    });
+  }
   const body = {
     model: config.llm.model,
     max_output_tokens: maxOutputTokens(config),
@@ -996,6 +1046,18 @@ function openAIKnowledgeRecoveryBody({
   decision,
   priorBody
 }) {
+  if (normalizeApiStyle(config.llm.apiStyle) === 'chat_completions') {
+    return chatKnowledgeRecoveryBody({
+      config,
+      query,
+      grounding,
+      systemKnowledgeContext,
+      data,
+      tools,
+      decision,
+      priorBody
+    });
+  }
   const body = {
     model: config.llm.model,
     max_output_tokens: maxOutputTokens(config),
@@ -1042,8 +1104,39 @@ function openAIReadOnlyCompatibilityBody({
   query,
   grounding,
   systemKnowledgeContext,
+  apiStyle,
   receipts = []
 }) {
+  const input = buildProviderInput({
+    config,
+    query,
+    grounding,
+    systemKnowledgeContext,
+    knowledgeToolsAvailable: false
+  });
+  const receiptText = receipts.length > 0
+    ? [
+        'The Agent executed bounded read-only knowledge steps because this provider does not support native function calling.',
+        'Use the evidence below to answer the current user question.',
+        'Return the required structured answer and select only directly supporting public citation ids.',
+        JSON.stringify({
+          schema_version: 'assistant.read_only_knowledge_receipts.v1',
+          receipts
+        })
+      ].join('\n')
+    : '';
+  if (apiStyle === 'chat_completions') {
+    return {
+      model: config.llm.model,
+      max_tokens: maxOutputTokens(config),
+      stream: true,
+      messages: [
+        { role: 'system', content: buildProviderInstructions(config, grounding, systemKnowledgeContext) },
+        { role: 'user', content: input },
+        ...(receiptText ? [{ role: 'user', content: receiptText }] : [])
+      ]
+    };
+  }
   return {
     model: config.llm.model,
     max_output_tokens: maxOutputTokens(config),
@@ -1059,31 +1152,185 @@ function openAIReadOnlyCompatibilityBody({
         role: 'user',
         content: [{
           type: 'input_text',
-          text: buildProviderInput({
-            config,
-            query,
-            grounding,
-            systemKnowledgeContext,
-            knowledgeToolsAvailable: false
-          })
+          text: input
         }]
       },
       ...(receipts.length > 0 ? [{
         role: 'user',
         content: [{
           type: 'input_text',
-          text: [
-            'The Agent executed bounded read-only knowledge steps because this provider does not support native function calling.',
-            'Use the evidence below to answer the current user question.',
-            'Return the required structured answer and select only directly supporting public citation ids.',
-            JSON.stringify({
-              schema_version: 'assistant.read_only_knowledge_receipts.v1',
-              receipts
-            })
-          ].join('\n')
+          text: receiptText
         }]
       }] : [])
     ]
+  };
+}
+
+function chatCompletionBody({
+  config,
+  instructions,
+  input,
+  tools,
+  query,
+  grounding,
+  stream
+}) {
+  return {
+    model: config.llm.model,
+    max_tokens: maxOutputTokens(config),
+    stream,
+    messages: [
+      { role: 'system', content: instructions },
+      { role: 'user', content: input }
+    ],
+    ...chatToolFields(tools, query, grounding)
+  };
+}
+
+function chatContinuationBody({
+  config,
+  query,
+  grounding,
+  systemKnowledgeContext,
+  data,
+  outputs,
+  tools,
+  priorBody,
+  forcedToolName
+}) {
+  return {
+    model: config.llm.model,
+    max_tokens: maxOutputTokens(config),
+    stream: true,
+    messages: [
+      ...chatTranscriptMessages({
+        config,
+        query,
+        grounding,
+        systemKnowledgeContext,
+        priorBody,
+        tools
+      }),
+      chatAssistantMessage(data),
+      ...outputs.map((output) => ({
+        role: 'tool',
+        tool_call_id: String(output.call_id || ''),
+        content: String(output.output || '')
+      }))
+    ],
+    ...chatToolFields(tools, query, grounding, forcedToolName)
+  };
+}
+
+function chatKnowledgeRecoveryBody({
+  config,
+  query,
+  grounding,
+  systemKnowledgeContext,
+  data,
+  tools,
+  decision,
+  priorBody
+}) {
+  return {
+    model: config.llm.model,
+    max_tokens: maxOutputTokens(config),
+    stream: true,
+    messages: [
+      ...chatTranscriptMessages({
+        config,
+        query,
+        grounding,
+        systemKnowledgeContext,
+        priorBody,
+        tools
+      }),
+      chatAssistantMessage(data),
+      {
+        role: 'user',
+        content: knowledgeRecoveryInstruction(decision)
+      }
+    ],
+    ...chatToolFields(tools, query, grounding, decision.tool)
+  };
+}
+
+function chatTranscriptMessages({
+  config,
+  query,
+  grounding,
+  systemKnowledgeContext,
+  priorBody,
+  tools
+}) {
+  if (Array.isArray(priorBody?.messages) && priorBody.messages.length > 0) {
+    return priorBody.messages;
+  }
+  return [
+    {
+      role: 'system',
+      content: buildProviderInstructions(config, grounding, systemKnowledgeContext)
+    },
+    {
+      role: 'user',
+      content: buildProviderInput({
+        config,
+        query,
+        grounding,
+        systemKnowledgeContext,
+        knowledgeToolsAvailable: tools.length > 0
+      })
+    }
+  ];
+}
+
+function chatAssistantMessage(data = {}) {
+  const message = data?.choices?.[0]?.message || {};
+  const toolCalls = Array.isArray(message.tool_calls)
+    ? message.tool_calls.map((call) => ({
+        id: String(call.id || ''),
+        type: 'function',
+        function: {
+          name: String(call.function?.name || ''),
+          arguments: String(call.function?.arguments || '{}')
+        }
+      }))
+    : [];
+  return {
+    role: 'assistant',
+    content: typeof message.content === 'string' ? message.content : null,
+    ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
+  };
+}
+
+function chatToolFields(tools = [], query, grounding, forcedToolName = '') {
+  if (tools.length === 0) return {};
+  const selectedTool = forcedToolName || (
+    shouldForceKnowledgeSearch(query, grounding) ? 'search_knowledge' : ''
+  );
+  return {
+    tools: tools.map(toChatCompletionTool),
+    tool_choice: selectedTool
+      ? {
+          type: 'function',
+          function: {
+            name: selectedTool
+          }
+        }
+      : 'auto',
+    parallel_tool_calls: !selectedTool
+  };
+}
+
+function toChatCompletionTool(tool = {}) {
+  return {
+    type: 'function',
+    function: {
+      name: String(tool.name || ''),
+      description: String(tool.description || ''),
+      parameters: tool.parameters || { type: 'object', properties: {}, additionalProperties: false },
+      strict: tool.strict === true
+    }
   };
 }
 
@@ -1160,12 +1407,22 @@ function openAITranscriptInput({
 }
 
 function extractOpenAIToolCalls(data) {
-  return (Array.isArray(data?.output) ? data.output : [])
+  const responseCalls = (Array.isArray(data?.output) ? data.output : [])
     .filter((item) => item?.type === 'function_call')
     .map((item) => ({
       call_id: String(item.call_id || item.id || ''),
       name: String(item.name || ''),
       arguments: item.arguments ?? '{}'
+    }))
+    .filter((item) => item.call_id && item.name);
+  if (responseCalls.length > 0) return responseCalls;
+  return (Array.isArray(data?.choices?.[0]?.message?.tool_calls)
+    ? data.choices[0].message.tool_calls
+    : [])
+    .map((call) => ({
+      call_id: String(call.id || ''),
+      name: String(call.function?.name || ''),
+      arguments: call.function?.arguments ?? '{}'
     }))
     .filter((item) => item.call_id && item.name);
 }
@@ -1202,11 +1459,17 @@ function endpointFor(config, apiStyle) {
       ? explicitPath
       : `${base}/${explicitPath.replace(/^\/+/, '')}`;
   }
-  return `${base}/responses`;
+  return `${base}/${apiStyle === 'chat_completions' ? 'chat/completions' : 'responses'}`;
 }
 
 function normalizeApiStyle(value) {
-  return 'responses';
+  const normalized = String(value || 'responses')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/gu, '_');
+  return ['chat', 'chat_completion', 'chat_completions'].includes(normalized)
+    ? 'chat_completions'
+    : 'responses';
 }
 
 function extractText(data) {

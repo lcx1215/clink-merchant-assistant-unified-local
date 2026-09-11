@@ -39,6 +39,9 @@ for (const relative of requiredFiles.filter(file => file.endsWith('.json'))) {
 const vite = read('integrations/dashboard/merchant-portal/apps/web-antd/vite.config.mts');
 assertIncludes(vite, "'/prod-api/customer-support-agent'", 'assistant_proxy_missing');
 assertIncludes(vite, "'http://127.0.0.1:19950'", 'assistant_loopback_proxy_missing');
+if (/['"]\/prod-api['"]\s*:/u.test(vite)) {
+  failures.push('general_prod_api_proxy_must_not_target_agent');
+}
 const manifest = JSON.parse(read('production-manifest.json'));
 assertIncludes(JSON.stringify(manifest.contains), 'integrations/dashboard/merchant-portal/', 'manifest_dashboard_missing');
 assertIncludes(JSON.stringify(manifest.contains), 'knowledge/', 'manifest_knowledge_missing');

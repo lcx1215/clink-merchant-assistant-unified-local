@@ -88,7 +88,10 @@ export function assertAssistantRequestEnvelope(input, {
 }
 
 export function normalizeAssistantQuery(input = {}) {
-  const message = String(input.message || input.question || input.quick_question || '').trim();
+  const message = sanitizeContextText(
+    String(input.message || input.question || input.quick_question || '').trim(),
+    REQUEST_FIELD_LIMITS.message
+  );
   const pageContext = input.page_context || input.pageContext || {};
   const authContext = normalizeAuthContext(input.auth_context || input.authContext || input.metadata?.auth_context);
   const identityScope = normalizeIdentityScope(input.identity_scope || input.identityScope || input.metadata?.identity_scope || authContext);

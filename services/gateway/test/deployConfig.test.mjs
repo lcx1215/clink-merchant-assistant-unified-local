@@ -135,6 +135,11 @@ test('runtime environment manifest and local compose expose the actual required 
   assert.match(compose, /AWS_DEFAULT_REGION:\s*\$\{AWS_DEFAULT_REGION:-\}/);
   assert.match(compose, /NACOS_BASE_URL:\s*\$\{NACOS_BASE_URL:-\}/);
   assert.match(compose, /POD_IP:\s*\$\{POD_IP:-\}/);
+  assert.match(compose, /ENV_NAME:\s*\$\{ENV_NAME:-local\}/);
+  assert.match(compose, /NODE_ENV:\s*\$\{NODE_ENV:-development\}/);
+  assert.match(compose, /AGENT_LOCAL_DEMO_ENABLED:\s*\$\{AGENT_LOCAL_DEMO_ENABLED:-true\}/);
+  assert.match(compose, /AGENT_MODEL_PROVIDER:\s*\$\{AGENT_MODEL_PROVIDER:-local-knowledge\}/);
+  assert.match(compose, /ASSISTANT_KNOWLEDGE_MODE:\s*\$\{ASSISTANT_KNOWLEDGE_MODE:-system-full\}/);
   assert.match(envExample, /^LLM_MODEL=gpt-5\.6-terra$/m);
   assert.match(launcher, /export LLM_MODEL=.*gpt-5\.6-terra/);
   assert.match(config, /env\.LLM_MODEL \|\| env\.CODEX_MODEL \|\| 'gpt-5\.6-terra'/);

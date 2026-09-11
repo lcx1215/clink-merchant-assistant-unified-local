@@ -216,6 +216,23 @@ test('assistant query normalization redacts sensitive visible context before pro
   assert.doesNotMatch(serialized, /sk_test_url_secret|sk_live_title_secret|abc\.def|sk_live_visible_secret|server_secret_hidden/);
 });
 
+test('assistant query normalization redacts cookie values before provider and history handling', () => {
+  const query = normalizeAssistantQuery({
+    page_context: {
+      title: 'Checkout',
+      product_area: 'Payments',
+      visible_text: 'cookie: session_cookie_value_123456 and signing_key=signing_value_123456',
+      safe_metadata: { environment: 'sandbox' }
+    },
+    message: 'cookie: message_cookie_value_123456'
+  });
+  const serialized = JSON.stringify(query);
+
+  assert.doesNotMatch(serialized, /session_cookie_value_123456|signing_value_123456|message_cookie_value_123456/);
+  assert.match(serialized, /cookie: \[redacted\]/);
+  assert.match(serialized, /signing_key=\[redacted\]/);
+});
+
 test('customer PII is redacted before page context reaches the model provider', () => {
   const query = normalizeAssistantQuery({
     page_context: {

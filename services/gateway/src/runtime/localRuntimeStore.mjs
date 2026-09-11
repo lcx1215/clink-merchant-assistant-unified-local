@@ -229,7 +229,14 @@ function createLocalInteractionStorePort(state) {
       async reserve(input = {}) {
         const key = interactionKey(input.endpoint, input.input);
         if (!key) return { ok: true, skipped: true, reason: 'request_key_missing' };
+        const requestHash = interactionRequestHash({
+          endpoint: input.endpoint,
+          input: input.input
+        });
         const existing = state.interactions.get(key);
+        if (existing && existing.requestHash !== requestHash) {
+          throw localInteractionDuplicateError();
+        }
         if (existing?.status === 'processing') return { ok: true, in_progress: true, status: 'processing' };
         if (existing?.response) {
           return { ok: true, replay: true, status: existing.status, http_status: existing.http_status || 200, response: existing.response };
@@ -239,9 +246,14 @@ function createLocalInteractionStorePort(state) {
           reserved: true,
           interactionKey: key,
           token: crypto.randomUUID(),
-          requestHash: crypto.createHash('sha256').update(key).digest('hex')
+          requestHash
         };
-        state.interactions.set(key, { status: 'processing', reservation, response: null });
+        state.interactions.set(key, {
+          status: 'processing',
+          requestHash,
+          reservation,
+          response: null
+        });
         return reservation;
       },
       async record(input = {}) {
@@ -258,6 +270,10 @@ function createLocalInteractionStorePort(state) {
         if (key) {
           state.interactions.set(key, {
             status: conversation.terminal_status || 'completed',
+            requestHash: reservation?.requestHash || interactionRequestHash({
+              endpoint: conversation.endpoint,
+              input: conversation.input
+            }),
             reservation: null,
             response: conversation.public_response || {},
             http_status: Number(conversation.http_status) || 200
@@ -423,6 +439,40 @@ function interactionKey(endpoint, input = {}) {
     endpoint: String(endpoint || ''),
     scope: [scope.tenant_id, scope.merchant_id, scope.person_id]
   })).digest('hex');
+}
+
+function interactionRequestHash({ endpoint = '', input = {} } = {}) {
+  return crypto.createHash('sha256')
+    .update(JSON.stringify(stableInteractionValue({
+      endpoint: String(endpoint || ''),
+      input
+    })))
+    .digest('hex');
+}
+
+function stableInteractionValue(value, key = '') {
+  if (['request_id', 'requestId', 'idempotency_key', 'idempotencyKey'].includes(key)) {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map(item => stableInteractionValue(item))
+      .filter(item => item !== undefined);
+  }
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map(itemKey => [itemKey, stableInteractionValue(value[itemKey], itemKey)])
+      .filter(([, itemValue]) => itemValue !== undefined)
+  );
+}
+
+function localInteractionDuplicateError() {
+  const error = new Error('local_interaction_duplicate');
+  error.code = 'local_interaction_duplicate';
+  error.statusCode = 409;
+  return error;
 }
 
 function safeValue(value) {

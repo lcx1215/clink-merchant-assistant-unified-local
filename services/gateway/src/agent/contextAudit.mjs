@@ -25,7 +25,7 @@ const SENSITIVE_TEXT_REPLACEMENTS = [
   [/sk_(live|test)_[a-z0-9._-]+/gi, 'sk_$1_[redacted]'],
   [/pk_(live|test)_[a-z0-9._-]+/gi, 'pk_$1_[redacted]'],
   [/-----BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY-----.*?-----END\s+(?:RSA\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
-  [/((?:api[_-]?key|token|secret|password|otp|authorization)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]']
+  [/((?:api[_-]?key|token|secret|password|otp|authorization|cookie|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]']
 ];
 const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
   [/bearer\s+[a-z0-9._-]+/gi, 'Bearer [redacted]'],
@@ -34,7 +34,7 @@ const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
   [/\b(?:skuat|skprod|pkuat|pkprod)[a-z0-9_-]{8,}\b/gi, '[redacted]'],
   [/-----BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY-----.*?-----END\s+(?:RSA\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
   [
-    /((?:api[_-]?key|token|secret|password|otp|authorization)\s*[:=]\s*)(?!(?:process\.env\.|env:|\$\{))([a-z0-9._-]{8,})/gi,
+    /((?:api[_-]?key|token|secret|password|otp|authorization|cookie|signing[_-]?key|credential)\s*[:=]\s*)(?!(?:process\.env\.|env:|\$\{))([a-z0-9._-]{8,})/gi,
     '$1[redacted]'
   ]
 ];

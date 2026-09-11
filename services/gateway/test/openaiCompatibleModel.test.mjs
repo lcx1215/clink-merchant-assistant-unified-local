@@ -1315,6 +1315,54 @@ test('OpenAI adapter handles streamed function calls without emitting tool-round
   }
 });
 
+test('OpenAI adapter honors Chat Completions endpoint and request schema', async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = '';
+  let requestBody = null;
+  globalThis.fetch = async (url, options = {}) => {
+    requestUrl = String(url);
+    requestBody = JSON.parse(options.body);
+    return jsonResponse({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: JSON.stringify({
+            reply: 'Chat Completions answer',
+            confidence: 0.9,
+            needs_handoff: false,
+            citation_ids: []
+          })
+        }
+      }]
+    });
+  };
+
+  try {
+    const port = createPort({
+      baseUrl: 'https://models.internal/v1',
+      apiKey: 'test-key',
+      model: 'test-model',
+      apiStyle: 'chat_completions'
+    });
+    const answer = await port.generateAnswer(query('chat-completions'));
+
+    assert.equal(requestUrl, 'https://models.internal/v1/chat/completions');
+    assert.equal(requestBody.model, 'test-model');
+    assert.equal(requestBody.max_tokens, 200);
+    assert.equal(requestBody.stream, true);
+    assert.equal(Array.isArray(requestBody.messages), true);
+    assert.equal(requestBody.messages[0].role, 'system');
+    assert.equal(requestBody.messages[1].role, 'user');
+    assert.equal(Object.hasOwn(requestBody, 'input'), false);
+    assert.equal(Object.hasOwn(requestBody, 'instructions'), false);
+    assert.equal(Object.hasOwn(requestBody, 'max_output_tokens'), false);
+    assert.equal(answer.reply, 'Chat Completions answer');
+    assert.equal(providerResult(answer).api_style, 'chat_completions');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('OpenAI adapter keeps output_item.done tool calls when response.completed output is empty', async () => {
   const originalFetch = globalThis.fetch;
   const encoder = new TextEncoder();
