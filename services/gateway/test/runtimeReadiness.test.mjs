@@ -352,6 +352,15 @@ test('production readiness validates the selected Anthropic provider credential'
   })));
 });
 
+test('production readiness rejects an unknown model provider instead of degrading silently', () => {
+  assert.throws(
+    () => assertRuntimeConfigReady(productionConfig({
+      AGENT_MODEL_PROVIDER: 'typo-provider'
+    })),
+    error => error.code === 'model_provider_not_supported'
+  );
+});
+
 test('local demo gateway binds only to loopback', async () => {
   const server = startGatewayServer({
     config: loadConfig({

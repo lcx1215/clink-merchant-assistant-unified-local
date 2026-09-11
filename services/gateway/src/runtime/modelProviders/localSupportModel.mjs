@@ -9,6 +9,7 @@ const INTENT_TEMPLATES = Object.freeze({
   subscription_lifecycle: '订阅问题先确认当前订阅状态、周期和下一次计费时间，再区分续费、取消和重试等不同操作。账户级状态需要由支持在登录范围内核对，Agent 不会直接修改订阅。',
   balance_payout: '余额和可用金额需要区分当前余额、待处理金额以及已安排的出款。页面显示可能受结算或处理状态影响；如果数值与预期不一致，请提供页面位置、时间范围和脱敏后的状态信息给支持核对。',
   api_integration: '可以先按官方 Clink 文档确认接口路径、必填字段和鉴权边界，再用服务端请求验证返回状态。不要在浏览器、日志或工单中暴露 API 密钥、Cookie 或签名密钥；具体账户结果仍需要支持核对。',
+  general_support: '我可以协助排查 Clink 商户后台和接口问题。请补充发生问题的页面、时间、错误提示以及你期望的结果；不要发送密钥、Cookie、OTP 或完整卡号。',
   greeting: '你好，我可以帮你排查 Clink 商户后台、接口、Webhook、支付和订阅相关问题。'
 });
 
@@ -22,6 +23,7 @@ const MODEL_WEIGHTS = Object.freeze({
   subscription_lifecycle: Object.freeze({ subscription: 3.0, 订阅: 3.0, 续费: 2.5, cancel: 1.8, 取消: 1.8, trial: 1.2 }),
   balance_payout: Object.freeze({ balance: 2.8, 余额: 2.8, payout: 2.7, 提现: 2.7, 出款: 2.0, 可用余额: 2.2 }),
   api_integration: Object.freeze({ api: 2.1, 接口: 2.4, endpoint: 2.4, 开发: 1.6, 鉴权: 1.8, sdk: 1.4 }),
+  general_support: Object.freeze({}),
   greeting: Object.freeze({ 你好: 3.0, 您好: 3.0, hello: 3.0, hi: 2.4 })
 });
 
@@ -45,9 +47,11 @@ export function createLocalSupportModel() {
       const features = extractFeatures(message);
       const scores = scoreIntents(features);
       const probabilities = softmax(scores);
-      const best = INTENTS.reduce((winner, intent) => (
-        probabilities[intent] > probabilities[winner] ? intent : winner
-      ), INTENTS[0]);
+      const best = hasKnownIntentSignal(features)
+        ? INTENTS.reduce((winner, intent) => (
+            probabilities[intent] > probabilities[winner] ? intent : winner
+          ), 'general_support')
+        : 'general_support';
       const confidence = Number(Math.max(0.5, probabilities[best] || 0).toFixed(4));
       const excerpt = merchantKnowledgeExcerpt(knowledge);
       const reply = composeReply(best, excerpt);
@@ -118,6 +122,12 @@ function scoreIntents(features) {
     ), MODEL_BIASES[intent] || 0);
     return [intent, Number(score.toFixed(6))];
   }));
+}
+
+function hasKnownIntentSignal(features) {
+  return Object.entries(MODEL_WEIGHTS)
+    .filter(([intent]) => intent !== 'general_support')
+    .some(([, weights]) => Object.keys(weights).some(feature => features.has(feature)));
 }
 
 function softmax(scores) {

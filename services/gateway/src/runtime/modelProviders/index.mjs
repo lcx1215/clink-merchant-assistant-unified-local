@@ -30,9 +30,13 @@ export function createModelProviderPort({
     return createLocalKnowledgeModelPort({ config });
   }
 
+  if (config.model.provider === 'local-rule') {
+    return createLocalRuleModelPort({ config });
+  }
+
   const factory = providerFactories[config.model.provider];
   if (!factory) {
-    return createLocalRuleModelPort({ config });
+    return createUnsupportedModelPort({ config });
   }
 
   return factory({ config, knowledgePort, systemKnowledge });
@@ -53,6 +57,45 @@ function createLocalRuleModelPort({ config }) {
     degraded: true,
     providerId: 'local-rule'
   });
+}
+
+function createUnsupportedModelPort({ config }) {
+  const provider = String(config.model.provider || '').trim().toLowerCase();
+  const reason = `unsupported_model_provider:${provider || 'missing'}`;
+  return attachPortMethods(
+    createPortDescriptor({
+      kind: 'model_provider',
+      name: 'unsupported-model-provider',
+      version: 'provider-slot.v1',
+      status: 'unsupported_model_provider',
+      capabilities: ['explicit-unavailable-state', 'stable-public-contract'],
+      metadata: {
+        ...modelBatteryMetadata(),
+        provider_id: provider,
+        provider_slot: 'model_provider',
+        runtime_label: 'configured model provider is unsupported',
+        live_external_systems: false,
+        api_style: null,
+        model: null,
+        tool: 'llm.unsupported',
+        source: 'runtime:model:unsupported-provider'
+      }
+    }),
+    {
+      async ready() {
+        const error = new Error(reason);
+        error.code = reason;
+        error.statusCode = 503;
+        throw error;
+      },
+      async generateAnswer() {
+        const error = new Error(reason);
+        error.code = reason;
+        error.statusCode = 503;
+        throw error;
+      }
+    }
+  );
 }
 
 function createLocalKnowledgeModelPort({

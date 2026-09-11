@@ -1363,6 +1363,75 @@ test('OpenAI adapter honors Chat Completions endpoint and request schema', async
   }
 });
 
+test('OpenAI adapter preserves streamed Chat Completions tool calls in continuation messages', async () => {
+  const originalFetch = globalThis.fetch;
+  const encoder = new TextEncoder();
+  const bodies = [];
+  let fetchCalls = 0;
+  globalThis.fetch = async (_url, options = {}) => {
+    fetchCalls += 1;
+    bodies.push(JSON.parse(options.body));
+    if (fetchCalls === 1) {
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get() {
+            return 'text/event-stream';
+          }
+        },
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield encoder.encode([
+              'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-chat-1","type":"function","function":{"name":"list_knowledge_mounts","arguments":""}}]}}]}',
+              '',
+              'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}',
+              '',
+              'data: [DONE]',
+              '',
+              ''
+            ].join('\n'));
+          }
+        }
+      };
+    }
+    return jsonResponse({
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: JSON.stringify({
+            reply: 'Chat tool continuation answer',
+            confidence: 0.9,
+            needs_handoff: false,
+            citation_ids: []
+          })
+        }
+      }]
+    });
+  };
+
+  try {
+    const port = createPort({
+      baseUrl: 'https://models.internal/v1',
+      apiKey: 'test-key',
+      model: 'test-model',
+      apiStyle: 'chat_completions'
+    }, { knowledgePort: knowledgePort() });
+    const answer = await port.generateAnswer(query('chat-stream-tool'));
+
+    const assistantMessage = bodies[1].messages.find((message) => message.role === 'assistant');
+    assert.equal(fetchCalls, 2);
+    assert.equal(answer.reply, 'Chat tool continuation answer');
+    assert.equal(assistantMessage.tool_calls[0].id, 'call-chat-1');
+    assert.equal(assistantMessage.tool_calls[0].function.name, 'list_knowledge_mounts');
+    assert.equal(assistantMessage.tool_calls[0].function.arguments, '{}');
+    assert.equal(bodies[1].messages.at(-1).role, 'tool');
+    assert.equal(bodies[1].messages.at(-1).tool_call_id, 'call-chat-1');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('OpenAI adapter keeps output_item.done tool calls when response.completed output is empty', async () => {
   const originalFetch = globalThis.fetch;
   const encoder = new TextEncoder();

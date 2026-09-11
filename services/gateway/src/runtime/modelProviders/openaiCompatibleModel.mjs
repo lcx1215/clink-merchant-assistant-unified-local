@@ -1286,7 +1286,7 @@ function chatTranscriptMessages({
 
 function chatAssistantMessage(data = {}) {
   const message = data?.choices?.[0]?.message || {};
-  const toolCalls = Array.isArray(message.tool_calls)
+  const choiceToolCalls = Array.isArray(message.tool_calls)
     ? message.tool_calls.map((call) => ({
         id: String(call.id || ''),
         type: 'function',
@@ -1296,9 +1296,25 @@ function chatAssistantMessage(data = {}) {
         }
       }))
     : [];
+  const outputToolCalls = Array.isArray(data?.output)
+    ? data.output
+      .filter((call) => call?.type === 'function_call')
+      .map((call) => ({
+        id: String(call.call_id || call.id || ''),
+        type: 'function',
+        function: {
+          name: String(call.name || ''),
+          arguments: String(call.arguments || '{}')
+        }
+      }))
+      .filter((call) => call.id && call.function.name)
+    : [];
+  const toolCalls = choiceToolCalls.length > 0 ? choiceToolCalls : outputToolCalls;
   return {
     role: 'assistant',
-    content: typeof message.content === 'string' ? message.content : null,
+    content: typeof message.content === 'string'
+      ? message.content
+      : (typeof data?.output_text === 'string' ? data.output_text : null),
     ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
   };
 }

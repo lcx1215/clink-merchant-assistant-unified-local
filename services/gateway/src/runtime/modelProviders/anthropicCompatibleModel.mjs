@@ -42,6 +42,7 @@ export function createAnthropicCompatibleModelPort({
     config.anthropic.apiKey || isLocalProxyUrl(config.anthropic.baseUrl)
   ));
   const metadata = anthropicProviderMetadata(config, configured);
+  let readinessPromise = null;
 
   return attachPortMethods(
     createPortDescriptor({
@@ -59,6 +60,17 @@ export function createAnthropicCompatibleModelPort({
       ]
     }),
     {
+      async ready() {
+        if (!configured) throw providerReadinessError('missing_api_key');
+        if (!readinessPromise) {
+          readinessPromise = checkAnthropicCompatibleReadiness({
+            config,
+            metadata,
+            systemKnowledge
+          });
+        }
+        return readinessPromise;
+      },
       async generateAnswer(query, context = {}) {
         const started = Date.now();
         const grounding = context.grounding || {};
@@ -188,6 +200,83 @@ export function createAnthropicCompatibleModelPort({
       }
     }
   );
+}
+
+async function checkAnthropicCompatibleReadiness({ config, metadata, systemKnowledge }) {
+  const started = Date.now();
+  const readinessConfig = {
+    ...config,
+    anthropic: {
+      ...config.anthropic,
+      timeoutMs: Math.min(Number(config.anthropic.timeoutMs) || 15_000, 15_000)
+    }
+  };
+  const abortScope = createLinkedAbortScope({
+    timeoutMs: readinessConfig.anthropic.timeoutMs,
+    timeoutCode: 'timeout'
+  });
+  try {
+    const systemKnowledgeContext = await resolveSystemKnowledge(systemKnowledge);
+    const response = await requestAnthropicOnce({
+      config: readinessConfig,
+      signal: abortScope.signal,
+      serializedBody: JSON.stringify(requestBodyFor({
+        config: readinessConfig,
+        query: readinessQuery(),
+        grounding: readinessGrounding(),
+        systemKnowledgeContext,
+        messages: [{
+          role: 'user',
+          content: 'Return a short JSON readiness acknowledgement.'
+        }]
+      }))
+    });
+    const parsed = parseStructuredModelOutput(extractText(response));
+    if (!parsed.ok) {
+      const error = new Error(`model_readiness_${parsed.reason}`);
+      error.code = `model_readiness_${parsed.reason}`;
+      throw error;
+    }
+    return Object.freeze({
+      ok: true,
+      provider: metadata.provider_id,
+      api_style: metadata.api_style,
+      latency_ms: Date.now() - started
+    });
+  } catch (error) {
+    const wrapped = new Error(safeErrorCode(error, 'model_provider_not_ready'));
+    wrapped.code = safeErrorCode(error, 'model_provider_not_ready');
+    wrapped.statusCode = 503;
+    throw wrapped;
+  } finally {
+    abortScope.close();
+  }
+}
+
+function readinessQuery() {
+  return {
+    request_id: 'startup_readiness',
+    message: 'Return a short readiness acknowledgement.',
+    response_language: 'en-US',
+    page_context: {},
+    conversation: {}
+  };
+}
+
+function readinessGrounding() {
+  return {
+    detection: { intent: 'general_support', confidence: 1 },
+    response_strategy: { answer_mode: 'open_answer', action_requested: false },
+    knowledge: [],
+    billing: { source: 'readiness-canary', customer: { verified: false } }
+  };
+}
+
+function providerReadinessError(reason) {
+  const error = new Error(reason);
+  error.code = reason;
+  error.statusCode = 503;
+  return error;
 }
 
 async function callAnthropicCompatible({

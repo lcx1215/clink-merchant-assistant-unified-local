@@ -57,6 +57,53 @@ test('anthropic adapter falls back for missing configuration and explains ungrou
   }
 });
 
+test('anthropic adapter runs and caches a bounded startup canary', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({
+      url: String(url),
+      headers: options.headers,
+      body: JSON.parse(options.body)
+    });
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              reply: 'ready',
+              confidence: 1,
+              needs_handoff: false,
+              citation_ids: []
+            })
+          }]
+        };
+      }
+    };
+  };
+
+  try {
+    const port = createPort({
+      baseUrl: 'https://anthropic.internal',
+      model: 'claude-test',
+      apiKey: 'test-key'
+    });
+    const first = await port.ready();
+    const second = await port.ready();
+
+    assert.equal(calls.length, 1);
+    assert.equal(first, second);
+    assert.equal(calls[0].url, 'https://anthropic.internal/v1/messages');
+    assert.equal(calls[0].headers['x-api-key'], 'test-key');
+    assert.equal(calls[0].body.max_tokens, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('anthropic adapter lets the model answer ordinary questions without retrieved knowledge', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({

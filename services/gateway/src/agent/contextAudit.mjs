@@ -25,6 +25,7 @@ const SENSITIVE_TEXT_REPLACEMENTS = [
   [/sk_(live|test)_[a-z0-9._-]+/gi, 'sk_$1_[redacted]'],
   [/pk_(live|test)_[a-z0-9._-]+/gi, 'pk_$1_[redacted]'],
   [/-----BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY-----.*?-----END\s+(?:RSA\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
+  [/(^|[\r\n])((?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gim, '$1$2[redacted]'],
   [/((?:api[_-]?key|token|secret|password|otp|authorization|cookie|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]']
 ];
 const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [

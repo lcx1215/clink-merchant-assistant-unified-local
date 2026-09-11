@@ -11,6 +11,7 @@ import { localizedText } from './agent/language.mjs';
 import { createDefaultRuntime } from './runtime/defaultRuntime.mjs';
 import { createEventLoopMonitor } from './runtime/eventLoopMonitor.mjs';
 import { createNacosRegistrar } from './runtime/nacosRegistration.mjs';
+import { supportedModelProviders } from './runtime/modelProviders/index.mjs';
 import {
   authErrorResponse,
   verifyCustomerSupportAgentGatewayAuth
@@ -497,6 +498,9 @@ export function assertRuntimeConfigReady(config = {}) {
   const modelProvider = String(config.model?.provider || 'openai-compatible')
     .trim()
     .toLowerCase();
+  if (!supportedModelProviders().includes(modelProvider)) {
+    throw runtimeConfigError('model_provider_not_supported');
+  }
   if (modelProvider === 'anthropic-compatible') {
     const anthropicBaseUrl = String(config.anthropic?.baseUrl || '').trim();
     const anthropicApiKey = String(config.anthropic?.apiKey || '').trim();

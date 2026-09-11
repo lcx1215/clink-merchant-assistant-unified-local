@@ -157,25 +157,37 @@ function createLocalConversationStorePort(state) {
         const exact = input.exact_identity_scope === true || input.exactIdentityScope === true;
         const canRead = exact ? canReadExactRuntimeScopedRecord : canReadRuntimeScopedRecord;
         const query = String(input.q || input.query || '').trim().toLowerCase();
+        const intent = String(input.intent || '').trim();
+        const fallback = parseOptionalBoolean(input.fallback);
         const limit = clamp(input.limit, 1, 100, 50);
+        const cursor = decodeConversationCursor(
+          input.cursor || input.next_cursor || input.nextCursor || ''
+        );
         const grouped = groupTurns(state.turns.filter(turn => canRead(turn.identity_scope, authContext)));
         const conversations = [...grouped.values()]
           .map(conversationHistorySummary)
+          .filter(item => !intent || item.intent === intent)
+          .filter(item => fallback === null || item.fallback === fallback)
           .filter(item => !query || [item.title, item.summary, item.intent].join(' ').toLowerCase().includes(query))
-          .sort((left, right) => String(right.updated_at).localeCompare(String(left.updated_at)))
-          .slice(0, limit);
+          .sort(compareConversationHistory);
+        const pageStart = conversationPageStart(conversations, cursor);
+        const page = conversations.slice(pageStart, pageStart + limit);
+        const hasMore = pageStart + page.length < conversations.length;
+        const nextCursor = hasMore && page.length > 0
+          ? encodeConversationCursor(page.at(-1))
+          : null;
         return {
           schema_version: 'assistant.conversations.list.v1',
           request_id: String(input.request_id || input.requestId || crypto.randomUUID()),
-          conversations,
+          conversations: page,
           pagination: {
             limit,
-            returned: conversations.length,
+            returned: page.length,
             total_available: conversations.length,
-            has_more: false,
-            next_cursor: null
+            has_more: hasMore,
+            next_cursor: nextCursor
           },
-          filters: { q: query || null, intent: null, fallback: null },
+          filters: { q: query || null, intent: intent || null, fallback },
           source: 'local-memory-conversation-store'
         };
       },
@@ -430,6 +442,54 @@ function conversationHistorySummary(turns) {
   };
 }
 
+function compareConversationHistory(left = {}, right = {}) {
+  return String(right.updated_at || '').localeCompare(String(left.updated_at || ''))
+    || String(left.conversation_id || '').localeCompare(String(right.conversation_id || ''));
+}
+
+function conversationPageStart(conversations = [], cursor = null) {
+  if (!cursor) return 0;
+  const index = conversations.findIndex(
+    conversation => compareConversationHistory(conversation, cursor) > 0
+  );
+  return index === -1 ? conversations.length : index;
+}
+
+function encodeConversationCursor(conversation = {}) {
+  const updatedAt = String(conversation.updated_at || '').trim();
+  const conversationId = String(conversation.conversation_id || '').trim();
+  if (!updatedAt || !conversationId) return null;
+  return Buffer.from(JSON.stringify({
+    v: 1,
+    updated_at: updatedAt,
+    conversation_id: conversationId
+  })).toString('base64url');
+}
+
+function decodeConversationCursor(value = '') {
+  const cursor = String(value || '').trim();
+  if (!cursor) return null;
+  if (cursor.length > 1024 || !/^[a-z0-9_-]+$/i.test(cursor)) {
+    throw localStoreError('invalid_conversation_cursor', 400);
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    const updatedAt = String(parsed?.updated_at || '').trim();
+    const conversationId = String(parsed?.conversation_id || '').trim();
+    if (parsed?.v !== 1 || !updatedAt || !conversationId) throw new Error('invalid_conversation_cursor');
+    return { updated_at: updatedAt, conversation_id: conversationId };
+  } catch {
+    throw localStoreError('invalid_conversation_cursor', 400);
+  }
+}
+
+function parseOptionalBoolean(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (value === true || /^(1|true|yes)$/iu.test(String(value))) return true;
+  if (value === false || /^(0|false|no)$/iu.test(String(value))) return false;
+  return null;
+}
+
 function interactionKey(endpoint, input = {}) {
   const replayKey = String(input.idempotency_key || input.idempotencyKey || input.request_id || input.requestId || '').trim();
   if (!replayKey) return '';
@@ -472,6 +532,13 @@ function localInteractionDuplicateError() {
   const error = new Error('local_interaction_duplicate');
   error.code = 'local_interaction_duplicate';
   error.statusCode = 409;
+  return error;
+}
+
+function localStoreError(code, statusCode) {
+  const error = new Error(code);
+  error.code = code;
+  error.statusCode = statusCode;
   return error;
 }
 

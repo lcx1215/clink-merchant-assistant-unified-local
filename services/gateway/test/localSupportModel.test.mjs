@@ -61,3 +61,19 @@ test('local support knowledge filter rejects skill and arbitrary internal materi
 
   assert.deepEqual(selected.map((item) => item.id), ['faq']);
 });
+
+test('local support model uses a general-support class for unknown vocabulary', () => {
+  const result = createLocalSupportModel().infer({
+    message: 'invoice dispute onboarding payment-status',
+    knowledge: [{
+      id: 'faq-invoice',
+      mount_id: 'payments-support',
+      source: 'curated_merchant_support_faq',
+      content: 'Merchant-safe invoice and payment status guidance.'
+    }]
+  });
+
+  assert.equal(result.intent, 'general_support');
+  assert.match(result.reply, /Merchant-safe invoice and payment status guidance/);
+  assert.doesNotMatch(result.reply, /Webhook 验签失败时/);
+});
