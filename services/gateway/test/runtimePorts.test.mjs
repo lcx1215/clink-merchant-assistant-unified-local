@@ -650,7 +650,7 @@ test('openai-compatible runtime calls responses endpoint and returns model answe
     assert.equal(calls[0].body.model, 'gpt-5.5');
     assert.equal(calls[0].body.store, false);
     assert.equal(calls[0].body.stream, true);
-    assert.equal('max_output_tokens' in calls[0].body, false);
+    assert.equal(calls[0].body.max_output_tokens, 321);
     assert.equal(typeof calls[0].body.instructions, 'string');
     assert.match(calls[0].body.instructions, /Answer the current question directly/);
     assert.doesNotMatch(calls[0].body.instructions, /assistant\.model_battery\.v1/);
@@ -904,7 +904,7 @@ test('openai-compatible runtime does not retry alternate request bodies after pr
     const providerInput = JSON.parse(calls[0].body.input[1].content[0].text);
     assert.equal(providerInput.runtime_assignment_hint.route, 'support_triage');
     assert.equal(providerInput.knowledge_sources.active_package_sources.includes('knowledge/clink-integ-skills.json'), true);
-    assert.equal('max_output_tokens' in calls[0].body, false);
+    assert.equal(calls[0].body.max_output_tokens, 456);
     assert.doesNotMatch(JSON.stringify(calls[0].body), /test-key-never-log-or-export/);
     assert.match(answer.source, /\+degraded$/);
     assert.match(answer.reply, /暂时无法生成可靠回答/);

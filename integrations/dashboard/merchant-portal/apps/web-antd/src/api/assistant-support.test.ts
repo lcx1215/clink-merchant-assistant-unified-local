@@ -6,7 +6,6 @@ import {
   fetchAssistantContextCards,
   fetchAssistantConversation,
   fetchAssistantConversations,
-  fetchAssistantUpdates,
   streamAssistant,
 } from './assistant-support';
 
@@ -197,6 +196,7 @@ describe('assistant support API contract', () => {
 
     await expect(
       fetchAssistantConversations({
+        cursor: 'cursor_page_2',
         limit: 20,
         q: 'API docs',
         request_id: 'req_conversations',
@@ -225,7 +225,7 @@ describe('assistant support API contract', () => {
 
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      '/prod-api/customer-support-agent/v1/assistant/conversations?limit=20&q=API+docs',
+      '/prod-api/customer-support-agent/v1/assistant/conversations?limit=20&cursor=cursor_page_2&q=API+docs',
       expect.objectContaining({
         credentials: 'same-origin',
         headers: expect.objectContaining({
@@ -243,58 +243,6 @@ describe('assistant support API contract', () => {
         headers: expect.objectContaining({
           accept: 'application/json',
           'X-Request-Id': 'req_conversation',
-        }),
-        method: 'GET',
-      }),
-    );
-  });
-
-  it('loads product updates through the same-origin assistant read route', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      text: vi.fn().mockResolvedValue(
-        JSON.stringify({
-          schema_version: 'assistant.updates.list.v1',
-          updates: [
-            {
-              id: 'update_reports',
-              published_at: '2026-08-04T08:00:00.000Z',
-              summary: 'Monitor support performance in one place.',
-              title: 'Reports are now available',
-              url: 'https://dashboard.clinkbill.com/updates/reports',
-            },
-          ],
-        }),
-      ),
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    await expect(
-      fetchAssistantUpdates({
-        limit: 12,
-        preferred_language: 'zh-CN',
-        request_id: 'req_updates',
-      }),
-    ).resolves.toMatchObject({
-      schema_version: 'assistant.updates.list.v1',
-      updates: [
-        {
-          id: 'update_reports',
-          title: 'Reports are now available',
-        },
-      ],
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/prod-api/customer-support-agent/v1/assistant/updates?limit=12',
-      expect.objectContaining({
-        credentials: 'same-origin',
-        headers: expect.objectContaining({
-          accept: 'application/json',
-          'Accept-Language': 'zh-CN',
-          'Content-Language': 'zh-CN',
-          'X-Request-Id': 'req_updates',
         }),
         method: 'GET',
       }),

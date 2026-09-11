@@ -43,7 +43,7 @@ test('OpenAI adapter runs one cached startup canary with separated instructions'
     assert.equal(typeof calls[0].body.instructions, 'string');
     assert.equal(calls[0].body.input.length, 1);
     assert.equal(calls[0].body.input[0].role, 'user');
-    assert.equal('max_output_tokens' in calls[0].body, false);
+    assert.equal(calls[0].body.max_output_tokens, 200);
     assert.doesNotMatch(JSON.stringify(calls[0].body), /test-key/);
   } finally {
     globalThis.fetch = originalFetch;

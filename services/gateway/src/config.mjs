@@ -48,7 +48,8 @@ function llmConfig(env) {
   return {
     baseUrl: String(env.LLM_BASE_URL || '').trim(),
     apiStyle: String(env.LLM_API_STYLE || 'responses').trim().toLowerCase(),
-    model: env.LLM_MODEL || env.CODEX_MODEL || 'gpt-5.6-terra'
+    model: env.LLM_MODEL || env.CODEX_MODEL || 'gpt-5.6-terra',
+    maxOutputTokens: Math.max(1, number(env.LLM_MAX_OUTPUT_TOKENS, 700))
   };
 }
 
@@ -169,6 +170,7 @@ export function loadConfig(env = process.env) {
       requestVariant: String(env.LLM_REQUEST_VARIANT || 'default').trim().toLowerCase(),
       endpointPath: env.LLM_ENDPOINT_PATH || '',
       model: llm.model,
+      maxOutputTokens: llm.maxOutputTokens,
       timeoutMs: number(env.LLM_TIMEOUT_MS, 120_000),
       allowUngrounded: env.LLM_ALLOW_UNGROUNDED === 'true'
     },

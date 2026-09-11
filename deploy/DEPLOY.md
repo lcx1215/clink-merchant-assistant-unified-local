@@ -63,7 +63,7 @@ Agent 代码仍保留原有的公司网关合同和可选 Nacos 注册能力，�
 
 - 不需要手动创建 Kubernetes Service 或维护环境 URL；
 - `NACOS_ENABLED=false`；不填写 Nacos 地址、用户名或密码；
-- `local` profile 使用进程内存储、`local-rule` 本地规则模型和仓库内置知识；
+- `local` profile 使用进程内存储、`local-knowledge` 本地知识模型适配器和仓库内置知识；
 - `test`/`uat`/`prod` 才在显式绑定外部环境时使用对应的生产适配器；
 - `COMPANY_IDENTITY_BASE_URL`、`LLM_BASE_URL`、AWS 配置和所有 key 默认为空；
 - 不创建公网 Ingress、LoadBalancer、NodePort 或公共 DNS；
@@ -107,7 +107,7 @@ PORT=19950
 NODE_ENV=production
 AGENT_GATEWAY_AUTH_REQUIRED=false
 AGENT_API_BFF_ENABLED=true
-AGENT_MODEL_PROVIDER=local-rule
+AGENT_MODEL_PROVIDER=local-knowledge
 LLM_BASE_URL=(empty)
 LLM_API_STYLE=responses
 LLM_MODEL=gpt-5.6-terra

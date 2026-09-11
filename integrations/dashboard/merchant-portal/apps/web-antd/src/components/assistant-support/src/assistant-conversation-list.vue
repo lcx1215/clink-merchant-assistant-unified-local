@@ -15,8 +15,11 @@ const props = defineProps<{
   emptyHint: string;
   emptyLabel: string;
   errorText: string;
+  hasMore: boolean;
   loading: boolean;
+  loadingMore: boolean;
   locale: string;
+  loadMoreLabel: string;
   newConversationLabel: string;
   retryLabel: string;
   title: string;
@@ -24,6 +27,7 @@ const props = defineProps<{
 
 defineEmits<{
   newConversation: [];
+  loadMore: [];
   retry: [];
   select: [id: string];
 }>();
@@ -106,6 +110,17 @@ function formattedTime(value?: string) {
           </time>
           <RightOutlined aria-hidden="true" />
         </span>
+      </button>
+      <button
+        v-if="hasMore"
+        class="assistant-conversations-load-more"
+        :aria-busy="loadingMore"
+        :disabled="loadingMore"
+        type="button"
+        @click="$emit('loadMore')"
+      >
+        <Spin v-if="loadingMore" size="small" />
+        {{ loadMoreLabel }}
       </button>
     </div>
 
@@ -213,6 +228,37 @@ function formattedTime(value?: string) {
 .assistant-conversation-row:focus-visible {
   background: var(--assistant-surface-hover, #f4f5f9);
   outline: none;
+}
+
+.assistant-conversations-load-more {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: calc(100% - 28px);
+  min-height: 32px;
+  margin: 10px 14px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--assistant-accent-hover, #c2511a);
+  cursor: pointer;
+  background: var(--assistant-accent-soft, rgb(237 107 47 / 9%));
+  border: 1px solid var(--assistant-border-strong, rgb(237 107 47 / 28%));
+  border-radius: 7px;
+}
+
+.assistant-conversations-load-more:hover,
+.assistant-conversations-load-more:focus-visible {
+  color: #9f4318;
+  background: rgb(237 107 47 / 15%);
+  border-color: var(--assistant-accent-hover, #c2511a);
+  outline: none;
+}
+
+.assistant-conversations-load-more:disabled {
+  cursor: wait;
+  opacity: 0.7;
 }
 
 .assistant-conversation-icon {

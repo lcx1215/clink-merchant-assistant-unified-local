@@ -78,7 +78,7 @@ console.log(JSON.stringify({
   profile: 'local-full',
   dashboard_files: walk(dashboardRoot).length,
   knowledge_files: walk(path.join(root, 'knowledge')).length,
-  runtime: 'local-memory + local-rule + bundled knowledge',
+  runtime: 'local-memory + local-knowledge + bundled knowledge',
   external_dependencies: ['company identity', 'DynamoDB', 'Nacos', 'remote model'].map(name => ({ name, required: false }))
 }, null, 2));
 

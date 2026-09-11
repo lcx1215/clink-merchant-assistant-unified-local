@@ -10,7 +10,6 @@ import type {
   AssistantConversationTurn,
   AssistantPageContext,
   AssistantSourceCard,
-  AssistantUpdateSummary,
 } from '#/api/assistant-support';
 
 import {
@@ -29,7 +28,6 @@ import { preferences } from '@vben/preferences';
 import {
   HomeOutlined,
   MessageOutlined,
-  NotificationOutlined,
   RobotOutlined,
 } from '@ant-design/icons-vue';
 
@@ -38,7 +36,6 @@ import {
   fetchAssistantContextCards,
   fetchAssistantConversation,
   fetchAssistantConversations,
-  fetchAssistantUpdates,
   streamAssistant,
 } from '#/api/assistant-support';
 import { $t } from '#/locales';
@@ -48,7 +45,6 @@ import AssistantComposer from './assistant-composer.vue';
 import AssistantConversationList from './assistant-conversation-list.vue';
 import AssistantPanelHeader from './assistant-panel-header.vue';
 import AssistantSuggestions from './assistant-suggestions.vue';
-import AssistantUpdates from './assistant-updates.vue';
 import { collectAssistantPageContext } from './context';
 
 const props = withDefaults(
@@ -80,7 +76,7 @@ interface QueuedQuestion {
   text: string;
 }
 
-type AssistantPanelView = 'chat' | 'conversations' | 'home' | 'updates';
+type AssistantPanelView = 'chat' | 'conversations' | 'home';
 type DragTarget = 'launcher' | 'panel';
 
 interface ActiveDrag {
@@ -118,11 +114,11 @@ type AssistantCopyKey =
   | 'emptyReply'
   | 'homeTab'
   | 'inputAria'
+  | 'loadMoreConversations'
   | 'newConversation'
   | 'placeholder'
   | 'publicPanelAria'
   | 'refresh'
-  | 'refreshUpdates'
   | 'requestBusy'
   | 'requestError'
   | 'requestTimeout'
@@ -133,14 +129,6 @@ type AssistantCopyKey =
   | 'sources'
   | 'suggestions'
   | 'title'
-  | 'updates'
-  | 'updatesDateFallback'
-  | 'updatesEmpty'
-  | 'updatesEmptyHint'
-  | 'updatesError'
-  | 'updatesReadMore'
-  | 'updatesSubtitle'
-  | 'updatesTab'
   | 'welcome'
   | 'welcomeSubtitle'
   | 'welcomeTitle'
@@ -169,15 +157,15 @@ const activeView = ref<AssistantPanelView>(
 const input = ref('');
 const loadingCards = ref(false);
 const loadingConversations = ref(false);
+const loadingMoreConversations = ref(false);
 const loadingConversation = ref(false);
-const loadingUpdates = ref(false);
 const sending = ref(false);
 const errorText = ref('');
 const conversationErrorText = ref('');
-const updateErrorText = ref('');
 const cards = ref<AssistantContextCard[]>([]);
 const conversationRows = ref<AssistantConversationSummary[]>([]);
-const updateRows = ref<AssistantUpdateSummary[]>([]);
+const conversationCursor = ref<string | null>(null);
+const conversationsHaveMore = ref(false);
 const lastIntent = ref('');
 const lastAnswerSummary = ref('');
 const lastSubmitted = ref({ at: 0, text: '' });
@@ -190,7 +178,6 @@ const draggingTarget = ref<DragTarget | null>(null);
 const pendingAssistantMessageId = ref('');
 let cardsRequestSeq = 0;
 let conversationRequestSeq = 0;
-let updateRequestSeq = 0;
 let conversationEpoch = 0;
 let questionQueueGeneration = 0;
 let activeStreamController: AbortController | null = null;
@@ -240,35 +227,6 @@ const conversations = computed(() => {
     )
     .map(({ conversation }) => conversation);
 });
-const updates = computed(() => {
-  const latestById = new Map<
-    string,
-    {
-      index: number;
-      timestamp: number;
-      update: AssistantUpdateSummary;
-    }
-  >();
-  updateRows.value.forEach((update, index) => {
-    const id = String(update.id || '').trim();
-    const title = String(update.title || '').trim();
-    if (!id || !title) return;
-    const parsedTimestamp = Date.parse(String(update.published_at || ''));
-    const timestamp = Number.isFinite(parsedTimestamp)
-      ? parsedTimestamp
-      : Number.NEGATIVE_INFINITY;
-    const current = latestById.get(id);
-    if (!current || timestamp > current.timestamp) {
-      latestById.set(id, { index, timestamp, update });
-    }
-  });
-  return [...latestById.values()]
-    .sort(
-      (left, right) =>
-        right.timestamp - left.timestamp || left.index - right.index,
-    )
-    .map(({ update }) => update);
-});
 const pageContextSnapshot = computed(() => buildPageContext());
 const currentPageLabel = computed(() =>
   contextLabel(
@@ -291,22 +249,14 @@ const headerPageLabel = computed(() => {
   if (activeView.value === 'conversations') {
     return assistantCopy('conversations');
   }
-  if (activeView.value === 'updates') {
-    return assistantCopy('updates');
-  }
   return currentPageLabel.value;
 });
-const headerRefreshLabel = computed(() =>
-  activeView.value === 'updates'
-    ? assistantCopy('refreshUpdates')
-    : assistantCopy('refresh'),
-);
+const headerRefreshLabel = computed(() => assistantCopy('refresh'));
 const headerLoading = computed(() => {
-  if (activeView.value === 'updates') {
-    return loadingUpdates.value;
-  }
   if (activeView.value === 'conversations') {
-    return loadingConversations.value || loadingConversation.value;
+    return loadingConversations.value
+      || loadingMoreConversations.value
+      || loadingConversation.value;
   }
   return loadingConversation.value || loadingCards.value || sending.value;
 });
@@ -652,20 +602,18 @@ function resetConversation(nextView: 'chat' | 'home' = 'chat') {
 
 function resetAssistantScope() {
   conversationRequestSeq += 1;
-  updateRequestSeq += 1;
   conversationRows.value = [];
-  updateRows.value = [];
+  conversationCursor.value = null;
+  conversationsHaveMore.value = false;
   conversationErrorText.value = '';
-  updateErrorText.value = '';
   loadingConversations.value = false;
+  loadingMoreConversations.value = false;
   loadingConversation.value = false;
-  loadingUpdates.value = false;
   resetConversation(props.entryMode === 'inline' ? 'chat' : 'home');
 }
 
 function closeAssistant() {
   open.value = false;
-  resetConversation(isFloating.value ? 'home' : 'chat');
 }
 
 defineExpose({ resetConversation });
@@ -706,10 +654,6 @@ async function openAssistant() {
   open.value = true;
   if (activeView.value === 'conversations') {
     await refreshConversationList();
-    return;
-  }
-  if (activeView.value === 'updates') {
-    await refreshUpdates();
     return;
   }
   await refreshCards();
@@ -758,14 +702,20 @@ async function refreshConversationList() {
   if (!open.value || props.suspended) return;
   const seq = ++conversationRequestSeq;
   loadingConversations.value = true;
+  loadingMoreConversations.value = false;
   conversationErrorText.value = '';
   conversationRows.value = [];
+  conversationCursor.value = null;
+  conversationsHaveMore.value = false;
   try {
     const response = await fetchAssistantConversations({ limit: 50 });
     if (seq !== conversationRequestSeq) return;
     conversationRows.value = Array.isArray(response.conversations)
       ? response.conversations
       : [];
+    conversationCursor.value = response.pagination?.next_cursor || null;
+    conversationsHaveMore.value = response.pagination?.has_more === true
+      && Boolean(conversationCursor.value);
   } catch {
     if (seq !== conversationRequestSeq) return;
     conversationRows.value = [];
@@ -777,25 +727,31 @@ async function refreshConversationList() {
   }
 }
 
-async function refreshUpdates() {
+async function loadMoreConversations() {
   if (!open.value || props.suspended) return;
-  const seq = ++updateRequestSeq;
-  loadingUpdates.value = true;
-  updateErrorText.value = '';
+  const cursor = conversationCursor.value;
+  if (!cursor || loadingMoreConversations.value) return;
+  const seq = conversationRequestSeq;
+  loadingMoreConversations.value = true;
   try {
-    const response = await fetchAssistantUpdates({
-      limit: 20,
-      preferred_language: assistantPreferredLanguage(),
+    const response = await fetchAssistantConversations({
+      cursor,
+      limit: 50
     });
-    if (seq !== updateRequestSeq) return;
-    updateRows.value = Array.isArray(response.updates) ? response.updates : [];
+    if (seq !== conversationRequestSeq) return;
+    conversationRows.value = [
+      ...conversationRows.value,
+      ...(Array.isArray(response.conversations) ? response.conversations : []),
+    ];
+    conversationCursor.value = response.pagination?.next_cursor || null;
+    conversationsHaveMore.value = response.pagination?.has_more === true
+      && Boolean(conversationCursor.value);
   } catch {
-    if (seq !== updateRequestSeq) return;
-    updateRows.value = [];
-    updateErrorText.value = assistantCopy('updatesError');
+    if (seq !== conversationRequestSeq) return;
+    conversationErrorText.value = assistantCopy('conversationListError');
   } finally {
-    if (seq === updateRequestSeq) {
-      loadingUpdates.value = false;
+    if (seq === conversationRequestSeq) {
+      loadingMoreConversations.value = false;
     }
   }
 }
@@ -842,21 +798,12 @@ function showConversations() {
   void refreshConversationList();
 }
 
-function showUpdates() {
-  activeView.value = 'updates';
-  void refreshUpdates();
-}
-
 function backToConversations() {
   activeView.value = 'conversations';
   void refreshConversationList();
 }
 
 function handleHeaderRefresh() {
-  if (activeView.value === 'updates') {
-    void refreshUpdates();
-    return;
-  }
   if (activeView.value === 'conversations') {
     void refreshConversationList();
     return;
@@ -1230,7 +1177,6 @@ watch(open, async () => {
 onBeforeUnmount(() => {
   cancelCurrentConversationWork();
   conversationRequestSeq += 1;
-  updateRequestSeq += 1;
   cancelActiveDrag();
   if (launcherClickResetTimer) {
     window.clearTimeout(launcherClickResetTimer);
@@ -1263,8 +1209,6 @@ onMounted(async () => {
   if (open.value && !props.suspended) {
     if (activeView.value === 'conversations') {
       void refreshConversationList();
-    } else if (activeView.value === 'updates') {
-      void refreshUpdates();
     } else {
       void refreshCards();
     }
@@ -1319,36 +1263,23 @@ onMounted(async () => {
       @refresh="handleHeaderRefresh"
     />
 
-    <AssistantUpdates
-      v-if="activeView === 'updates'"
-      key="assistant-updates"
-      :date-fallback="assistantCopy('updatesDateFallback')"
-      :empty-hint="assistantCopy('updatesEmptyHint')"
-      :empty-label="assistantCopy('updatesEmpty')"
-      :error-text="updateErrorText"
-      :loading="loadingUpdates"
-      :locale="assistantLocale()"
-      :read-more-label="assistantCopy('updatesReadMore')"
-      :retry-label="assistantCopy('retry')"
-      :subtitle="assistantCopy('updatesSubtitle')"
-      :title="assistantCopy('updates')"
-      :updates="updates"
-      @retry="refreshUpdates"
-    />
-
     <AssistantConversationList
-      v-else-if="activeView === 'conversations'"
+      v-if="activeView === 'conversations'"
       key="assistant-conversations"
       :conversations="conversations"
       :empty-hint="assistantCopy('emptyConversationsHint')"
       :empty-label="assistantCopy('emptyConversations')"
       :error-text="conversationErrorText"
+      :has-more="conversationsHaveMore"
       :loading="loadingConversations || loadingConversation"
+      :loading-more="loadingMoreConversations"
       :locale="assistantLocale()"
+      :load-more-label="assistantCopy('loadMoreConversations')"
       :new-conversation-label="assistantCopy('newConversation')"
       :retry-label="assistantCopy('retry')"
       :title="assistantCopy('conversations')"
       @new-conversation="resetConversation"
+      @load-more="loadMoreConversations"
       @retry="refreshConversationList"
       @select="openConversation"
     />
@@ -1423,14 +1354,6 @@ onMounted(async () => {
         <small v-if="conversations.length > 0">
           {{ conversations.length }}
         </small>
-      </button>
-      <button
-        :class="{ active: activeView === 'updates' }"
-        type="button"
-        @click="showUpdates"
-      >
-        <NotificationOutlined />
-        <span>{{ assistantCopy('updatesTab') }}</span>
       </button>
     </nav>
   </section>
@@ -2058,14 +1981,10 @@ onMounted(async () => {
   min-height: 0;
 }
 
-.assistant-pro-panel > .assistant-updates {
-  min-height: 0;
-}
-
 .assistant-pro-nav {
   display: grid;
   flex: 0 0 auto;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   min-height: 52px;
   padding: 4px 8px 5px;
   background: rgb(255 255 255 / 98%);

@@ -154,29 +154,6 @@ export interface AssistantContextCardsResponse {
   schema_version: string;
 }
 
-export interface AssistantUpdateSummary {
-  category?: string;
-  id: string;
-  image_url?: string;
-  published_at?: string;
-  summary?: string;
-  title: string;
-  url?: string;
-}
-
-export interface AssistantUpdatesListResponse {
-  pagination?: {
-    has_more?: boolean;
-    limit?: number;
-    next_cursor?: null | string;
-    returned?: number;
-    total_available?: number;
-  };
-  request_id?: string;
-  schema_version: 'assistant.updates.list.v1' | string;
-  updates: AssistantUpdateSummary[];
-}
-
 export interface AssistantConversationSummary {
   answer_preview?: string;
   conversation_id: string;
@@ -230,7 +207,9 @@ export interface AssistantConversationTurn {
 export interface AssistantConversationListResponse {
   conversations: AssistantConversationSummary[];
   pagination?: {
+    has_more?: boolean;
     limit?: number;
+    next_cursor?: null | string;
     returned?: number;
     total_available?: number;
   };
@@ -795,6 +774,7 @@ export function fetchAssistantContextCards(input: {
 
 export function fetchAssistantConversations(
   input: {
+    cursor?: string;
     limit?: number;
     q?: string;
     request_id?: string;
@@ -803,33 +783,15 @@ export function fetchAssistantConversations(
   const requestId = input.request_id || createRequestId('conversations');
   const search = new URLSearchParams();
   search.set('limit', String(input.limit ?? 50));
+  if (String(input.cursor || '').trim()) {
+    search.set('cursor', String(input.cursor).trim());
+  }
   if (String(input.q || '').trim()) {
     search.set('q', String(input.q).trim());
   }
   return getAssistantJson<AssistantConversationListResponse>(
     `/v1/assistant/conversations?${search.toString()}`,
     requestId,
-  );
-}
-
-export function fetchAssistantUpdates(
-  input: {
-    cursor?: string;
-    limit?: number;
-    preferred_language?: string;
-    request_id?: string;
-  } = {},
-) {
-  const requestId = input.request_id || createRequestId('updates');
-  const search = new URLSearchParams();
-  search.set('limit', String(input.limit ?? 20));
-  if (String(input.cursor || '').trim()) {
-    search.set('cursor', String(input.cursor).trim());
-  }
-  return getAssistantJson<AssistantUpdatesListResponse>(
-    `/v1/assistant/updates?${search.toString()}`,
-    requestId,
-    input.preferred_language,
   );
 }
 

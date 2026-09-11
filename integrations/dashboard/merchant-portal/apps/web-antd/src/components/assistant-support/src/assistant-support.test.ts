@@ -35,7 +35,6 @@ const apiMocks = vi.hoisted(() => ({
   fetchAssistantConversation: vi.fn(),
   fetchAssistantConversations: vi.fn(),
   fetchAssistantContextCards: vi.fn(),
-  fetchAssistantUpdates: vi.fn(),
   streamAssistant: vi.fn(),
 }));
 
@@ -145,18 +144,6 @@ function chatNavButton<VM, T extends ComponentPublicInstance>(
   return button;
 }
 
-function updatesNavButton<VM, T extends ComponentPublicInstance>(
-  wrapper: VueWrapper<VM, T>,
-) {
-  const button = wrapper
-    .findAll('.assistant-pro-nav button')
-    .find((candidate) => /^(?:Updates|更新)$/.test(candidate.text()));
-  if (!button) {
-    throw new Error('Expected the assistant updates navigation button.');
-  }
-  return button;
-}
-
 function lastRequestedConversationId() {
   const call = apiMocks.fetchAssistantContextCards.mock.calls.at(-1) as
     | [
@@ -241,10 +228,6 @@ describe('assistant support submission', () => {
       conversation_id: 'conversation_default',
       schema_version: 'assistant.conversation.detail.v1',
       turns: [],
-    });
-    apiMocks.fetchAssistantUpdates.mockResolvedValue({
-      schema_version: 'assistant.updates.list.v1',
-      updates: [],
     });
     apiMocks.streamAssistant.mockImplementation(
       (_input: unknown, handlers: StreamHandlers) => {
@@ -506,7 +489,7 @@ describe('assistant support submission', () => {
     const initialConversationId = lastRequestedConversationId();
     expect(wrapper.get('.assistant-pro-current.is-home')).toBeTruthy();
     expect(
-      wrapper.get('.assistant-pro-current.is-home textarea'),
+      wrapper.find('.assistant-pro-current.is-home textarea').exists(),
     ).toBe(true);
     expect(wrapper.find('.assistant-pro-new-conversation').exists()).toBe(
       false,
@@ -544,98 +527,14 @@ describe('assistant support submission', () => {
     await wrapper.get('.assistant-pro-launcher').trigger('click');
     await flushPromises();
     const reopenedConversationId = lastRequestedConversationId();
-    expect(reopenedConversationId).toMatch(/^support_session_/);
-    expect(reopenedConversationId).not.toBe(newConversationId);
-    expect(wrapper.get('.assistant-pro-current.is-home')).toBeTruthy();
+    expect(reopenedConversationId).toBe(newConversationId);
+    expect(wrapper.get('.assistant-pro-current:not(.is-home)')).toBeTruthy();
 
     await chatNavButton(wrapper).trigger('click');
     await flushPromises();
     expect(wrapper.get('.assistant-conversation-row').text()).toContain(
       'Existing conversation',
     );
-    wrapper.unmount();
-  });
-
-  it('loads a third updates view from the backend contract', async () => {
-    apiMocks.fetchAssistantUpdates.mockResolvedValueOnce({
-      schema_version: 'assistant.updates.list.v1',
-      updates: [
-        {
-          category: 'Support',
-          id: 'reports',
-          image_url: 'https://cdn.clinkbill.com/updates/reports.png',
-          published_at: '2026-08-04T08:00:00.000Z',
-          summary: 'Monitor support performance in one place.',
-          title: 'Reports are now available',
-          url: 'https://dashboard.clinkbill.com/updates/reports',
-        },
-        {
-          id: 'reports',
-          published_at: '2026-08-03T08:00:00.000Z',
-          summary: 'Old report summary.',
-          title: 'Old reports update',
-        },
-        {
-          category: 'Payments',
-          id: 'checkout',
-          published_at: '2026-08-02T08:00:00.000Z',
-          summary: 'A faster checkout setup flow.',
-          title: 'Checkout setup improvements',
-        },
-      ],
-    });
-    const wrapper = mount(AssistantSupport, {
-      attachTo: document.body,
-      props: {
-        entryMode: 'floating',
-      },
-    });
-
-    await openFloatingAssistant(wrapper);
-    expect(wrapper.findAll('.assistant-pro-nav button')).toHaveLength(3);
-    await updatesNavButton(wrapper).trigger('click');
-    await flushPromises();
-
-    expect(apiMocks.fetchAssistantUpdates).toHaveBeenCalledWith({
-      limit: 20,
-      preferred_language: 'en-US',
-    });
-    expect(wrapper.find('.assistant-updates').exists()).toBe(true);
-    expect(wrapper.findAll('.assistant-update-card')).toHaveLength(2);
-    expect(
-      firstItem(wrapper.findAll('.assistant-update-card')).text(),
-    ).toContain('Reports are now available');
-    expect(wrapper.text()).not.toContain('Old reports update');
-    expect(wrapper.get('.assistant-update-copy a').attributes('href')).toBe(
-      'https://dashboard.clinkbill.com/updates/reports',
-    );
-    expect(wrapper.get('.assistant-update-media img').attributes('src')).toBe(
-      'https://cdn.clinkbill.com/updates/reports.png',
-    );
-    expect(updatesNavButton(wrapper).classes()).toContain('active');
-    wrapper.unmount();
-  });
-
-  it('shows a retryable updates error without frontend fallback content', async () => {
-    apiMocks.fetchAssistantUpdates.mockRejectedValueOnce(
-      new Error('updates unavailable'),
-    );
-    const wrapper = mount(AssistantSupport, {
-      attachTo: document.body,
-      props: {
-        entryMode: 'floating',
-      },
-    });
-
-    await openFloatingAssistant(wrapper);
-    await updatesNavButton(wrapper).trigger('click');
-    await flushPromises();
-
-    expect(wrapper.text()).toContain('Updates are temporarily unavailable.');
-    expect(wrapper.get('.assistant-updates-error button').text()).toBe(
-      'Try again',
-    );
-    expect(wrapper.find('.assistant-update-card').exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -696,6 +595,62 @@ describe('assistant support submission', () => {
     expect(wrapper.text()).not.toContain('Merchant Console');
     expect(wrapper.text()).not.toContain('Old question');
     expect(wrapper.text()).not.toContain('Invalid question');
+    wrapper.unmount();
+  });
+
+  it('loads the next conversation page from the backend cursor', async () => {
+    apiMocks.fetchAssistantConversations
+      .mockResolvedValueOnce({
+        conversations: [
+          {
+            conversation_id: 'conversation_page_1',
+            question: 'First page conversation',
+          },
+        ],
+        pagination: {
+          has_more: true,
+          next_cursor: 'cursor_page_2',
+        },
+        schema_version: 'assistant.conversations.list.v1',
+      })
+      .mockResolvedValueOnce({
+        conversations: [
+          {
+            conversation_id: 'conversation_page_2',
+            question: 'Second page conversation',
+          },
+        ],
+        pagination: {
+          has_more: false,
+          next_cursor: null,
+        },
+        schema_version: 'assistant.conversations.list.v1',
+      });
+    const wrapper = mount(AssistantSupport, {
+      attachTo: document.body,
+      props: {
+        entryMode: 'floating',
+      },
+    });
+
+    await openFloatingAssistant(wrapper);
+    await chatNavButton(wrapper).trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.assistant-conversations-load-more').exists()).toBe(
+      true,
+    );
+
+    await wrapper.get('.assistant-conversations-load-more').trigger('click');
+    await flushPromises();
+    expect(apiMocks.fetchAssistantConversations).toHaveBeenLastCalledWith({
+      cursor: 'cursor_page_2',
+      limit: 50,
+    });
+    expect(wrapper.findAll('.assistant-conversation-row')).toHaveLength(2);
+    expect(wrapper.text()).toContain('Second page conversation');
+    expect(wrapper.find('.assistant-conversations-load-more').exists()).toBe(
+      false,
+    );
     wrapper.unmount();
   });
 
@@ -794,7 +749,7 @@ describe('assistant support submission', () => {
     wrapper.unmount();
   });
 
-  it('starts a fresh home conversation after close and reopen', async () => {
+  it('preserves the current conversation across close and reopen', async () => {
     apiMocks.fetchAssistantConversations.mockResolvedValue({
       conversations: [
         {
@@ -834,13 +789,11 @@ describe('assistant support submission', () => {
     await wrapper.get('.assistant-pro-close').trigger('click');
     await openFloatingAssistant(wrapper);
 
-    const newConversationId = lastRequestedConversationId();
-    expect(wrapper.get('.assistant-pro-current.is-home')).toBeTruthy();
-    expect(wrapper.text()).toContain('Hi, how can I help?');
-    expect(wrapper.text()).not.toContain('This answer remains visible.');
-    expect(wrapper.get('textarea').element.value).toBe('');
-    expect(newConversationId).toMatch(/^support_session_/);
-    expect(newConversationId).not.toBe(previousConversationId);
+    const reopenedConversationId = lastRequestedConversationId();
+    expect(wrapper.get('.assistant-pro-current:not(.is-home)')).toBeTruthy();
+    expect(wrapper.text()).toContain('This answer remains visible.');
+    expect(wrapper.get('textarea').element.value).toBe('Discard this draft');
+    expect(reopenedConversationId).toBe(previousConversationId);
     expect(apiMocks.fetchAssistantConversation).toHaveBeenCalledOnce();
 
     await chatNavButton(wrapper).trigger('click');

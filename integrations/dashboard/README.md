@@ -18,7 +18,7 @@ pnpm install --frozen-lockfile
 pnpm --filter @vben/web-antd dev -- --host 127.0.0.1
 ```
 
-The Vite development proxy sends `/prod-api/customer-support-agent/**` and `/platform/customer-support-agent/enabled` to `http://127.0.0.1:19950`. The local profile uses a deterministic scoped demo identity, the local-rule model, bundled Clink knowledge, and an in-memory runtime store. No company login, remote model, AWS, DynamoDB, Nacos, or external knowledge mount is needed. Because the runtime is process-local, restarting the Agent clears local conversations and other runtime records.
+The Vite development proxy sends `/prod-api/customer-support-agent/**` and `/platform/customer-support-agent/enabled` to `http://127.0.0.1:19950`. The local profile uses a deterministic scoped demo identity, the local bundled-knowledge model adapter, bundled Clink knowledge, and an in-memory runtime store. No company login, remote model, AWS, DynamoDB, Nacos, or external knowledge mount is needed. Because the runtime is process-local, restarting the Agent clears local conversations and other runtime records.
 
 Full frontend checks from this directory:
 

@@ -200,6 +200,44 @@ test('disabled model provider uses the agent-selected language', async () => {
   assert.match(answer.reply, /^A reliable answer is temporarily unavailable/);
 });
 
+test('local knowledge provider synthesizes from bundled evidence without a remote dependency', async () => {
+  const provider = createModelProviderPort({
+    config: {
+      ...config,
+      model: {
+        provider: 'local-knowledge',
+        fallbackProvider: 'local-rule'
+      }
+    }
+  });
+  const answer = await provider.generateAnswer(
+    normalizeAssistantQuery({
+      message: 'Webhook 验签失败怎么办？',
+      page_context: {
+        safe_metadata: {
+          locale: 'zh-CN'
+        }
+      }
+    }),
+    {
+      grounding: {
+        detection: { intent: 'webhook_signature' },
+        knowledge: [{
+          id: 'webhook-signature',
+          snippet: '使用原始请求体和时间戳计算签名。',
+          title: 'Webhook 验签',
+          url: 'https://docs.clinkbill.com/webhooks/signatures'
+        }]
+      }
+    }
+  );
+
+  assert.match(answer.reply, /内置支持资料摘要：使用原始请求体和时间戳计算签名/);
+  assert.equal(provider.metadata.provider_id, 'local-knowledge');
+  assert.equal(provider.metadata.live_external_systems, false);
+  assert.equal(answer.tool_results.at(-1).fallback, false);
+});
+
 test('the model receives one agent-selected response language', () => {
   const query = normalizeAssistantQuery({
     message: '怎么通过 API 创建 webhook',

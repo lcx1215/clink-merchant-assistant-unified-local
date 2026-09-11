@@ -494,12 +494,29 @@ export function assertRuntimeConfigReady(config = {}) {
     throw runtimeConfigError('dynamodb_runtime_table_not_configured');
   }
 
-  const modelApiKey = String(config.llm?.apiKey || '').trim();
-  if (!modelApiKey) {
-    throw runtimeConfigError('model_api_key_not_configured');
-  }
-  if (!['default', 'messages'].includes(String(config.llm?.requestVariant || 'default'))) {
-    throw runtimeConfigError('model_request_variant_invalid');
+  const modelProvider = String(config.model?.provider || 'openai-compatible')
+    .trim()
+    .toLowerCase();
+  if (modelProvider === 'anthropic-compatible') {
+    const anthropicBaseUrl = String(config.anthropic?.baseUrl || '').trim();
+    const anthropicApiKey = String(config.anthropic?.apiKey || '').trim();
+    if (!anthropicBaseUrl) {
+      throw runtimeConfigError('anthropic_base_url_not_configured');
+    }
+    if (!String(config.anthropic?.model || '').trim()) {
+      throw runtimeConfigError('anthropic_model_not_configured');
+    }
+    if (!anthropicApiKey && !isLoopbackUrl(anthropicBaseUrl)) {
+      throw runtimeConfigError('anthropic_api_key_not_configured');
+    }
+  } else if (modelProvider === 'openai-compatible') {
+    const modelApiKey = String(config.llm?.apiKey || '').trim();
+    if (!modelApiKey) {
+      throw runtimeConfigError('model_api_key_not_configured');
+    }
+    if (!['default', 'messages'].includes(String(config.llm?.requestVariant || 'default'))) {
+      throw runtimeConfigError('model_request_variant_invalid');
+    }
   }
 
   const regionConfigured = Boolean(
@@ -508,6 +525,17 @@ export function assertRuntimeConfigReady(config = {}) {
   );
   if (!regionConfigured) {
     throw runtimeConfigError('dynamodb_region_not_configured');
+  }
+}
+
+function isLoopbackUrl(value) {
+  try {
+    const hostname = new URL(value).hostname.toLowerCase();
+    return hostname === '127.0.0.1'
+      || hostname === 'localhost'
+      || hostname === '::1';
+  } catch {
+    return false;
   }
 }
 
@@ -557,7 +585,10 @@ export function startGatewayServer(options = {}) {
     });
   server.startupKnowledgeReadiness = startupKnowledgeReadiness;
 
-  server.listen(config.port, () => {
+  const listenArgs = config.localDemo?.enabled
+    ? [config.port, '127.0.0.1']
+    : [config.port];
+  server.listen(...listenArgs, () => {
     const address = server.address();
     const listenedPort = address && typeof address === 'object' ? address.port : config.port;
     if (typeof logger.log === 'function') {
@@ -1150,7 +1181,9 @@ async function recordAssistantFailureInteraction(runtime, {
       answer: failedAnswer,
       terminal_status: 'failed',
       http_status: statusCode,
-      public_response: publicResponse
+      public_response: merchantVisible
+        ? publicAnswerProjection(failedAnswer)
+        : publicResponse
     },
     event: assistantResponseEvent({
       endpoint,

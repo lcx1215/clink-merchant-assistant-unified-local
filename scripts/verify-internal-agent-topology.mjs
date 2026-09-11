@@ -94,7 +94,7 @@ export async function runInternalTopologyVerification({
       PORT: '0',
       WORKSPACE_ROOT: repositoryRoot,
       AGENT_PACKAGE_ROOT: repositoryRoot,
-      AGENT_MODEL_PROVIDER: 'local-rule',
+      AGENT_MODEL_PROVIDER: 'local-knowledge',
       MODEL_GATEWAY_ENABLED: 'false',
       LLM_API_KEY: 'local-topology-fixture-key',
       RUN_CONTEXT_IO_DETAIL_ENABLED: 'true',

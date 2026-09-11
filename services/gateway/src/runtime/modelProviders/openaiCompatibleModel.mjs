@@ -911,6 +911,7 @@ function requestBodyFor({
   if (requestVariant === 'messages') {
     return {
       model: config.llm.model,
+      max_output_tokens: maxOutputTokens(config),
       store: false,
       stream,
       input: [
@@ -924,6 +925,7 @@ function requestBodyFor({
   if (requestVariant === 'default') {
     return {
       model: config.llm.model,
+      max_output_tokens: maxOutputTokens(config),
       store: false,
       stream,
       instructions,
@@ -952,6 +954,7 @@ function openAIContinuationBody({
 }) {
   const body = {
     model: config.llm.model,
+    max_output_tokens: maxOutputTokens(config),
     store: false,
     stream: true,
     tools,
@@ -995,6 +998,7 @@ function openAIKnowledgeRecoveryBody({
 }) {
   const body = {
     model: config.llm.model,
+    max_output_tokens: maxOutputTokens(config),
     store: false,
     stream: true,
     tools,
@@ -1042,6 +1046,7 @@ function openAIReadOnlyCompatibilityBody({
 }) {
   return {
     model: config.llm.model,
+    max_output_tokens: maxOutputTokens(config),
     store: false,
     stream: true,
     instructions: buildProviderInstructions(
@@ -1080,6 +1085,10 @@ function openAIReadOnlyCompatibilityBody({
       }] : [])
     ]
   };
+}
+
+function maxOutputTokens(config = {}) {
+  return Math.max(1, Math.round(Number(config.llm?.maxOutputTokens) || 700));
 }
 
 function compatibilityToolArguments({

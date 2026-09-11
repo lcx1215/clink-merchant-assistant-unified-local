@@ -175,6 +175,7 @@ test('readiness fails closed without leaking runtime details', async () => {
 test('readiness fails closed for an invalid configured model request variant', async () => {
   const server = createGatewayServer({
     config: testConfig({
+      AGENT_MODEL_PROVIDER: 'openai-compatible',
       LLM_REQUEST_VARIANT: 'probe-all-protocols'
     }),
     gatewayAuthVerifier: testGatewayAuthVerifier,
@@ -2194,9 +2195,24 @@ test('company gateway query-stream coalesces a committed reply after single-char
 
 test('company gateway query-stream completes with a degraded answer when failure occurs before reply output', async () => {
   let recordedConversation = null;
+  let replayResponse = null;
   const runtime = createRuntimeStub();
+  runtime.interactions.reserve = async () => replayResponse
+    ? {
+        ok: true,
+        replay: true,
+        status: 'failed',
+        response: replayResponse
+      }
+    : {
+        ok: true,
+        reserved: true,
+        interactionKey: 'failed-stream',
+        token: 'failed-stream-token'
+      };
   runtime.interactions.record = async (input) => {
     recordedConversation = input.conversation;
+    replayResponse = recordedConversation.public_response;
     return { ok: true, status: 'failed' };
   };
   const server = createGatewayServer({
@@ -2243,6 +2259,20 @@ test('company gateway query-stream completes with a degraded answer when failure
     assert.deepEqual(done.data.answer.handoff, { recommended: true });
     assert.equal(recordedConversation.terminal_status, 'failed');
     assert.equal(recordedConversation.answer.reply, reply);
+
+    const replay = await fetch(
+      `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+      postJsonOptions({
+        request_id: 'req-provider-failed-before-output',
+        message: '订阅状态分别是什么意思？'
+      })
+    );
+    const replayEvents = parseSseEvents(await replay.text());
+    const replayDone = replayEvents.at(-1);
+    assert.equal(replay.status, 200);
+    assert.equal(replayDone.event, 'done');
+    assert.equal(replayDone.data.answer.schema_version, 'assistant.response.v1');
+    assert.equal(replayDone.data.answer.reply, reply);
   });
 });
 

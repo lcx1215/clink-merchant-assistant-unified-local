@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
-import { createGatewayServer, startGatewayServer } from '../src/server.mjs';
+import {
+  assertRuntimeConfigReady,
+  createGatewayServer,
+  startGatewayServer
+} from '../src/server.mjs';
 import { loadConfig } from '../src/config.mjs';
 
 const repositoryRoot = path.resolve(import.meta.dirname, '../../..');
@@ -327,6 +331,50 @@ test('production customer-support-agent without a model key stays live but not r
     assert.equal(query.status, 503);
     assert.equal(queryBody.error, 'model_api_key_not_configured');
   });
+});
+
+test('production readiness validates the selected Anthropic provider credential', () => {
+  assert.throws(
+    () => assertRuntimeConfigReady(productionConfig({
+      AGENT_MODEL_PROVIDER: 'anthropic-compatible',
+      ANTHROPIC_BASE_URL: 'https://api.anthropic.example',
+      ANTHROPIC_API_KEY: '',
+      LLM_API_KEY: 'unrelated-openai-key'
+    })),
+    error => error.code === 'anthropic_api_key_not_configured'
+  );
+
+  assert.doesNotThrow(() => assertRuntimeConfigReady(productionConfig({
+    AGENT_MODEL_PROVIDER: 'anthropic-compatible',
+    ANTHROPIC_BASE_URL: 'http://127.0.0.1:15721',
+    ANTHROPIC_API_KEY: '',
+    LLM_API_KEY: ''
+  })));
+});
+
+test('local demo gateway binds only to loopback', async () => {
+  const server = startGatewayServer({
+    config: loadConfig({
+      PORT: '0',
+      NODE_ENV: 'development',
+      AGENT_LOCAL_DEMO_ENABLED: 'true',
+      AGENT_MODEL_PROVIDER: 'local-knowledge',
+      AGENT_PACKAGE_ROOT: repositoryRoot,
+      WORKSPACE_ROOT: repositoryRoot
+    }),
+    identityResolver: fixtureIdentityResolver,
+    runtime: createRuntimeStub(),
+    configureRunStore: false,
+    installSignalHandlers: false,
+    logger: quietLogger()
+  });
+
+  try {
+    await waitFor(() => server.listening);
+    assert.equal(server.address().address, '127.0.0.1');
+  } finally {
+    await closeStartedServer(server);
+  }
 });
 
 test('production readiness fails closed when the cached model canary fails', async () => {
@@ -773,6 +821,7 @@ function productionConfig(overrides = {}) {
     WORKSPACE_ROOT: repositoryRoot,
     AGENT_PACKAGE_ROOT: repositoryRoot,
     AGENT_ENGINE: 'local',
+    AGENT_MODEL_PROVIDER: 'openai-compatible',
     LLM_API_KEY: 'fixture-model-key',
     DYNAMODB_RUNTIME_TABLE: 'fixture-assistant-runtime',
     AWS_REGION: 'us-west-2',

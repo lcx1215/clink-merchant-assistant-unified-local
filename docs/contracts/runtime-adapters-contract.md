@@ -48,14 +48,14 @@ boundary, portability, and related docs.
     "live_external_systems": false,
     "model_gateway": {
       "schema_version": "model.gateway.v1",
-      "provider": "local-rule-model",
+      "provider": "local-knowledge-model",
       "structured_output": true
     },
     "model_provider_slot": {
       "schema_version": "model.provider_slot.v1",
       "slot": "model_provider",
-      "provider": "local-rule",
-      "adapter": "local-rule-model",
+      "provider": "local-knowledge",
+      "adapter": "local-knowledge-model",
       "status": "ready"
     }
   }
@@ -66,7 +66,7 @@ boundary, portability, and related docs.
 
 | Port | Method | Default adapter | Future replacements |
 | --- | --- | --- | --- |
-| `model` | `generateAnswer(query, context)` | Model Gateway v1 wrapping local deterministic rules, OpenAI-compatible, or Anthropic-compatible provider adapters | remote LLM API, private model service, local enterprise model runtime, deployed company model service, relay/proxy |
+| `model` | `generateAnswer(query, context)` | Model Gateway v1 wrapping the bundled-knowledge adapter, local fallback rules, OpenAI-compatible, or Anthropic-compatible provider adapters | remote LLM API, private model service, local enterprise model runtime, deployed company model service, relay/proxy |
 | `knowledge` | `retrieve(input)` | local JSON keyword search over package support knowledge, optional SQLite `qa_records`, official Clink docs/OpenAPI summaries, owned `clink-integ-skills` guidance, and payment-skill guidance | docs crawler, URL index, vector DB, RAG service |
 | `tools` | `loadBillingContext(input)`, `validateClinkSupportInput(input)` | local fixture billing data plus advisory Clink integration validation | payment, invoice, subscription, refund, risk, settlement APIs, validation services |
 | `operator` | `planClinkOperatorAction(input)`, `executeClinkOperatorAction(input)` | protected dry-run Clink CLI/secret command contracts; execution returns blocked by default | Clink CLI runner, platform Secret writer, deployment restart adapter, catalog import operator, sandbox smoke runner |

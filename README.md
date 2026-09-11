@@ -4,7 +4,7 @@
 (`services/gateway/`)、商户后台客服前端 (`integrations/dashboard/merchant-portal/`)、
 已核对的知识包 (`knowledge/`) 以及本地启动、验证和发布边界。
 
-`local-full` 是默认本地档：使用本地规则模型、固定 demo 身份、内置知识和进程内运行存储，
+`local-full` 是默认本地档：使用本地知识模型适配器、固定 demo 身份、内置知识和进程内运行存储，
 不要求公司登录、远程模型、AWS/DynamoDB、Nacos、外部知识挂载或任何 Secret。没有配置 `.env`
 也可以运行。test/uat/prod 的生产适配器仍保留，但只有部署平台显式注入外部配置和权限时才启用。
 
@@ -123,6 +123,10 @@ knowledge/clink-payment-skills.json
 `ASSISTANT_KNOWLEDGE_ENABLED=true`；不会读取工作区外的数据。外部 test/uat/prod profile
 仍可通过私有 mount 覆盖知识源。两份 Skill 只指导推理和查证顺序，
 不提供执行权限，也不作为用户可见引用。
+
+`local-full` 的 `AGENT_MODEL_PROVIDER=local-knowledge` 是包内离线模型适配器：它从当前请求的
+内置知识证据生成受控回答并保留公开引用，不调用远程模型、公司网关或代理。`local-rule`
+只作为未知/降级 provider 的兼容回退，不是完整本地档的默认路径。
 
 用户可见来源只能是经过校验的 `https://docs.clinkbill.com` 地址。官方深层路径和锚点
 保留；内部知识路径映射到文档首页；Dashboard、GitHub、仓库路径和其他域名不输出。
