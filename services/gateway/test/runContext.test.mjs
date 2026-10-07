@@ -388,7 +388,7 @@ test('RunContext I/O audit treats answer-boundary replacement as a failed answer
         operation: 'answer_boundary',
         status: 'error',
         latency_ms: 0,
-        reason: 'merchant_visible_internal_terms'
+        reason: 'customer_visible_internal_terms'
       }
     ],
     requiredOperations: ['answer_boundary'],

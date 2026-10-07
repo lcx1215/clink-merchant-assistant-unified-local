@@ -1,32 +1,34 @@
-# ADR-001: Own the Local Agent Runtime
+# ADR-001: Ship a Portable Support Agent Runtime
 
 ## Status
 
 Accepted
 
-## Date
-
-2026-06-30
-
 ## Context
 
-The product goal is a ClinkBill-style customer-service Agent for SaaS payment support, with stable interfaces for web UI, Java services, TypeScript clients, Python jobs, QA automation, experiments, and future internal agents.
+The Agent should be usable across host applications and support domains. A
+deployment supplies its model, knowledge, and any trusted identity or business
+data adapters; the Agent must not assume a particular vendor, product, or
+frontend.
 
-The package must be independently movable with the workspace and runnable
-without outside runtime dependencies.
+The local profile must also run without external credentials or services, so
+the runtime can be inspected and evaluated before deployment wiring exists.
 
 ## Decision
 
-Own the package runtime in `services/gateway`,
-package config in `config/`, and package contracts in
-`docs/contracts/`. Package-specific knowledge and skills
-live inside ``.
-
-The default Agent engine is `native-assembled`. The answer source is local deterministic composition over local knowledge, local billing fixtures, local policy, and local handoff state.
+- Own the HTTP runtime in `services/gateway/`, its configuration in `config/`,
+  and stable interfaces in `docs/contracts/`.
+- Keep model, knowledge, identity, business data, and durable storage behind
+  replaceable adapters.
+- Make the default local profile use example knowledge and process-memory
+  storage. External adapters activate only when explicitly configured.
+- Let the model draft answers from authorized context; deterministic backend
+  code retains identity, access, citation, safety, and execution authority.
 
 ## Consequences
 
-- Public callers depend on `/v1/assistant/*`, `/v1/inbox/messages`, and OpenAPI.
-- Runtime code does not perform model, billing, inbox, or handoff network calls.
-- Future internal agents and skills must be declared in portable owned directories.
-- Any new adapter must be explicitly introduced as a separate product decision with tests and documentation.
+- Host applications integrate through `/v1/*` and the OpenAPI contract.
+- A model and a knowledge base are sufficient for grounded answers; account
+  lookups, durable memory, and UI-specific context are optional integrations.
+- Local conversations are not persisted across process restarts.
+- New adapters must preserve the public contract and backend-owned boundaries.

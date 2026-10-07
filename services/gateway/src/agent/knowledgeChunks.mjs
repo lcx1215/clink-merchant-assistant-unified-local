@@ -233,13 +233,13 @@ function detectKnowledgeLanguage(value) {
 }
 
 function sourcePriority(document = {}, sourcePath = '') {
-  if (document.source_kind === 'openapi') return 400;
-  if (document.source === 'official_clink_docs') return 300;
-  if (document.source === 'clink_integ_skills') return 200;
-  if (document.source === 'clink_payment_skills') return 180;
-  if (String(sourcePath).includes('clink-official-docs')) return 300;
-  if (String(sourcePath).includes('clink-integ-skills')) return 200;
-  if (String(sourcePath).includes('clink-payment-skills')) return 180;
+  const explicitPriority = Number(document.priority || document.source_priority);
+  if (Number.isFinite(explicitPriority) && explicitPriority > 0) return explicitPriority;
+  if (document.source_kind === 'openapi' || document.evidence_type === 'primary') return 400;
+  if (document.source === 'primary_documentation') return 300;
+  if (document.source === 'support_workflows') return 200;
+  if (document.source === 'support_guidance') return 180;
+  void sourcePath;
   return 100;
 }
 
@@ -270,18 +270,20 @@ function knowledgeVisibilityKey(document = {}) {
   if (!scope || typeof scope !== 'object' || Array.isArray(scope)) return 'public';
 
   const tenantId = scope.tenant_id ?? scope.tenantId;
-  const merchantId = scope.merchant_id ?? scope.merchantId;
-  const personId = scope.person_id ?? scope.personId;
+  const accountId = scope.account_id ?? scope.accountId;
+  const userId = scope.user_id ?? scope.userId;
   const identityLike = Object.hasOwn(scope, 'scoped')
     || tenantId !== undefined
-    || merchantId !== undefined
-    || personId !== undefined;
+    || accountId !== undefined
+    || userId !== undefined;
   if (identityLike) {
-    if (scope.scoped !== true || !String(tenantId ?? '').trim()) return 'public';
+    if (scope.scoped !== true || !String(tenantId ?? '').trim()) {
+      return `invalid-identity:${stableSerialize(scope)}`;
+    }
     return `identity:${stableSerialize({
       tenant_id: String(tenantId).trim(),
-      merchant_id: String(merchantId ?? '').trim(),
-      person_id: String(personId ?? '').trim()
+      account_id: String(accountId ?? '').trim(),
+      user_id: String(userId ?? '').trim()
     })}`;
   }
 

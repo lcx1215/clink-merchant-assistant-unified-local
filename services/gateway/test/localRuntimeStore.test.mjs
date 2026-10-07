@@ -5,15 +5,15 @@ import { createLocalRuntimeStorePorts } from '../src/runtime/localRuntimeStore.m
 test('local interaction store replays the same payload and rejects a changed payload', async () => {
   const interactions = createLocalRuntimeStorePorts().interactions;
   const request = {
-    endpoint: '/prod-api/customer-support-agent/v1/assistant/query',
+    endpoint: '/v1/assistant/query',
     input: {
       request_id: 'request-local-idempotency',
       idempotency_key: 'idem-local-idempotency',
       message: 'same message',
       identity_scope: {
         tenant_id: 'local-tenant',
-        merchant_id: 'local-merchant',
-        person_id: 'local-person',
+        account_id: 'local-account',
+        user_id: 'local-user',
         scoped: true
       }
     }
@@ -50,8 +50,8 @@ test('local conversation store paginates the complete filtered collection', asyn
   const conversations = createLocalRuntimeStorePorts().conversations;
   const scope = {
     tenant_id: 'local-tenant',
-    merchant_id: 'local-merchant',
-    person_id: 'local-person',
+    account_id: 'local-account',
+    user_id: 'local-user',
     scoped: true
   };
 

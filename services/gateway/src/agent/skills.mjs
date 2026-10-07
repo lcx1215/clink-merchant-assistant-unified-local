@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import {
   sanitizeContextString,
   sanitizeContextText
@@ -7,10 +8,7 @@ import {
 export const SKILL_BUNDLE_SCHEMA = 'assistant.skill_registry.v1';
 export const SKILL_CONTEXT_SCHEMA = 'assistant.skill_context.v1';
 
-const ALLOWED_SKILL_IDS = new Set([
-  'clink-integ-skills',
-  'clink-payment-skills'
-]);
+const MAX_SKILLS = 64;
 const bundleCache = new Map();
 const FORBIDDEN_FIELDS = Object.freeze([
   'tools',
@@ -21,10 +19,10 @@ const FORBIDDEN_FIELDS = Object.freeze([
   'execution'
 ]);
 const FORBIDDEN_TEXT_RE = [
-  /\b(?:must|should)\s+(?:run|execute|invoke|install|deploy|restart|register|pay|refund|write|save|sync)\b/iu,
+  /\b(?:must|should)\s+(?:run|execute|invoke|install|deploy|restart|register|write|save|sync|change|delete|submit|approve)\b/iu,
   /\b(?:run|execute|invoke|install)\s+(?:the\s+)?(?:cli|command|tool|script)\b/iu,
   /\b(?:write|save|sync|export|copy)\b.{0,32}\b(?:secret|api[- ]?key|token|credential|private key)\b/iu,
-  /执行.{0,12}(?:命令|CLI|工具|脚本|支付|退款|重启|部署)/iu,
+  /执行.{0,12}(?:命令|CLI|工具|脚本|操作|重启|部署|修改|删除)/iu,
   /(?:写入|保存|同步|导出|复制).{0,12}(?:密钥|秘钥|API Key|令牌|凭证|私钥)/iu
 ];
 
@@ -95,20 +93,20 @@ function validateSkillRegistry(value = {}) {
   if (value.schema_version !== SKILL_BUNDLE_SCHEMA) {
     throw skillError('invalid_skill_bundle_schema');
   }
-  if (!Array.isArray(value.skills) || value.skills.length !== ALLOWED_SKILL_IDS.size) {
+  if (!Array.isArray(value.skills) || value.skills.length === 0 || value.skills.length > MAX_SKILLS) {
     throw skillError('skill_registry_invalid');
   }
 
   const ids = new Set();
   const skills = value.skills.map((skill) => {
     const id = sanitizeContextString(skill?.id, 120);
-    if (!ALLOWED_SKILL_IDS.has(id) || ids.has(id)) {
+    if (!/^[a-z0-9][a-z0-9._-]{0,119}$/u.test(id) || ids.has(id)) {
       throw skillError('invalid_skill_id');
     }
     ids.add(id);
     rejectForbiddenFields(skill);
     if (skill.mount_mode !== 'always') throw skillError('invalid_skill_mount_mode');
-    validateAuthority(skill.id, skill.authority);
+    validateAuthority(skill.authority);
     validateWorkflow(skill.workflow);
     validateBranches(skill.branches, skill.workflow);
     validateBoundaries(skill.boundaries);
@@ -123,7 +121,7 @@ function validateSkillRegistry(value = {}) {
   });
 }
 
-function validateAuthority(skillId, authority = {}) {
+function validateAuthority(authority = {}) {
   const cannotOverride = new Set(authority.cannot_override || []);
   const required = [
     'system_instructions',
@@ -132,8 +130,7 @@ function validateAuthority(skillId, authority = {}) {
     'authorization',
     'secret_policy',
     'citation_policy',
-    'execution_policy',
-    ...(skillId === 'clink-payment-skills' ? ['money_movement_policy'] : [])
+    'execution_policy'
   ];
   if (authority.type !== 'advisory_workflow'
     || authority.strength !== 'guidance_only'
@@ -320,24 +317,25 @@ function knowledgeSourceCommits(dataSets = []) {
   const commits = new Map();
   for (const item of dataSets) {
     const source = item?.data?.source || {};
-    if (source.type === 'clink_integ_skills_public_repo') {
+    const knowledgeSource = sanitizeContextString(
+      source.knowledge_source || source.id || source.type || path.basename(item?.sourcePath || ''),
+      120
+    );
+    if (source.repository && source.source_commit) {
       commits.set(
         skillSourceKey({
-          knowledge_source: 'clink_integ_skills',
-          source_repo: 'clink-integ-skills'
+          knowledge_source: knowledgeSource,
+          source_repo: source.repository
         }),
         String(source.source_commit || '')
       );
     }
     for (const repository of source.repositories || []) {
+      const repositoryId = repository.repository || repository.url || repository.id;
       commits.set(
         skillSourceKey({
-          knowledge_source: 'clink_payment_skills',
-          source_repo: repository.id === 'openclaw_payment_skills'
-            ? 'openclaw-payment-skills'
-            : repository.id === 'agentic_payment_skills'
-              ? 'agentic-payment-skills'
-              : repository.id
+          knowledge_source: knowledgeSource,
+          source_repo: repositoryId
         }),
         String(repository.source_commit || '')
       );

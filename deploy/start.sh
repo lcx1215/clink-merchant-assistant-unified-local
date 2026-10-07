@@ -65,7 +65,7 @@ case "$environment" in
     DEFAULT_NACOS_SSL=false
     DEFAULT_NACOS_DISCOVERY_NAMESPACE="test"
     DEFAULT_NACOS_CONFIG_NAMESPACE="test"
-    DEFAULT_DYNAMODB_RUNTIME_TABLE="test_clink_merchant_assistant_runtime"
+    DEFAULT_DYNAMODB_RUNTIME_TABLE="test_support_agent_runtime"
     RUNTIME_NODE_ENV="production"
     ;;
   uat)
@@ -74,7 +74,7 @@ case "$environment" in
     DEFAULT_NACOS_SSL=false
     DEFAULT_NACOS_DISCOVERY_NAMESPACE="uat"
     DEFAULT_NACOS_CONFIG_NAMESPACE="uat"
-    DEFAULT_DYNAMODB_RUNTIME_TABLE="uat_clink_merchant_assistant_runtime"
+    DEFAULT_DYNAMODB_RUNTIME_TABLE="uat_support_agent_runtime"
     RUNTIME_NODE_ENV="production"
     ;;
   prod)
@@ -83,7 +83,7 @@ case "$environment" in
     DEFAULT_NACOS_SSL=false
     DEFAULT_NACOS_DISCOVERY_NAMESPACE="public"
     DEFAULT_NACOS_CONFIG_NAMESPACE="prod"
-    DEFAULT_DYNAMODB_RUNTIME_TABLE="prod_clink_merchant_assistant_runtime"
+    DEFAULT_DYNAMODB_RUNTIME_TABLE="prod_support_agent_runtime"
     RUNTIME_NODE_ENV="production"
     ;;
 esac

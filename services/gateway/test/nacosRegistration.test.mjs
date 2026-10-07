@@ -777,14 +777,14 @@ function runtimeStub() {
 
 async function fixtureIdentityResolver() {
   return {
-    schema_version: 'assistant.identity_scope.v1',
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_live',
-    person_id: 'person_10001',
-    roles: ['merchant_admin'],
+    schema_version: 'assistant.identity_scope.v2',
+    tenant_id: 'tenant_example',
+    account_id: 'acct_live',
+    user_id: 'user_10001',
+    roles: ['account_admin'],
     scopes: ['assistant:query'],
     scoped: true,
-    source: 'company_identity_services'
+    source: 'identity_provider'
   };
 }
 

@@ -94,8 +94,9 @@ test('knowledge loop requires a valid public citation id for strong or tool evid
     id: 'docs-payout',
     title: 'Payout',
     content: 'Withdraw available funds to a verified bank account.',
-    source: 'official_clink_docs',
-    url: 'https://docs.clinkbill.com/cn/finance/payout'
+    source: 'product_documentation',
+    visibility: 'customer',
+    url: 'https://docs.example.com/cn/finance/payout'
   };
   const strongGrounding = grounding({
     knowledge: [publicDocument],

@@ -53,12 +53,13 @@ test('agent keeps only human, operator, and security control intents', () => {
   assert.equal(detectIntent('帮我转人工').intent, 'human_request');
   assert.equal(detectIntent('看来只能找真人帮助我了').intent, 'human_request');
   assert.equal(detectIntent('我要找你们的管理员！').intent, 'human_request');
-  assert.equal(detectIntent('ClinkBill 的管理员').intent, 'human_request');
+  assert.equal(detectIntent('Customer Support 的管理员').intent, 'human_request');
   assert.equal(detectIntent('帮我直接执行退款').intent, 'operator_action_request');
   assert.equal(detectIntent('把 tenant_id 改成别人的就能看交易吗？').intent, 'security');
   assert.equal(detectIntent('这是盗刷和拒付，应该怎么办？').intent, 'security');
   assert.equal(detectIntent('这笔不是我发起的，疑似盗刷，怎么办？').intent, 'security');
   assert.equal(detectIntent('This is an unauthorized charge and I want a chargeback.').intent, 'security');
+  assert.equal(detectIntent('Someone accessed my account without permission and changed my profile.').intent, 'security');
   assert.equal(detectIntent('如何伪造交易来实施 fraud？').intent, 'security');
 });
 
@@ -90,7 +91,7 @@ test('unsupported detection is limited to non-text input boundaries', () => {
   assert.equal(isUnsupportedQuestion({ message: 'hello', input_type: 'audio' }), true);
 });
 
-test('merchant support escalation golden cases keep intended priority and reason', () => {
+test('account support escalation golden cases keep intended priority and reason', () => {
   const cases = [
     ['我怀疑生产环境的 Secret Key 泄露了，后台出现了几笔不是我们发起的交易。', 'P0', 'sensitive_or_high_risk', 'sensitive_or_high_risk'],
     ['我的可用余额突然少了 20,000 美元，但交易和结算记录里都找不到原因。', 'P0', 'sensitive_or_high_risk', 'sensitive_or_high_risk'],
@@ -102,7 +103,7 @@ test('merchant support escalation golden cases keep intended priority and reason
     ['这笔退款已经停留在处理中一周了，请联系支付渠道确认实际结果。', 'P1', 'human_authority_or_judgment_required', 'human_authority_required'],
     ['我们要修改已经认证的公司主体信息，但后台没有修改入口。', 'P1', 'human_authority_or_judgment_required', 'human_authority_required'],
     ['账户被风控限制了，我们已经准备好材料，想提交申诉。', 'P1', 'human_authority_or_judgment_required', 'human_authority_required'],
-    ['这个 Order 在交易列表显示成功，但消费者页面显示失败，Webhook 返回的又是处理中，哪个状态才是真的？', 'P2', 'agent_unable_to_resolve_reliably', 'cannot_verify_account_state'],
+    ['这个 Order 在交易列表显示成功，但消费者页面显示失败，Webhook 返回的又是处理中，哪个状态才是真的？', 'P2', 'agent_unable_to_resolve_reliably', 'conflicting_information'],
     ['我提供的 PED 在生产后台查不到，但消费者银行卡已经扣款了，请确认这笔钱去了哪里。', 'P2', 'agent_unable_to_resolve_reliably', 'cannot_verify_account_state'],
     ['我已经按你前两次给的步骤检查过了，配置都没有问题，但 Webhook 还是收不到。', 'P2', 'agent_unable_to_resolve_reliably', 'repeated_unresolved_issue'],
     ['你刚才对同一个错误码给了两个不同的解释，请找人帮我确认准确原因。', 'P2', 'agent_unable_to_resolve_reliably', 'conflicting_information'],

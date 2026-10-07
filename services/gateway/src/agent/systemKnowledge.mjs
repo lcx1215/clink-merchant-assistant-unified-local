@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { normalizePublicDocumentationUrl } from './publicSources.mjs';
 
 export const SYSTEM_KNOWLEDGE_SCHEMA = 'assistant.system_knowledge.v1';
 
@@ -10,7 +11,7 @@ export function createSystemKnowledgeRuntime({
   enabled = true,
   filePath = '',
   maxBytes = 0,
-  sourceUrl = 'https://docs.clinkbill.com/llms-full.txt'
+  sourceUrl = ''
 } = {}) {
   let current = enabled
     ? emptySystemKnowledge('unavailable')
@@ -47,7 +48,7 @@ export async function loadSystemKnowledge({
   enabled = true,
   filePath = '',
   maxBytes = 0,
-  sourceUrl = 'https://docs.clinkbill.com/llms-full.txt'
+  sourceUrl = ''
 } = {}) {
   if (!enabled) return emptySystemKnowledge('disabled');
   if (!filePath) throw systemKnowledgeError('system_knowledge_path_missing');
@@ -77,8 +78,11 @@ export async function loadSystemKnowledge({
   ) {
     throw systemKnowledgeError('system_knowledge_source_too_large');
   }
+  const declaredSourceUrl = text.match(/^Source:\s+(\S+)/mu)?.[1] || '';
+  const normalizedSourceUrl = normalizePublicDocumentationUrl(sourceUrl || declaredSourceUrl);
   if (!/^#\s+\S+/mu.test(text)
-    || !/^Source:\s+https:\/\/docs\.clinkbill\.com\//mu.test(text)) {
+    || !normalizePublicDocumentationUrl(declaredSourceUrl)
+    || !normalizedSourceUrl) {
     throw systemKnowledgeError('system_knowledge_source_invalid');
   }
 
@@ -86,7 +90,7 @@ export async function loadSystemKnowledge({
     schema_version: SYSTEM_KNOWLEDGE_SCHEMA,
     status: 'loaded',
     authority: 'reference_data_only',
-    source_url: String(sourceUrl || ''),
+    source_url: normalizedSourceUrl,
     source_file: path.basename(resolvedPath),
     bytes,
     chars: text.length,

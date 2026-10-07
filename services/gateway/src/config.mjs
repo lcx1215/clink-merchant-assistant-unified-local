@@ -61,27 +61,26 @@ export function loadConfig(env = process.env) {
   const configuredDynamoDbRegion = String(
     env.DYNAMODB_REGION || env.AWS_REGION || env.AWS_DEFAULT_REGION || ''
   ).trim();
-  const knowledgeEnabled = boolean(env.ASSISTANT_KNOWLEDGE_ENABLED, false);
-  const knowledgePath = env.KNOWLEDGE_PATH || path.join(packageRoot, 'knowledge/payments-support.json');
-  const clinkOfficialDocsPath = env.CLINK_OFFICIAL_DOCS_PATH || path.join(packageRoot, 'knowledge/clink-official-docs.json');
-  const clinkSkillKnowledgePath = env.CLINK_INTEG_SKILLS_KNOWLEDGE_PATH || path.join(packageRoot, 'knowledge/clink-integ-skills.json');
-  const clinkPaymentSkillsKnowledgePath = env.CLINK_PAYMENT_SKILLS_KNOWLEDGE_PATH || path.join(packageRoot, 'knowledge/clink-payment-skills.json');
-  const skillProfilesPath = env.ASSISTANT_SKILL_PROFILES_PATH || path.join(packageRoot, 'knowledge/clink-active-skills.json');
+  const knowledgeEnabled = boolean(env.ASSISTANT_KNOWLEDGE_ENABLED, true);
+  const knowledgePath = env.KNOWLEDGE_PATH || path.join(packageRoot, 'knowledge/support-knowledge.example.json');
+  const documentationPath = env.ASSISTANT_DOCUMENTATION_PATH || '';
+  const workflowKnowledgePath = env.ASSISTANT_WORKFLOWS_PATH || '';
+  const skillProfilesPath = env.ASSISTANT_SKILL_PROFILES_PATH || '';
   const knowledgeMode = normalizeKnowledgeMode(
-    env.ASSISTANT_KNOWLEDGE_MODE || (knowledgeEnabled ? 'system-full' : 'disabled')
+    env.ASSISTANT_KNOWLEDGE_MODE || (knowledgeEnabled ? 'retrieval' : 'disabled')
   );
-  const systemKnowledgePath = env.ASSISTANT_SYSTEM_KNOWLEDGE_PATH
-    || path.join(packageRoot, 'knowledge/clink-official-docs.llms-full.txt');
+  const systemKnowledgePath = env.ASSISTANT_SYSTEM_KNOWLEDGE_PATH || '';
   const systemKnowledgeEnabled = boolean(
     env.ASSISTANT_SYSTEM_KNOWLEDGE_ENABLED,
-    knowledgeEnabled && knowledgeMode === 'system-full'
+    knowledgeEnabled
+      && knowledgeMode === 'system-full'
+      && Boolean(systemKnowledgePath)
   );
   const knowledgePaths = knowledgeEnabled
     ? [
         knowledgePath,
-        clinkOfficialDocsPath,
-        clinkSkillKnowledgePath,
-        clinkPaymentSkillsKnowledgePath,
+        documentationPath,
+        workflowKnowledgePath,
         ...paths(env.KNOWLEDGE_ADDITIONAL_PATHS, packageRoot)
       ].filter(Boolean)
     : [];
@@ -93,12 +92,11 @@ export function loadConfig(env = process.env) {
     sandboxRoot: workspaceRoot,
     packageRoot,
     knowledgePath,
-    clinkOfficialDocsPath,
-    clinkSkillKnowledgePath,
-    clinkPaymentSkillsKnowledgePath,
+    documentationPath,
+    workflowKnowledgePath,
     skillProfilesPath,
     knowledgePaths,
-    knowledge: {
+      knowledge: {
       enabled: knowledgeEnabled,
       mode: knowledgeMode
     },
@@ -113,20 +111,22 @@ export function loadConfig(env = process.env) {
     },
     agentEngine: env.AGENT_ENGINE || 'native-assembled',
     assistant: {
-      product: env.ASSISTANT_PRODUCT || 'ClinkBill',
-      knowledgeBase: env.ASSISTANT_KNOWLEDGE_BASE || 'ClinkBill',
+      product: env.ASSISTANT_PRODUCT || 'Customer Support',
+      knowledgeBase: env.ASSISTANT_KNOWLEDGE_BASE || 'Support Knowledge',
       confidenceThreshold: number(env.ASSISTANT_CONFIDENCE_THRESHOLD, 0.68)
     },
     skills: {
-      enabled: knowledgeEnabled && boolean(env.ASSISTANT_SKILLS_ENABLED, true),
+      enabled: knowledgeEnabled && boolean(
+        env.ASSISTANT_SKILLS_ENABLED,
+        Boolean(skillProfilesPath)
+      ),
       profilesPath: skillProfilesPath
     },
     knowledgeMode,
     systemKnowledge: {
       enabled: systemKnowledgeEnabled,
       path: systemKnowledgePath,
-      sourceUrl: env.ASSISTANT_SYSTEM_KNOWLEDGE_SOURCE_URL
-        || 'https://docs.clinkbill.com/llms-full.txt',
+      sourceUrl: env.ASSISTANT_SYSTEM_KNOWLEDGE_SOURCE_URL || '',
       maxBytes: Math.max(
         0,
         number(env.ASSISTANT_SYSTEM_KNOWLEDGE_MAX_BYTES, 0)
@@ -216,12 +216,13 @@ export function loadConfig(env = process.env) {
     localDemo: {
       enabled: boolean(env.AGENT_LOCAL_DEMO_ENABLED, false),
       tenantId: env.AGENT_LOCAL_DEMO_TENANT_ID || 'local-tenant',
-      merchantId: env.AGENT_LOCAL_DEMO_MERCHANT_ID || 'local-merchant',
-      personId: env.AGENT_LOCAL_DEMO_PERSON_ID || 'local-person'
+      accountId: env.AGENT_LOCAL_DEMO_ACCOUNT_ID || 'local-account',
+      userId: env.AGENT_LOCAL_DEMO_USER_ID || 'local-user'
     },
-    companyIdentity: {
-      baseUrl: env.COMPANY_IDENTITY_BASE_URL || '',
-      timeoutMs: Math.max(250, number(env.COMPANY_IDENTITY_TIMEOUT_MS, 3_000))
+    identityProvider: {
+      baseUrl: env.IDENTITY_PROVIDER_BASE_URL || '',
+      resolvePath: env.IDENTITY_PROVIDER_RESOLVE_PATH || '/v1/identity/resolve',
+      timeoutMs: Math.max(250, number(env.IDENTITY_PROVIDER_TIMEOUT_MS, 3_000))
     },
     runStore: {
       dynamoDb: {
@@ -234,12 +235,8 @@ export function loadConfig(env = process.env) {
         sessionToken: env.DYNAMODB_SESSION_TOKEN || env.AWS_SESSION_TOKEN || ''
       }
     },
-    billing: {
-      source: 'local-fixture'
-    },
     safety: {
-      allowRefundExecution: false,
-      allowSubscriptionMutation: false
+      allowPrivilegedActions: false
     }
   };
 }

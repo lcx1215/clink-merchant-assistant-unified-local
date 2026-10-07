@@ -27,7 +27,8 @@ import {
   createRunContext
 } from './runContext.mjs';
 import { localizedText } from './language.mjs';
-import { normalizePublicClinkDocsUrl } from './publicSources.mjs';
+import { normalizePublicDocumentationUrl } from './publicSources.mjs';
+import { isCustomerVisibleKnowledge } from './knowledgeVisibility.mjs';
 import { createWorkflowIoTracker } from './workflowIo.mjs';
 import { withOptionalAbortSignal } from '../shared/abort.mjs';
 
@@ -88,7 +89,7 @@ async function answerAssistant(query, config, runtime, stream = {}) {
           detection: controlDetection,
           intentProfile: controlIntentProfile,
           knowledge: groundingRead.knowledge,
-          billing: groundingRead.billing,
+          business_context: groundingRead.businessContext,
           validation: groundingRead.validation,
           pageContext: effectiveQuery.page_context
         })
@@ -96,7 +97,7 @@ async function answerAssistant(query, config, runtime, stream = {}) {
           detection: controlDetection,
           intentProfile: controlIntentProfile,
           knowledge: groundingRead.knowledge,
-          billing: groundingRead.billing,
+          business_context: groundingRead.businessContext,
           validation: groundingRead.validation,
           pageContext: effectiveQuery.page_context
         });
@@ -204,6 +205,8 @@ async function readGroundingPorts({
   const message = String(query.message || '');
   const pageContext = query.page_context || {};
   const conversationRead = conversationMemoryReadRequest(query);
+  const hasBusinessContextPort = typeof runtime?.tools?.loadBusinessContext === 'function';
+  const hasSupportValidationPort = typeof runtime?.tools?.validateSupportInput === 'function';
   if (conversationRead && typeof runtime?.conversations?.get !== 'function') {
     throw runtimePortError('conversations.get');
   }
@@ -219,21 +222,26 @@ async function readGroundingPorts({
       pageContext,
       conversation: query.conversation
     }, signal)),
-    runtime.tools.loadBillingContext(withOptionalAbortSignal({
+    hasBusinessContextPort
+      ? runtime.tools.loadBusinessContext(withOptionalAbortSignal({
       user: query.user || {},
       intent: 'general_support',
       message,
       authContext: query.auth_context
-    }, signal)),
-    runtime.tools.validateClinkSupportInput(withOptionalAbortSignal({
-      intent: 'general_support',
-      message,
-      metadata: query.metadata,
-      pageContext
-    }, signal))
+      }, signal))
+      : Promise.resolve(unavailableBusinessContext()),
+    hasSupportValidationPort
+      ? runtime.tools.validateSupportInput(withOptionalAbortSignal({
+          user: query.user || {},
+          message,
+          authContext: query.auth_context,
+          pageContext
+        }, signal))
+      : Promise.resolve([])
   ]);
   workflowIo.count('knowledge_reads');
-  workflowIo.count('tool_reads', 2);
+  if (hasBusinessContextPort) workflowIo.count('tool_reads');
+  if (hasSupportValidationPort) workflowIo.count('tool_reads');
   if (conversationRead) {
     workflowIo.count('conversation_reads');
   }
@@ -241,8 +249,10 @@ async function readGroundingPorts({
     skipped: !conversationRead
   });
   recordGroundingIo(workflowIo, 'knowledge_read', reads[1], started[1]);
-  recordGroundingIo(workflowIo, 'billing_context_read', reads[2], started[2]);
-  recordGroundingIo(workflowIo, 'support_validation', reads[3], started[3]);
+  recordGroundingIo(workflowIo, 'business_context_read', reads[2], started[2]);
+  recordGroundingIo(workflowIo, 'support_validation', reads[3], started[3], {
+    skipped: !hasSupportValidationPort
+  });
   const conversation = conversationRead
     ? applyConversationMemoryResult(query, settledValue(reads[0]), {
         status: reads[0].status === 'fulfilled' ? 'loaded' : 'unavailable',
@@ -252,7 +262,7 @@ async function readGroundingPorts({
         status: 'skipped',
         conversationId: ''
       });
-  const failed = reads.slice(1).find(item => item.status === 'rejected');
+  const failed = reads[1].status === 'rejected' ? reads[1] : null;
   if (failed) {
     const error = failed.reason instanceof Error
       ? failed.reason
@@ -263,21 +273,32 @@ async function readGroundingPorts({
   return {
     query: conversation,
     knowledge: settledValue(reads[1]),
-    billing: settledValue(reads[2]),
-    validation: settledValue(reads[3])
+    businessContext: reads[2].status === 'fulfilled'
+      ? settledValue(reads[2])
+      : { ...unavailableBusinessContext(), error: 'adapter_unavailable' },
+    validation: reads[3].status === 'fulfilled'
+      ? normalizeSupportValidation(settledValue(reads[3]))
+      : [{ status: 'unavailable' }]
   };
+}
+
+function normalizeSupportValidation(value) {
+  return Array.isArray(value) ? value : [];
 }
 
 function assertGroundingPorts(runtime = {}) {
   if (typeof runtime?.knowledge?.retrieve !== 'function') {
     throw runtimePortError('knowledge.retrieve');
   }
-  if (typeof runtime?.tools?.loadBillingContext !== 'function') {
-    throw runtimePortError('tools.loadBillingContext');
-  }
-  if (typeof runtime?.tools?.validateClinkSupportInput !== 'function') {
-    throw runtimePortError('tools.validateClinkSupportInput');
-  }
+}
+
+function unavailableBusinessContext() {
+  return {
+    source: 'not-connected',
+    account: null,
+    records: [],
+    note: 'No host business-data adapter is connected.'
+  };
 }
 
 function settledValue(result) {
@@ -327,18 +348,21 @@ function degradedPublicCitations(knowledge = []) {
   const seenUrls = new Set();
   const citations = [];
   for (const item of Array.isArray(knowledge) ? knowledge : []) {
-    const url = normalizePublicClinkDocsUrl(item?.url);
+    if (!isCustomerVisibleKnowledge(item)) continue;
+    const url = normalizePublicDocumentationUrl(item?.url);
     if (!url || seenUrls.has(url)) continue;
     seenUrls.add(url);
-    citations.push({
+    const citation = {
       id: item.id || item.canonical_id || url,
       ...(item.document_id ? { document_id: item.document_id } : {}),
       ...(item.mount_id ? { mount_id: item.mount_id } : {}),
       ...(item.canonical_id ? { canonical_id: item.canonical_id } : {}),
-      title: item.title || 'Clink Documentation',
-      source: item.source || 'official_clink_docs',
+      title: item.title || 'support Documentation',
+      source: item.source || 'configured_knowledge',
       url
-    });
+    };
+    Object.defineProperty(citation, 'citation_allowed', { value: true });
+    citations.push(citation);
     if (citations.length >= 2) break;
   }
   return citations;
@@ -561,7 +585,7 @@ function withConciseExplicitHandoffReply(answer = {}, responseLanguage) {
 }
 
 function mentionsHumanSupport(reply = '') {
-  return /(?:联系|咨询|转接|转到|寻找|找)(?:公司)?(?:人工|客服|支持)|人工(?:客服|支持)|contact (?:company )?support|human agent|support agent|live agent|representative/i.test(
+  return /(?:联系|咨询|转接|转到|寻找|找)(?:人工|客服|支持)|人工(?:客服|支持)|contact support|human agent|support agent|live agent|representative/i.test(
     String(reply || '')
   );
 }
@@ -599,7 +623,7 @@ function resolveRecoveredKnowledgeHandoff({
     (grounding?.knowledge || []).map((item) => String(item?.id || '')).filter(Boolean)
   );
   const recoveredCitation = (answer.citations || []).some((citation) => (
-    Boolean(normalizePublicClinkDocsUrl(citation?.url))
+    Boolean(normalizePublicDocumentationUrl(citation?.url))
     && Boolean(citation?.id)
     && !initialIds.has(String(citation.id))
   ));

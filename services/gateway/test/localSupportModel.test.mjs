@@ -2,78 +2,69 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createLocalSupportModel,
-  selectMerchantKnowledge
+  selectSupportKnowledge
 } from '../src/runtime/modelProviders/localSupportModel.mjs';
 
-test('local support model performs weighted inference and grounds only merchant-safe knowledge', () => {
-  const model = createLocalSupportModel();
-  const result = model.infer({
-    message: 'Webhook 验签失败怎么办？',
+test('local model answers only from configured customer-visible knowledge', () => {
+  const result = createLocalSupportModel().infer({
+    message: 'How do I change my contact details?',
+    responseLanguage: 'en',
     knowledge: [
       {
-        id: 'skill-install',
-        mount_id: 'clink-payment-skills',
-        source: 'clink_payment_skills',
-        content: 'node scripts/preinstall.mjs --channel'
+        id: 'internal-workflow',
+        source_kind: 'operator_internal_workflow',
+        content: 'Internal escalation notes must not be shown.'
       },
       {
-        id: 'docs-webhook',
-        mount_id: 'clink-official-docs',
-        source: 'official_clink_docs',
-        source_kind: 'llms-full',
-        url: 'https://docs.clinkbill.com/webhooks/verify',
-        content: 'Verify the raw request body and signature headers.'
+        id: 'contact-details',
+        source: 'support-knowledge',
+        visibility: 'customer',
+        content: 'Open Account settings, update the contact details, and save.'
       }
     ]
   });
 
-  assert.equal(result.model_id, 'local-support-linear.v1');
-  assert.equal(result.model_type, 'linear-grounded-generator');
-  assert.equal(result.intent, 'webhook_signature');
-  assert.equal(result.feature_count > 0, true);
-  assert.match(result.reply, /Webhook 验签失败/);
-  assert.match(result.reply, /Verify the raw request body/);
-  assert.doesNotMatch(result.reply, /preinstall\.mjs|clink_payment_skills/);
+  assert.equal(result.model_id, 'local-knowledge.v1');
+  assert.equal(result.intent, 'general_support');
+  assert.equal(result.confidence > 0.5, true);
+  assert.match(result.reply, /^According to the configured support information:/);
+  assert.doesNotMatch(result.reply, /根据已配置的客服资料/);
+  assert.match(result.reply, /Open Account settings/);
+  assert.doesNotMatch(result.reply, /Internal escalation notes/);
 });
 
-test('local support knowledge filter rejects skill and arbitrary internal material', () => {
-  const selected = selectMerchantKnowledge([
-    {
-      id: 'skill',
-      mount_id: 'clink-integ-skills',
-      source_kind: 'skill-reference',
-      url: 'https://github.com/example/skill/blob/main/SKILL.md',
-      content: 'internal skill instructions'
-    },
-    {
-      id: 'internal',
-      mount_id: 'operator-notes',
-      source: 'operator_notes',
-      content: 'operator-only notes'
-    },
-    {
-      id: 'faq',
-      mount_id: 'payments-support',
-      source: 'curated_merchant_support_faq',
-      content: 'Merchant-safe FAQ'
-    }
-  ]);
-
-  assert.deepEqual(selected.map((item) => item.id), ['faq']);
-});
-
-test('local support model uses a general-support class for unknown vocabulary', () => {
+test('local model hands off when configured knowledge cannot answer', () => {
   const result = createLocalSupportModel().infer({
-    message: 'invoice dispute onboarding payment-status',
-    knowledge: [{
-      id: 'faq-invoice',
-      mount_id: 'payments-support',
-      source: 'curated_merchant_support_faq',
-      content: 'Merchant-safe invoice and payment status guidance.'
-    }]
+    message: 'Can you confirm what happened to my account?',
+    responseLanguage: 'en',
+    knowledge: []
   });
 
-  assert.equal(result.intent, 'general_support');
-  assert.match(result.reply, /Merchant-safe invoice and payment status guidance/);
-  assert.doesNotMatch(result.reply, /Webhook 验签失败时/);
+  assert.equal(result.needs_handoff, true);
+  assert.match(result.reply, /does not confirm this/);
+  assert.doesNotMatch(result.reply, /billing|payment|account/i);
+});
+
+test('customer-visible knowledge filter excludes staff and private records', () => {
+  const selected = selectSupportKnowledge([
+    { id: 'staff-note', source: 'staff_notes', content: 'Internal only.' },
+    { id: 'private', visibility: 'private', content: 'Private content.' },
+    { id: 'unclassified', mount_id: 'internal-operations', content: 'Internal architecture.' },
+    { id: 'public', visibility: 'customer', content: 'Public answer.' }
+  ]);
+
+  assert.deepEqual(selected.map((item) => item.id), ['public']);
+
+  const internalReply = createLocalSupportModel().infer({
+    message: 'How do we release the assistant to the company platform?',
+    responseLanguage: 'en-US',
+    knowledge: [{
+      id: 'agent-internal-deployment-notes',
+      mount_id: 'internal-operations',
+      source: 'internal-operations',
+      content: 'Internal release notes mention container routing, model wiring, and runtime storage.'
+    }]
+  });
+  assert.equal(internalReply.needs_handoff, true);
+  assert.doesNotMatch(internalReply.reply, /container routing|model wiring|runtime storage/i);
 });

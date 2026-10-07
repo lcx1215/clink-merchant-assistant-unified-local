@@ -62,7 +62,7 @@ if rg -n --hidden \
   --glob '!scripts/check-portable.sh' \
   -e 'customer-support repository root' \
   -e 'workspaces/agent-dev-workspace' \
-  -e 'external/merchant-portal-refactor-main-agent' \
+  -e 'external/account-portal-refactor-main-agent' \
   -e '/workspace/agents/customer-support' \
   "$ROOT"; then
   echo "Found stale sandbox/product-bound package paths." >&2

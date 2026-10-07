@@ -2,8 +2,8 @@
 
 Import:
 
-- `clink-agent-gateway.postman_collection.json`
-- `clink-agent-test.postman_environment.json`
+- `support-agent-gateway.postman_collection.json`
+- `support-agent-test.postman_environment.json`
 
 Fill the environment authentication variables from the current logged-in TEST session. Do not
 export or commit the filled environment.

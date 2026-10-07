@@ -8,10 +8,7 @@ const requested = process.argv.slice(2).filter(Boolean);
 const relativePaths = requested.length > 0
   ? requested
   : [
-      'knowledge/payments-support.json',
-      'knowledge/clink-official-docs.json',
-      'knowledge/clink-integ-skills.json',
-      'knowledge/clink-payment-skills.json'
+      'knowledge/support-knowledge.example.json'
     ];
 const results = [];
 

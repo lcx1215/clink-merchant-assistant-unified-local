@@ -32,7 +32,8 @@ export function conversationMemoryReadRequest(query = {}) {
   if (!conversationId || identityScope.scoped !== true) return null;
   return {
     conversation_id: conversationId,
-    auth_context: identityScope
+    auth_context: identityScope,
+    exact_identity_scope: true
   };
 }
 

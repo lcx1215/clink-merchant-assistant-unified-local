@@ -1,82 +1,59 @@
 # Caller Examples
 
-All callers use the same HTTP JSON contract. These examples are intentionally dependency-light.
+All clients use the same HTTP JSON contract. These examples contain no host
+credentials or product-specific assumptions.
 
-## Capability Discovery
-
-```sh
-curl -s http://localhost:8787/v1/assistant/capabilities
-curl -s http://localhost:8787/openapi.json
-```
-
-Use capabilities to inspect invocation modes, runtime ports, extension points,
-safe context rules, knowledge-source plans, and portability. Use OpenAPI to
-generate typed clients and validate exact request/response shapes.
-
-## TypeScript Frontend
+## TypeScript client
 
 ```ts
 const answer = await assistantClient.query({
   request_id: crypto.randomUUID(),
-  caller: "clinkbill-admin-web",
-  user: { email: operatorEmail },
+  caller: "sample-web-app",
+  user: { email: currentUserEmail },
   page_context: {
     title: document.title,
-    product_area: "billing",
-    entity_type: "customer",
-    entity_id: customerId,
+    product_area: "profile",
+    entity_type: "account",
+    entity_id: currentAccountId,
     visible_text: pageSummary
   },
-  message
+  message: "Where can I update my profile?"
 });
 
 if (answer.needs_handoff) {
-  // render handoff state
+  // Render the host application's configured support path.
 }
 ```
 
-## Python QA / Experiment
+## Python QA client
 
 ```py
 import requests
 
 payload = {
     "caller": "qa-regression",
-    "experiment": {"name": "billing-rag", "variant": "baseline"},
-    "user": {"email": "customer@example.com"},
+    "experiment": {"name": "support-answer-quality", "variant": "baseline"},
+    "user": {"email": "customer@example.test"},
     "page_context": {
-        "title": "Payment detail",
-        "product_area": "billing",
-        "visible_text": "Payment failed due to card decline",
+        "title": "Profile settings",
+        "product_area": "profile",
+        "visible_text": "Name and contact preferences",
     },
-    "message": "支付失败怎么办？",
+    "message": "How do I update my contact preferences?",
 }
 
-res = requests.post(
-    "http://localhost:8787/v1/assistant/runs",
-    headers={
-        "Idempotency-Key": "qa-case-001",
-        "X-Agent-Gateway-Token": "dev-local-gateway-token",
-    },
+response = requests.post(
+    "http://localhost:8787/v1/assistant/query",
     json=payload,
     timeout=30,
 )
-run = res.json()["run"]
-assert run["status"] == "succeeded"
-assert run["result"]["mode"] in ["answer", "handoff_suggested", "handoff_created"]
+response.raise_for_status()
+answer = response.json()
 ```
 
-## Java Backend
+## Backend and workflow callers
 
-```java
-// Use any HTTP client. Generate a typed client from /openapi.json when possible.
-// Required behavior: send JSON, set Idempotency-Key for retryable jobs,
-// send Authorization: Bearer <token> or X-Agent-Gateway-Token,
-// and branch on mode / needs_handoff instead of natural-language reply text.
-```
-
-## Workflow System / Internal Small Agent
-
-Call `/v1/assistant/query` for one-step answers.
-
-Call `/v1/assistant/runs` when the step may be retried, audited, or evaluated.
+Use `/v1/assistant/query` for synchronous answers and `/v1/assistant/runs` when
+the operation must be retried, audited, or evaluated. Generate typed clients
+from `/openapi.json`; authenticate server-to-server and never accept identity
+claims from a browser as authorization.

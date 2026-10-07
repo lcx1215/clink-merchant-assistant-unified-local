@@ -1,72 +1,64 @@
-# Clink Customer Support Agent
+# Customer Support Agent
 
-> 给商户一个真正能用的客服 Agent：懂上下文，守边界，能落地。
+**One support runtime. Your model. Your knowledge. Any product surface.**
 
-`clink-merchant-assistant-unified-local` 是 Clink 商户客服 Agent 的完整本地交付包：后端、商户后台、知识库、启动脚本和验证链路，一套带走。
+A self-hostable customer-support agent with a stable HTTP API, grounded answers, citations, conversation memory, and explicit safety boundaries. Connect an LLM, point it at your support knowledge, then integrate the same API into a site, app, or support console.
 
-## Why it matters
+## Run locally
 
-- **Local-first**：`local-full` 开箱即用，不依赖登录、AWS、DynamoDB、Nacos、远程模型或 Secret。
-- **Knowledge-grounded**：内置 `local-knowledge` 模型适配器，基于随包知识回答并保留公开引用。
-- **Production-minded**：授权、租户隔离、幂等、结构化输出、执行边界和 SSE 终态校验都在后端闭环。
-- **No fake confidence**：不会冒充执行退款、支付、部署或生产变更；不确定，就把问题交给支持。
+Requires Node.js 20.19 or newer.
 
-## Run it
-
-```bash
+```sh
 npm ci --ignore-scripts
 npm run verify:full-local
 APP_ROOT="$PWD" ./deploy/start.sh local
 ```
 
-另开终端启动商户后台：
+In another terminal, start the zero-dependency web demo:
 
-```bash
-cd integrations/dashboard/merchant-portal
-pnpm install --frozen-lockfile
-pnpm --filter @vben/web-antd dev -- --host 127.0.0.1
+```sh
+node integrations/web-widget/serve.mjs
 ```
 
-打开 <http://127.0.0.1:5173>。
+Open <http://127.0.0.1:5173>. The demo and Agent bind to loopback; local conversations live in process memory and reset when the Agent restarts.
 
-## Contract
+## Connect your stack
+
+The minimum production inputs are an OpenAI-compatible model endpoint, its secret key, and a knowledge JSON file:
+
+```dotenv
+AGENT_MODEL_PROVIDER=openai-compatible
+LLM_BASE_URL=https://model.example.com/v1
+LLM_API_KEY=<inject at runtime>
+LLM_MODEL=your-model
+KNOWLEDGE_PATH=/path/to/support-knowledge.json
+```
+
+Use `documents: [{ "title": "Returns policy", "visibility": "customer", "content": "…", "url": "https://help.example.com/returns" }]`. `content` is required; `id`, `title`, and `url` are optional. Only explicitly customer-visible documents with a valid public HTTPS URL can appear as citations. Add knowledge files with `KNOWLEDGE_ADDITIONAL_PATHS`; the bundled example is not an organization's policy.
+
+The model drafts an answer; the backend owns identity, authorization, safety decisions, citation validation, and the final response contract. Production identity, durable storage, and business-data tools are optional adapters supplied by the host platform—not prerequisites for local use.
+
+## API
+
+Base path: `/v1`
 
 ```text
-Dashboard → /prod-api/customer-support-agent/** → Agent:19950
+POST /v1/assistant/query
+POST /v1/assistant/query-stream
+POST /v1/assistant/context-cards
+GET  /v1/assistant/conversations
+GET  /v1/assistant/conversations/:conversationId
 ```
 
-```text
-POST /prod-api/customer-support-agent/v1/assistant/context-cards
-POST /prod-api/customer-support-agent/v1/assistant/query
-POST /prod-api/customer-support-agent/v1/assistant/query-stream
-GET  /prod-api/customer-support-agent/v1/assistant/conversations
-GET  /prod-api/customer-support-agent/v1/assistant/conversations/:conversationId
-```
-
-本地会话保存在进程内，重启即清空；生产环境才启用平台注入的身份、持久化、服务发现和模型配置。
+The browser demo uses `POST /v1/assistant/query`. Any frontend can use the same versioned API; the host application must authenticate users and pass trusted identity through its server-side gateway. Never trust tenant or user identity supplied by an unauthenticated browser.
 
 ## Verify
 
-```bash
+```sh
 npm test
 npm run verify:full-local
 npm run verify:internal
-
-cd integrations/dashboard/merchant-portal
-NODE_OPTIONS=--max-old-space-size=4096 pnpm --filter @vben/web-antd typecheck
-pnpm run build --filter=@vben/web-antd -- --mode production
+bash scripts/check-portable.sh
 ```
 
-## Layout
-
-```text
-services/gateway/                         Agent 后端
-integrations/dashboard/merchant-portal/   商户后台
-knowledge/                                官方文档与支持知识
-deploy/start.sh                           启动入口
-scripts/                                  验证与评估
-```
-
-生产部署必须由平台显式提供身份、权限、持久化、服务发现和模型配置。
-
-**Local-first. Contract-driven. Support-ready.**
+See [deployment notes](deploy/DEPLOY.md), [the generic knowledge template](knowledge/README.md), and [the web widget](integrations/web-widget/README.md).

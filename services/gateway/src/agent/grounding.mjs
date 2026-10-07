@@ -8,7 +8,7 @@ import { selectResponseStrategy } from './responseStrategy.mjs';
 
 export function assembleAnswerGrounding(query, {
   knowledge = [],
-  billing = unavailableBillingContext(),
+  business_context = unavailableBusinessContext(),
   validation = [],
   pageContext = query.page_context || {},
   detection = detectIntent(query),
@@ -77,7 +77,7 @@ export function assembleAnswerGrounding(query, {
       exact_api_operation_found: false,
       api_operation_found: false
     },
-    billing,
+    business_context,
     validation,
     support_escalation: supportEscalation,
     handoff: shouldHandoff({
@@ -92,7 +92,7 @@ export function assembleAnswerGrounding(query, {
 export function minimalGrounding(query = {}) {
   return assembleAnswerGrounding(query, {
     knowledge: [],
-    billing: unavailableBillingContext(),
+    business_context: unavailableBusinessContext(),
     validation: []
   });
 }
@@ -114,19 +114,11 @@ function shouldHandoff({
   );
 }
 
-function unavailableBillingContext() {
+function unavailableBusinessContext() {
   return {
-    source: 'account-data-not-connected',
-    customer: {
-      id: null,
-      verified: false
-    },
-    subscriptions: [],
-    transactions: [],
-    invoices: [],
-    refund_eligibility: {
-      eligible: 'unknown',
-      reason: 'Account-specific data is not connected in the current release.'
-    }
+    source: 'not-connected',
+    account: null,
+    records: [],
+    note: 'No host business-data adapter is connected.'
   };
 }

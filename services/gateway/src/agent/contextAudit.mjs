@@ -18,35 +18,35 @@ const REQUIRED_CONTEXT_FIELDS = [
 ];
 
 const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key)/i;
-const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._-]+|server_secret_|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(RSA\s+)?PRIVATE\s+KEY-----)/i;
+const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
 const SENSITIVE_TEXT_REPLACEMENTS = [
-  [/bearer\s+[a-z0-9._-]+/gi, 'Bearer [redacted]'],
+  [/bearer\s+[a-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
   [/server_secret_(?!\[redacted\])[a-z0-9._-]+/gi, 'server_secret_[redacted]'],
   [/sk_(live|test)_[a-z0-9._-]+/gi, 'sk_$1_[redacted]'],
   [/pk_(live|test)_[a-z0-9._-]+/gi, 'pk_$1_[redacted]'],
-  [/-----BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY-----.*?-----END\s+(?:RSA\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
-  [/(^|[\r\n])((?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gim, '$1$2[redacted]'],
-  [/((?:api[_-]?key|token|secret|password|otp|authorization|cookie|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]']
+  [/-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
+  [/(^|[^\w-])((?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gim, '$1$2[redacted]'],
+  [/((?:api[_-]?key|token|secret|password|otp|authorization|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]']
 ];
 const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
-  [/bearer\s+[a-z0-9._-]+/gi, 'Bearer [redacted]'],
+  [/bearer\s+[a-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
   [/server_secret_(?!\[redacted\])[a-z0-9._-]+/gi, 'server_secret_[redacted]'],
   [/\b(?:sk|pk)_(?:live|test)_[a-z0-9._-]+\b/gi, '[redacted]'],
-  [/\b(?:skuat|skprod|pkuat|pkprod)[a-z0-9_-]{8,}\b/gi, '[redacted]'],
-  [/-----BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY-----.*?-----END\s+(?:RSA\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
+  [/-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
   [
     /((?:api[_-]?key|token|secret|password|otp|authorization|cookie|signing[_-]?key|credential)\s*[:=]\s*)(?!(?:process\.env\.|env:|\$\{))([a-z0-9._-]{8,})/gi,
     '$1[redacted]'
   ]
 ];
-const CUSTOMER_PII_TEXT_REPLACEMENTS = [
+const PRIVATE_DATA_TEXT_REPLACEMENTS = [
   [/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi, '[redacted email]'],
   [/(?<!\d)(?:\+?86[\s-]?)?1[3-9](?:[\s-]?\d){9}(?!\d)/g, '[redacted phone]'],
   [/\b(?:\+?1[\s-]?)?\(?\d{3}\)?[\s-]\d{3}[\s-]\d{4}\b/g, '[redacted phone]'],
-  [/(^|[|,;，；]\s*)((?:customer\s+name|full\s+name|contact\s+name|name|客户姓名|联系人|姓名)\s*[:：=]\s*)[^|,;，；]{2,80}/gi, '$1$2[redacted name]'],
-  [/((?:order|transaction|customer|payment|merchant(?:\s+order)?)\s*(?:id|no\.?|number)|订单号|交易号|客户(?:编号|id)|支付单号|商户订单号)\s*[:：=#]\s*[a-z0-9][a-z0-9_.:-]{3,}/gi, '$1: [redacted identifier]'],
-  [/((?:order|transaction|customer|payment|merchant(?:\s+order)?)\s*(?:id|no\.?|number)|订单号|交易号|客户(?:编号|id)|支付单号|商户订单号)\s+([a-z0-9_.:-]*\d[a-z0-9_.:-]{3,})/gi, '$1 [redacted identifier]'],
-  [/\b(?:cus|cust|txn|tx|order|ord|pay|payment|ch|pi|sub|inv|mch)_(?=[a-z0-9_-]{4,}\b)(?=[a-z0-9_-]*\d|live_)[a-z0-9_-]+\b/gi, '[redacted identifier]'],
+  [/(^|[|,;，；]\s*)((?:customer\s+name|user\s+name|full\s+name|contact\s+name|name|用户姓名|联系人|姓名)\s*[:：=]\s*)[^|,;，；]{2,80}/gi, '$1$2[redacted name]'],
+  [/((?:tenant|account|user|profile|case|request|record|order|transaction)\s*(?:id|no\.?|number)|租户编号|账户(?:编号|id)|用户(?:编号|id)|记录编号|请求编号|工单号|订单号|交易号)\s*[:：=#]\s*[a-z0-9][a-z0-9_.:-]{3,}/gi, '$1: [redacted identifier]'],
+  [/((?:tenant|account|user|profile|case|request|record|order|transaction)\s*(?:id|no\.?|number)|租户编号|账户(?:编号|id)|用户(?:编号|id)|记录编号|请求编号|工单号|订单号|交易号)\s+([a-z0-9_.:-]*\d[a-z0-9_.:-]{3,})/gi, '$1 [redacted identifier]'],
+  [/\b(?:tenant|acct|account|user|usr|customer|cust|cus|profile|case|request|req|record|order|transaction)_(?=[a-z0-9_-]{4,}\b)(?=[a-z0-9_-]*\d)[a-z0-9_-]+\b/gi, '[redacted identifier]'],
+  [/\b(?:cus|cust)_(?:live|test)_[a-z0-9_-]{4,}\b/gi, '[redacted identifier]'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[redacted identifier]'],
   [/(?<!\d)\d{12,}(?!\d)/g, '[redacted identifier]'],
   [/(?:USD|CNY|RMB|EUR|GBP|HKD|JPY|USDT|人民币|\$|¥|￥|€|£)\s*-?\d[\d,]*(?:\.\d{1,4})?/gi, '[redacted amount]'],
@@ -106,13 +106,14 @@ export function sanitizeContextString(value, maxLength) {
 }
 
 export function sanitizeContextText(value, maxLength) {
-  const normalized = String(value ?? '').replace(/\s+/g, ' ').trim();
-  return redactSensitiveText(normalized).slice(0, maxLength);
+  const redacted = redactSensitiveText(String(value ?? ''));
+  return redacted.replace(/\s+/g, ' ').trim().slice(0, maxLength);
 }
 
 export function sanitizePageContextText(value, maxLength) {
-  const normalized = String(value ?? '').replace(/\s+/g, ' ').trim();
-  return redactCustomerContextText(redactSensitiveText(normalized)).slice(0, maxLength);
+  const redacted = redactSensitiveText(String(value ?? ''));
+  const normalized = redacted.replace(/\s+/g, ' ').trim();
+  return redactCustomerContextText(normalized).slice(0, maxLength);
 }
 
 export function sanitizeKnowledgeText(value, maxLength) {
@@ -373,7 +374,7 @@ function redactKnowledgeSensitiveText(text) {
 }
 
 function redactCustomerContextText(text) {
-  return CUSTOMER_PII_TEXT_REPLACEMENTS.reduce(
+  return PRIVATE_DATA_TEXT_REPLACEMENTS.reduce(
     (output, [pattern, replacement]) => output.replace(pattern, replacement),
     String(text ?? '')
   );

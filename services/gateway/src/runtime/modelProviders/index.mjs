@@ -6,10 +6,12 @@ import {
 } from './common.mjs';
 import { createOpenAICompatibleModelPort } from './openaiCompatibleModel.mjs';
 import { localizedText } from '../../agent/language.mjs';
-import { billingToolResult } from '../modelOutput.mjs';
+import { normalizePublicDocumentationUrl } from '../../agent/publicSources.mjs';
+import { isCustomerVisibleKnowledge } from '../../agent/knowledgeVisibility.mjs';
+import { businessContextToolResult } from '../modelOutput.mjs';
 import {
   createLocalSupportModel,
-  selectMerchantKnowledge
+  selectSupportKnowledge
 } from './localSupportModel.mjs';
 
 const providerFactories = {
@@ -139,9 +141,10 @@ function createLocalKnowledgeModelPort({
     {
       async generateAnswer(query, context = {}) {
         const grounding = context.grounding || {};
-        const safeKnowledge = selectMerchantKnowledge(grounding.knowledge);
+        const safeKnowledge = selectSupportKnowledge(grounding.knowledge);
         const inference = localModel.infer({
           message: query.message,
+          responseLanguage: query.response_language,
           knowledge: safeKnowledge
         });
         const citations = localKnowledgeCitations(safeKnowledge);
@@ -149,11 +152,11 @@ function createLocalKnowledgeModelPort({
           reply: inference.reply,
           intent: grounding.detection?.intent || 'general_support',
           confidence: inference.confidence,
-          needs_handoff: false,
+          needs_handoff: inference.needs_handoff,
           citations,
           audit_knowledge: safeKnowledge,
           tool_results: [
-            billingToolResult(grounding.billing),
+            businessContextToolResult(grounding.business_context),
             providerToolResult({
               metadata,
               status: 'ok',
@@ -184,18 +187,21 @@ function localKnowledgeCitations(knowledge = []) {
   const citations = [];
   const seen = new Set();
   for (const item of Array.isArray(knowledge) ? knowledge : []) {
-    const url = String(item?.url || '').trim();
-    if (!/^https:\/\/docs\.clinkbill\.com(?:\/|$)/i.test(url) || seen.has(url)) continue;
+    if (!isCustomerVisibleKnowledge(item)) continue;
+    const url = normalizePublicDocumentationUrl(item?.url);
+    if (!url || seen.has(url)) continue;
     seen.add(url);
-    citations.push({
+    const citation = {
       id: item.id || item.canonical_id || url,
       ...(item.document_id ? { document_id: item.document_id } : {}),
       ...(item.mount_id ? { mount_id: item.mount_id } : {}),
       ...(item.canonical_id ? { canonical_id: item.canonical_id } : {}),
-      title: item.title || 'Clink Documentation',
-      source: item.source || 'official_clink_docs',
+      title: item.title || 'Support documentation',
+      source: item.source || 'configured_knowledge',
       url
-    });
+    };
+    Object.defineProperty(citation, 'citation_allowed', { value: true });
+    citations.push(citation);
     if (citations.length >= 2) break;
   }
   return citations;

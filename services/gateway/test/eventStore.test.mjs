@@ -14,8 +14,8 @@ test('event normalization accepts event-level identity aliases and sanitizes nes
         metadata: {
           authContext: {
             tenant_id: 'tenant-1',
-            merchant_id: 'merchant-1',
-            person_id: 'person-1',
+            account_id: 'account-1',
+            user_id: 'user-1',
             scoped: true
           },
           token: 'secret',
@@ -53,8 +53,8 @@ test('event normalization accepts event-level identity aliases and sanitizes nes
   assert.equal(result.accepted, 1);
   const event = result.events[0];
   assert.equal(event.identity_scope.tenant_id, 'tenant-1');
-  assert.equal(event.identity_scope.merchant_id, 'merchant-1');
-  assert.equal(event.identity_scope.person_id, 'person-1');
+  assert.equal(event.identity_scope.account_id, 'account-1');
+  assert.equal(event.identity_scope.user_id, 'user-1');
   assert.match(event.occurred_at, /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(event.page_context.scroll_percent, 100);
   assert.equal(event.page_context.safe_metadata.cookie, '[redacted]');

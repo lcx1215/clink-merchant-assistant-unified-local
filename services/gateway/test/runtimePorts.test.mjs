@@ -37,7 +37,7 @@ test('default runtime exposes serializable adapter descriptors', () => {
   assert.equal(manifest.runtime_bundle.health.status, 'blocked');
   assert.deepEqual(
     manifest.runtime_bundle.health.blocked_slots.sort(),
-    ['conversations', 'events', 'knowledge', 'runs']
+    ['conversations', 'events', 'runs']
   );
   assert.equal(manifest.runtime_bundle.orchestrator_entrypoint, 'createOrchestrator(config, runtime)');
   assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'model' && slot.current_adapter === 'model-gateway'), true);
@@ -54,8 +54,8 @@ test('default runtime exposes serializable adapter descriptors', () => {
   assert.equal(manifest.runtime_bundle.battery_slots.find((slot) => slot.slot === 'knowledge').required_methods.includes('retrieve'), true);
   assert.equal(manifest.runtime_bundle.battery_slots.find((slot) => slot.slot === 'conversations').required_methods.includes('recordTurn'), true);
   assert.equal(manifest.runtime_bundle.battery_slots.find((slot) => slot.slot === 'conversations').required_methods.includes('insights'), true);
-  assert.equal(manifest.runtime_bundle.invariants.some((item) => item.includes('Auth, tenant scope, secrets')), true);
-  assert.equal(manifest.contract.public_api, 'HTTP JSON behind company gateway');
+  assert.equal(manifest.runtime_bundle.invariants.some((item) => item.includes('Identity, tenant scope, secrets')), true);
+  assert.equal(manifest.contract.public_api, 'versioned HTTP JSON API');
   assert.equal(manifest.contract.adapter_boundary, 'package-local runtime ports');
   assert.equal(manifest.contract.runtime_bundle.schema_version, 'assistant.runtime_bundle.v1');
   assert.equal(manifest.contract.live_external_systems, false);
@@ -69,18 +69,16 @@ test('default runtime exposes serializable adapter descriptors', () => {
 
   assert.equal(typeof runtime.model.generateAnswer, 'function');
   assert.equal(typeof runtime.knowledge.retrieve, 'function');
-  assert.equal(typeof runtime.tools.loadBillingContext, 'function');
-  assert.equal(typeof runtime.tools.validateClinkSupportInput, 'function');
+  assert.equal(typeof runtime.tools.loadBusinessContext, 'function');
+  assert.equal(typeof runtime.tools.validateSupportInput, 'function');
   assert.equal(typeof runtime.contextCards.select, 'function');
   assert.equal(typeof runtime.events.record, 'function');
   assert.equal(typeof runtime.conversations.recordTurn, 'function');
   assert.equal(typeof runtime.conversations.insights, 'function');
   assert.equal(typeof runtime.runs.create, 'function');
-  assert.equal(manifest.runtime.knowledge.capabilities.includes('official-clink-docs'), true);
-  assert.equal(manifest.runtime.knowledge.capabilities.includes('openapi-endpoint-summaries'), true);
-  assert.equal(manifest.runtime.knowledge.capabilities.includes('clink-integ-skills-guidance'), true);
-  assert.equal(manifest.runtime.knowledge.capabilities.includes('clink-payment-skills-guidance'), true);
-  assert.equal(manifest.runtime.tools.capabilities.includes('clink-integration-validation'), true);
+  assert.equal(manifest.runtime.knowledge.capabilities.includes('configured-knowledge-documents'), true);
+  assert.equal(manifest.runtime.knowledge.capabilities.includes('local-documents'), true);
+  assert.equal(manifest.runtime.tools.capabilities.includes('support-input-validation'), true);
   assert.equal(manifest.contract.execution_boundary.default_execution, 'blocked');
   assert.equal(manifest.contract.model_gateway.schema_version, 'model.gateway.v1');
   assert.equal(manifest.contract.model_battery_contract.schema_version, 'assistant.model_battery.v1');
@@ -216,7 +214,7 @@ test('runtime bundle accepts knowledge battery swap behind the same local model 
             id: 'qa-wallet-init',
             title: 'Wallet init QA record',
             content: `Intent ${input.intent}: use wallet init only from a controlled backend operator flow. Keep API keys and wallet secrets in server-side secret storage.`,
-            url: 'https://docs.clinkbill.com/api-reference/clink_cli',
+            url: 'https://docs.example.com/api-reference/support_cli',
             source: 'fixture-company-qa'
           }
         ];
@@ -247,7 +245,7 @@ test('runtime bundle accepts knowledge battery swap behind the same local model 
           tool_results: [],
           response_strategy: context.grounding.response_strategy,
           source: 'runtime:model:fixture',
-          knowledge_base: 'ClinkBill'
+          knowledge_base: 'Customer Support'
         };
       }
     }
@@ -262,9 +260,9 @@ test('runtime bundle accepts knowledge battery swap behind the same local model 
   const manifest = runtime.describe();
   const orchestrator = createOrchestrator(config, runtime);
   const answer = await orchestrator.askAssistant({
-    message: 'Clink CLI wallet init 怎么用？',
+    message: 'provider-cli wallet init 怎么用？',
     page_context: {
-      title: 'Clink CLI',
+      title: 'provider-cli',
       product_area: 'Developers',
       visible_text: 'wallet init'
     }
@@ -293,7 +291,7 @@ test('default knowledge battery can include an additional QA knowledge source fr
         module: 'billing',
         intent: 'docs_qa',
         question_variants: ['external knowledge base shipping policy'],
-        answer_template: 'External knowledge source says shipping policy questions must be routed to the merchant operations queue.',
+        answer_template: 'External knowledge source says shipping policy questions must be routed to the account operations queue.',
         citations: [
           {
             id: 'extra_shipping_policy',
@@ -383,24 +381,23 @@ test('production runtime does not expose local billing fixtures as account data'
     AGENT_ENGINE: 'local'
   }));
 
-  const billing = await runtime.tools.loadBillingContext({
+  const billing = await runtime.tools.loadBusinessContext({
     user: {
       email: 'customer@example.com'
     },
     authContext: {
-      tenant_id: 'tnt_clinkpay',
-      merchant_id: 'mch_demo',
-      person_id: 'person_ops',
+      tenant_id: 'tenant_example',
+      account_id: 'acct_demo',
+      user_id: 'user_ops',
       scoped: true
     }
   });
 
-  assert.equal(runtime.tools.name, 'general-support-tools');
-  assert.equal(runtime.tools.capabilities.includes('no-account-data'), true);
-  assert.equal(billing.source, 'account-data-not-connected');
-  assert.equal(billing.customer.id, null);
-  assert.deepEqual(billing.transactions, []);
-  assert.deepEqual(billing.invoices, []);
+  assert.equal(runtime.tools.name, 'optional-business-context-tools');
+  assert.equal(runtime.tools.capabilities.includes('optional-host-data'), true);
+  assert.equal(billing.source, 'not-connected');
+  assert.equal(billing.account, null);
+  assert.deepEqual(billing.records, []);
   assert.doesNotMatch(JSON.stringify(billing), /fixture_001|29|Pro Monthly/);
 });
 
@@ -432,7 +429,7 @@ test('orchestrator accepts a custom runtime without importing Node internals int
       }
     },
     tools: {
-      async loadBillingContext() {
+      async loadBusinessContext() {
         return {
           source: 'custom-tools',
           customer: { verified: false },
@@ -441,7 +438,7 @@ test('orchestrator accepts a custom runtime without importing Node internals int
           subscriptions: []
         };
       },
-      async validateClinkSupportInput() {
+      async validateSupportInput() {
         return [];
       }
     },
@@ -534,7 +531,7 @@ test('openai-compatible runtime returns one controlled degraded answer when api 
   assert.equal(llmResult.reason, 'missing_api_key');
   assert.equal(gatewayResult.status, 'ok');
   assert.match(answer.reply, /暂时无法生成可靠回答/);
-  assert.doesNotMatch(answer.reply, /X-Clink-Timestamp|X-Clink-Signature|CLINK_WEBHOOK_SIGNING_KEY/);
+  assert.doesNotMatch(answer.reply, /x-webhook-Timestamp|x-webhook-Signature|support_WEBHOOK_SIGNING_KEY/);
 });
 
 test('openai-compatible runtime accepts a privately injected model base URL', () => {
@@ -624,15 +621,15 @@ test('openai-compatible runtime calls responses endpoint and returns model answe
     const answer = await orchestrator.askAssistant({
       request_id: 'req_remote_test',
       auth_context: {
-        tenant_id: 'tnt_clinkpay',
-        merchant_id: 'mch_demo',
-        person_id: 'person_ops',
+        tenant_id: 'tenant_example',
+        account_id: 'acct_demo',
+        user_id: 'user_ops',
         scoped: true,
         source: 'test-token-binding'
       },
       message: `Webhook 验签失败怎么办？请联系 customer@example.com，密钥是 sk_live_prompt_message_secret。${'x'.repeat(5_000)}`,
       page_context: {
-        url: 'https://merchant.example.com/webhooks?token=sk_test_prompt_url_secret',
+        url: 'https://account.example.com/webhooks?token=sk_test_prompt_url_secret',
         title: 'Developers / Webhooks',
         product_area: 'Developers',
         visible_text: 'Webhook 401 SIGNATURE_INVALID Bearer abc.def api_key=sk_live_prompt_secret'
@@ -664,18 +661,20 @@ test('openai-compatible runtime calls responses endpoint and returns model answe
     assert.equal(providerInput.model_battery_contract.shared_builders.instructions, 'buildProviderInstructions');
     assert.equal(providerInput.model_battery_contract.shared_builders.input, 'buildProviderInput');
     assert.equal(providerInput.model_battery_contract.model_is_not_authority_for.includes('identity_scope'), true);
-    assert.equal(providerInput.model_battery_contract.backend_guards.includes('merchant_visible_answer_polishing'), true);
+    assert.equal(providerInput.model_battery_contract.backend_guards.includes('customer_visible_answer_polishing'), true);
     assert.equal(providerInput.conversation_context.session_id, 'sess_provider_context');
     assert.equal(providerInput.conversation_context.last_intent, 'webhook_signature');
     assert.equal(providerInput.conversation_context.unresolved_issue, 'Webhook 验签失败 server_secret_[redacted]');
-    assert.equal(providerInput.user_question.length <= 4_000, true);
+    assert.equal(providerInput.user_question.length <= 20_000, true);
+    assert.equal(providerInput.user_question.length > 4_000, true);
+    assert.equal(providerInput.user_question.endsWith('x'.repeat(100)), true);
     assert.match(providerInput.user_question, /\[redacted email\]/);
     assert.match(providerInput.user_question, /sk_live_\[redacted\]/);
     assert.match(providerInput.page_context.url, /token=\[redacted\]/);
     assert.match(providerInput.page_context.visible_text, /Bearer \[redacted\]/);
     assert.match(providerInput.page_context.visible_text, /api_key=\[redacted\]/);
     assert.equal(providerInput.runtime_assignment_hint.schema_version, 'assistant.assignment_hint.v1');
-    assert.equal(providerInput.runtime_assignment_hint.route, 'support_triage');
+    assert.equal(providerInput.runtime_assignment_hint.route, 'general_support');
     assert.equal(providerInput.runtime_assignment_hint.response_boundary.includes('No queue, ticket, or human session is created'), true);
     assert.equal('owner_queue' in providerInput.runtime_assignment_hint, false);
     assert.equal('handoff_recommended' in providerInput.runtime_assignment_hint, false);
@@ -688,24 +687,24 @@ test('openai-compatible runtime calls responses endpoint and returns model answe
     assert.equal(providerInput.context_guarantee.forbidden_context_fields.includes('api_keys'), true);
     assert.equal(providerInput.context_guarantee.model_must_use_citation_ids_only, false);
     assert.equal(providerInput.knowledge.every((item) => (
-      item.citation_allowed === Boolean(item.url)
+      !item.citation_allowed || Boolean(item.url)
     )), true);
-    assert.equal(providerInput.context_guarantee.identity_boundary.scope_granularity, 'tenant_merchant_person');
+    assert.equal(providerInput.context_guarantee.identity_boundary.scope_granularity, 'tenant_account_user');
     assert.equal(providerInput.context_guarantee.identity_boundary.tenant_id_present, true);
-    assert.equal(providerInput.context_guarantee.identity_boundary.merchant_id_present, true);
-    assert.equal(providerInput.context_guarantee.identity_boundary.person_id_present, true);
+    assert.equal(providerInput.context_guarantee.identity_boundary.account_id_present, true);
+    assert.equal(providerInput.context_guarantee.identity_boundary.user_id_present, true);
     assert.equal(providerInput.context_guarantee.identity_boundary.authorization_layer, 'backend_only');
     assert.equal(providerInput.context_guarantee.backend_owned_fields.includes('assistant.assignment.v1'), true);
-    assert.equal(providerInput.context_guarantee.backend_owned_fields.includes('assistant.identity_scope.v1'), true);
-    assert.equal(providerInput.support_policy.recommend_company_support, false);
+    assert.equal(providerInput.context_guarantee.backend_owned_fields.includes('assistant.identity_scope.v2'), true);
+    assert.equal(providerInput.support_policy.recommend_support_team, false);
     assert.equal(providerInput.support_policy.priority, null);
     assert.equal(providerInput.support_policy.type, 'not_required');
     assert.equal('handoff_policy' in providerInput, false);
     assert.equal('owner_queue' in providerInput.context_guarantee.assignment, false);
     assert.equal('handoff_recommended' in providerInput.context_guarantee.assignment, false);
-    assert.equal(providerInput.knowledge_sources.active_package_sources.includes('knowledge/clink-official-docs.json'), true);
+    assert.equal(providerInput.knowledge_sources.active_sources.length > 0, true);
     assert.doesNotMatch(JSON.stringify(calls[0].body.input), /test-key-never-log-or-export/);
-    assert.doesNotMatch(JSON.stringify(calls[0].body.input), /person_ops|mch_demo|tnt_clinkpay/);
+    assert.doesNotMatch(JSON.stringify(calls[0].body.input), /user_ops|acct_demo|tenant_example/);
     assert.doesNotMatch(JSON.stringify({
       user_question: providerInput.user_question,
       page_context: providerInput.page_context,
@@ -902,8 +901,8 @@ test('openai-compatible runtime does not retry alternate request bodies after pr
     assert.equal(calls[0].body.input[0].role, 'system');
     assert.equal(calls[0].body.input[1].role, 'user');
     const providerInput = JSON.parse(calls[0].body.input[1].content[0].text);
-    assert.equal(providerInput.runtime_assignment_hint.route, 'support_triage');
-    assert.equal(providerInput.knowledge_sources.active_package_sources.includes('knowledge/clink-integ-skills.json'), true);
+    assert.equal(providerInput.runtime_assignment_hint.route, 'general_support');
+    assert.equal(Array.isArray(providerInput.knowledge_sources.active_sources), true);
     assert.equal(calls[0].body.max_output_tokens, 456);
     assert.doesNotMatch(JSON.stringify(calls[0].body), /test-key-never-log-or-export/);
     assert.match(answer.source, /\+degraded$/);
@@ -997,7 +996,7 @@ test('anthropic-compatible runtime calls local proxy messages endpoint and retur
     assert.equal(anthropicInput.context_guarantee.allowed_context_fields.includes('page_context.safe_metadata'), true);
     assert.equal(anthropicInput.context_guarantee.forbidden_context_fields.includes('raw_webhook_bodies'), true);
     assert.equal(anthropicInput.context_guarantee.model_must_not_change_assignment, true);
-    assert.equal(anthropicInput.knowledge_sources.clink_docs_discovery.includes('/llms-full.txt'), true);
+    assert.equal(Array.isArray(anthropicInput.knowledge_sources.active_sources), true);
     assert.doesNotMatch(JSON.stringify(calls[0].body), /local-proxy/);
     assert.equal(manifest.contract.model_provider, 'anthropic-compatible');
     assert.equal(manifest.contract.live_external_systems, true);
@@ -1033,7 +1032,7 @@ test('anthropic-compatible runtime uses remote model for low-risk no-knowledge q
             {
               type: 'text',
               text: JSON.stringify({
-                reply: '你好，我是 ClinkBill Assistant，可以帮你看当前页面下一步。',
+                reply: '你好，我是 Customer Support Assistant，可以帮你看当前页面下一步。',
                 confidence: 0.86,
                 needs_handoff: false,
                 citation_ids: [],
@@ -1103,7 +1102,7 @@ test('anthropic-compatible runtime uses remote model for low-risk no-knowledge q
     assert.equal(answer.source, 'runtime:model:anthropic-compatible');
     assert.equal(answer.needs_handoff, false);
     assert.equal(answer.citations.length, 0);
-    assert.match(answer.reply, /ClinkBill Assistant/);
+    assert.match(answer.reply, /Customer Support Assistant/);
     assert.equal(answer.tool_results.find(result => result.tool === 'llm.anthropicCompatible').fallback, false);
   } finally {
     globalThis.fetch = originalFetch;

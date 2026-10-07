@@ -9,8 +9,8 @@ import {
 
 const config = {
   assistant: {
-    product: 'ClinkBill',
-    knowledgeBase: 'ClinkBill',
+    product: 'Customer Support',
+    knowledgeBase: 'Customer Support',
     confidenceThreshold: 0.68
   }
 };
@@ -39,11 +39,11 @@ test('orchestrator advances one RunContext with one conversation, knowledge, and
       }
     },
     tools: {
-      async loadBillingContext() {
+      async loadBusinessContext() {
         counts.billing += 1;
         return groundingBilling();
       },
-      async validateClinkSupportInput() {
+      async validateSupportInput() {
         counts.validation += 1;
         return [];
       }
@@ -215,7 +215,7 @@ test('human and production-risk requests use the shared model path with backend 
       }
     },
     {
-      message: 'ClinkBill 的管理员',
+      message: 'Customer Support 的管理员',
       intent: 'human_request',
       handoff: {
         recommended: true,
@@ -379,7 +379,7 @@ test('page-context questions and recommended card questions stay answerable with
   });
   const orchestrator = createOrchestrator(config, runtime);
   const pageContext = {
-    title: 'Developers - Clink',
+    title: 'Developers - support',
     product_area: 'Developers',
     visible_section: 'Webhooks',
     visible_text: 'API Keys Webhooks Developer Documentation'
@@ -413,13 +413,13 @@ test('page-context questions and recommended card questions stay answerable with
   })), [
     {
       message: '这个页面里的 Webhooks 是做什么的？',
-      title: 'Developers - Clink',
+      title: 'Developers - support',
       visible_section: 'Webhooks',
       intent: 'general_support'
     },
     {
       message: 'Webhook 验签失败怎么办？',
-      title: 'Developers - Clink',
+      title: 'Developers - support',
       visible_section: 'Webhooks',
       intent: 'general_support'
     }
@@ -512,11 +512,11 @@ function query(requestId = 'req-run-flow') {
       conversation_id: `conversation-${requestId}`
     },
     identity_scope: {
-      schema_version: 'assistant.identity_scope.v1',
+      schema_version: 'assistant.identity_scope.v2',
       scoped: true,
       tenant_id: 'tenant-1',
-      merchant_id: 'merchant-1',
-      person_id: 'person-1'
+      account_id: 'account-1',
+      user_id: 'user-1'
     },
     page_context: {
       title: 'Developers',
@@ -538,10 +538,10 @@ function explicitPorts(overrides = {}) {
       }
     },
     tools: overrides.tools || {
-      async loadBillingContext() {
+      async loadBusinessContext() {
         return groundingBilling();
       },
-      async validateClinkSupportInput() {
+      async validateSupportInput() {
         return [];
       }
     },
@@ -559,8 +559,8 @@ function groundingKnowledge() {
       id: 'webhook-registration',
       title: 'Webhook registration',
       content: 'Create a webhook endpoint.',
-      source: 'official_clink_docs',
-      url: 'https://docs.clinkbill.com/developers/webhooks'
+      source: 'product_documentation',
+      url: 'https://docs.example.com/developers/webhooks'
     }];
 }
 
@@ -587,6 +587,6 @@ function modelAnswer() {
       answer_mode: 'open_answer'
     },
     source: 'runtime:model:test',
-    knowledge_base: 'ClinkBill'
+    knowledge_base: 'Customer Support'
   };
 }

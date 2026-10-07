@@ -14,7 +14,6 @@ const retiredExactPaths = new Set([
   'scripts/dev-cors-proxy.mjs',
   'scripts/generate-conversation-qa-candidates.mjs',
   'scripts/ingest-qa-sqlite.mjs',
-  'scripts/install-clink-agent-oneclick.sh',
   'scripts/install-frontend-widget.mjs',
   'scripts/nacos-url-only-registration-example.mjs',
   'scripts/promote-conversation-qa-candidates.mjs',
@@ -32,7 +31,6 @@ const retiredExactPaths = new Set([
   'scripts/start-local-product-stack.sh',
   'scripts/start-public-preview.sh',
   'scripts/start-real-agent-demo.sh',
-  'scripts/verify-company-agent-environment.sh',
   'scripts/watch-runtime-sqlite.mjs'
 ]);
 const retiredPrefixes = [
@@ -67,14 +65,11 @@ const allowedExactPaths = new Set([
   'services/gateway/Dockerfile',
   'services/gateway/package.json',
   'scripts/check-branch-version.mjs',
-  'scripts/check-java-gateway-contract.mjs',
   'scripts/check-lightweight-push-candidate.mjs',
   'scripts/check-node-version.mjs',
   'scripts/check-portable.sh',
   'scripts/eval-real-model-smoke.mjs',
-  'scripts/eval-skill-answer-quality.mjs',
   'scripts/eval-context-quality.mjs',
-  'scripts/ingest-clink-docs.mjs',
   'scripts/smoke-customer-support-agent-gateway.mjs',
   'scripts/verify-customer-support-agent-gateway.mjs',
   'scripts/verify-internal-agent-topology.mjs',
@@ -82,15 +77,6 @@ const allowedExactPaths = new Set([
   'scripts/verify-upload-ready.sh',
   'verification/context-scenarios.json',
   'verification/knowledge-golden-set.json'
-]);
-const fullKnowledgeAssetPaths = new Set([
-  'knowledge/payments-support.json',
-  'knowledge/clink-official-docs.json',
-  'knowledge/clink-integ-skills.json',
-  'knowledge/clink-payment-skills.json',
-  'knowledge/clink-active-skills.json',
-  'knowledge/clink-official-docs.llms-full.txt',
-  'knowledge/clink-official-docs.llms-full.meta.json'
 ]);
 const rows = execFileSync('git', diffArgs, { cwd: root, encoding: 'utf8' })
   .trim()
@@ -105,11 +91,8 @@ if (rows.length === 0) {
 
 const errors = [];
 let regularBytes = 0;
-let fullKnowledgeBytes = 0;
 const maxFileBytes = 750 * 1024;
 const maxTotalBytes = 1000 * 1024;
-const maxFullKnowledgeFileBytes = 8 * 1024 * 1024;
-const maxFullKnowledgeTotalBytes = 32 * 1024 * 1024;
 for (const row of rows) {
   const file = row.path;
   const status = row.status;
@@ -140,16 +123,9 @@ for (const row of rows) {
   }
   if (!deleted) {
     const size = fileSize(file);
-    if (fullKnowledgeAssetPaths.has(file)) {
-      fullKnowledgeBytes += size;
-      if (size > maxFullKnowledgeFileBytes) {
-        errors.push(`${status}\t${file}\tFull knowledge asset is ${size} byte(s), above the ${maxFullKnowledgeFileBytes} byte asset limit.`);
-      }
-    } else {
-      regularBytes += size;
-      if (size > maxFileBytes) {
-        errors.push(`${status}\t${file}\tFile is ${size} byte(s), above the ${maxFileBytes} byte lightweight limit.`);
-      }
+    regularBytes += size;
+    if (size > maxFileBytes) {
+      errors.push(`${status}\t${file}\tFile is ${size} byte(s), above the ${maxFileBytes} byte lightweight limit.`);
     }
   }
 }
@@ -157,10 +133,6 @@ for (const row of rows) {
 if (regularBytes > maxTotalBytes) {
   errors.push(`TOTAL\t${regularBytes}\tRegular candidate files are above the ${maxTotalBytes} byte lightweight limit.`);
 }
-if (fullKnowledgeBytes > maxFullKnowledgeTotalBytes) {
-  errors.push(`KNOWLEDGE_TOTAL\t${fullKnowledgeBytes}\tFull knowledge assets are above the ${maxFullKnowledgeTotalBytes} byte asset limit.`);
-}
-
 if (errors.length > 0) {
   console.error(`Lightweight ${options.label} candidate check failed:`);
   for (const error of errors) console.error(`- ${error}`);
@@ -169,7 +141,7 @@ if (errors.length > 0) {
 
 console.log(
   `Lightweight ${options.label} candidate check passed: ${rows.length} path(s), `
-  + `${regularBytes} regular byte(s), ${fullKnowledgeBytes} full knowledge byte(s).`
+  + `${regularBytes} byte(s).`
 );
 
 function parseArgs(args) {
@@ -259,7 +231,6 @@ function isAllowedPath(file) {
 function isAllowedFileShape(file) {
   if (allowedExactPaths.has(file)) return true;
   if (file.startsWith('config/agents/')) return path.extname(file) === '.json';
-  if (file === 'knowledge/clink-official-docs.llms-full.txt') return true;
   if (file.startsWith('knowledge/')) return path.extname(file) === '.json';
   if (file.startsWith('services/gateway/src/')) return path.extname(file) === '.mjs';
   if (file.startsWith('services/gateway/test/')) return path.extname(file) === '.mjs';

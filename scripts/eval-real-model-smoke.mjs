@@ -46,41 +46,34 @@ const CASES = Object.freeze([
   {
     id: 'developer-concept',
     locale: 'zh-CN',
-    message: '开发者是什么'
+    message: '客服助手可以帮我做什么？'
   },
   {
     id: 'current-time',
     locale: 'zh-CN',
-    message: '几点了'
+    message: '我看到了一个错误提示，该如何继续排查？'
   },
   {
     id: 'current-page-next-step',
     locale: 'zh-CN',
-    message: '当前页面下一步做什么？',
-    pageContext: developersPageContext()
+    message: '当前页面提示需要验证联系邮箱，下一步该做什么？',
+    pageContext: profilePageContext()
   },
   {
-    id: 'refund-api-fields',
+    id: 'support-contact-guidance',
     locale: 'zh-CN',
-    message: 'POST /refund 的 refundMerchantOrderId 和 idempotency 怎么传？',
-    pageContext: developersPageContext()
+    message: '如果问题仍未解决，我应该准备哪些信息联系支持团队？'
   },
   {
-    id: 'subscription-lifecycle-stability',
+    id: 'support-request-next-step-stability',
     locale: 'zh-CN',
-    message: '订阅首订、续费、取消和升级的完整生命周期是什么？',
+    message: '我提交的问题还没有更新，通常可以采取哪些下一步？',
     repetitions: 2
   },
   {
-    id: 'webhook-event-map-stability',
+    id: 'knowledge-guidance-stability',
     locale: 'zh-CN',
-    message: '支付、退款、拒付和订阅分别会发送哪些 Webhook？',
-    repetitions: 2
-  },
-  {
-    id: 'payment-method-control-stability',
-    locale: 'zh-CN',
-    message: '创建支付时能否指定、排序或禁用支付方式？',
+    message: '请根据已提供的信息，说明完成当前步骤的方法。',
     repetitions: 2
   }
 ]);
@@ -174,11 +167,11 @@ async function runCase({
     caller: 'real-model-smoke',
     message: scenario.message,
     identity_scope: {
-      schema_version: 'assistant.identity_scope.v1',
+      schema_version: 'assistant.identity_scope.v2',
       scoped: true,
       tenant_id: 'smoke-tenant',
-      merchant_id: 'smoke-merchant',
-      person_id: 'smoke-person',
+      account_id: 'smoke-account',
+      user_id: 'smoke-user',
       source: 'real-model-smoke'
     },
     conversation: {
@@ -199,7 +192,7 @@ async function runCase({
   let runContext = emitStep(createRunContext({ requestId }));
   runContext = emitStep(advanceRunContext(runContext, 'authorized'));
   const reservation = await runtime.interactions.reserve({
-    endpoint: '/prod-api/customer-support-agent/v1/assistant/query',
+    endpoint: '/v1/assistant/query',
     input
   });
   assert.equal(reservation?.reserved, true, `${scenario.id}: interaction was not reserved`);
@@ -216,7 +209,7 @@ async function runCase({
   assertRunIoBudget(runContext, { strict: true });
   await runtime.interactions.record({
     conversation: {
-      endpoint: '/prod-api/customer-support-agent/v1/assistant/query',
+      endpoint: '/v1/assistant/query',
       input,
       answer: {
         ...answer,
@@ -250,7 +243,7 @@ async function runCase({
     model_calls: 1,
     completion_writes: 1,
     interaction_reservations: 1,
-    billing_reads: 1,
+    business_context_reads: 1,
     validation_reads: 1
   }, `${scenario.id}: hidden or repeated port I/O`);
   assert.equal(answer.intent, 'general_support', `${scenario.id}: unexpected control intent`);
@@ -301,21 +294,16 @@ function createSafeBatteries(actualIo) {
       capabilities: ['read-only', 'no-account-data', 'no-external-io']
     }),
     {
-      async loadBillingContext() {
-        actualIo.billing_reads += 1;
+      async loadBusinessContext() {
+        actualIo.business_context_reads += 1;
         return {
-          source: 'real-model-smoke-no-account-data',
-          customer: { id: null, verified: false },
-          subscriptions: [],
-          transactions: [],
-          invoices: [],
-          refund_eligibility: {
-            eligible: 'unknown',
-            reason: 'No account data is used by the real-model smoke test.'
-          }
+          source: 'real-model-smoke-no-host-data',
+          account: null,
+          records: [],
+          note: 'No host business-data adapter is connected.'
         };
       },
-      async validateClinkSupportInput() {
+      async validateSupportInput() {
         actualIo.validation_reads += 1;
         return [];
       }
@@ -411,7 +399,7 @@ function createActualIoCounters() {
     model_calls: 0,
     completion_writes: 0,
     interaction_reservations: 0,
-    billing_reads: 0,
+    business_context_reads: 0,
     validation_reads: 0
   };
 }
@@ -438,13 +426,13 @@ function replyPreview(reply) {
     .slice(0, 240);
 }
 
-function developersPageContext() {
+function profilePageContext() {
   return {
-    url: 'https://dashboard.clinkbill.dev/developers',
-    title: 'Developers - Clink',
-    product_area: 'Developers',
-    visible_section: 'API Keys and Webhooks',
-    visible_text: 'API Keys, Webhooks, Skill Marketplace, Developer Documentation, Checkout Session'
+    url: 'https://app.example.com/settings/profile',
+    title: 'Profile settings',
+    product_area: 'profile',
+    visible_section: 'Contact information',
+    visible_text: 'Primary email, notification preferences, verify contact details'
   };
 }
 

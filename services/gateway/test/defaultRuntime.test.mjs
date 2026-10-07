@@ -81,10 +81,10 @@ test('default model port returns one generic degraded answer without business te
   assert.match(answer.source, /\+degraded$/);
   assert.match(answer.reply, /暂时无法生成可靠回答/);
   assert.equal(answer.tool_results.filter(item => item.tool === 'llm.openaiCompatible').length, 1);
-  assert.doesNotMatch(answer.reply, /先按三步排查|refundMerchantOrderId|Incoming 表示/);
+  assert.doesNotMatch(answer.reply, /先按三步排查|refundRequestId|Incoming 表示/);
 });
 
-test('default context cards preserve concrete questions under general support control intent', async () => {
+test('default context cards offer a product-neutral page question', async () => {
   const runtime = createDefaultRuntime(config);
   const result = await runtime.contextCards.select({
     page_context: {
@@ -95,8 +95,8 @@ test('default context cards preserve concrete questions under general support co
     }
   });
 
-  assert.equal(result.cards[0].id, 'webhook-signature');
+  assert.equal(result.cards[0].id, 'explain-current-page');
   assert.equal(result.cards[0].intent, 'general_support');
-  assert.equal(result.cards[0].question, 'Webhook 验签失败怎么办？');
+  assert.equal(result.cards[0].question, '这个页面展示了什么？有哪些需要注意的？');
   assert.equal(result.cards[0].action.question, result.cards[0].question);
 });

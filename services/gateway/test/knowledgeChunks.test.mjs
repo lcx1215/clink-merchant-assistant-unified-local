@@ -9,14 +9,14 @@ test('content dedupe preserves identical content across visibility scopes', () =
   const privateScope = {
     scoped: true,
     tenant_id: 'tenant-a',
-    merchant_id: 'merchant-a',
-    person_id: 'person-a'
+    account_id: 'account-a',
+    user_id: 'user-a'
   };
   const otherPrivateScope = {
     scoped: true,
     tenant_id: 'tenant-b',
-    merchant_id: 'merchant-b',
-    person_id: 'person-b'
+    account_id: 'account-b',
+    user_id: 'user-b'
   };
   const content = 'Shared settlement guidance.';
   const bundle = normalizeKnowledgeBundle({

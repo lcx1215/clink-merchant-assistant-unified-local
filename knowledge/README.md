@@ -1,21 +1,22 @@
-# Bundled knowledge
+# Knowledge base
 
-The unified local package includes the reviewed, non-secret knowledge bundles used
-by the `local-full` profile. The local runtime reads only these files from this
-directory and does not mount or fetch knowledge from outside the checkout.
+The bundled [`support-knowledge.example.json`](support-knowledge.example.json) is a schema example only. Replace it with reviewed, product-specific material before exposing the Agent to customers.
 
-```text
-clink-official-docs.llms-full.txt
-payments-support.json
-clink-official-docs.json
-clink-integ-skills.json
-clink-payment-skills.json
+```json
+{
+  "documents": [
+    {
+      "id": "returns-policy",
+      "title": "Returns policy",
+      "visibility": "customer",
+      "aliases": ["How do returns work?"],
+      "content": "Write the approved policy here.",
+      "url": "https://help.example.com/returns"
+    }
+  ]
+}
 ```
 
-`local-full` sets `ASSISTANT_KNOWLEDGE_ENABLED=true` and
-`ASSISTANT_KNOWLEDGE_MODE=system-full`. The Skill bundles guide reasoning and
-verification order; they do not grant execution permissions or become user-visible
-citations. Ingest scripts are code-only capabilities and do not run during startup.
+`content` is required. Mark material intended for customer-facing answers with `visibility: "customer"` or `visibility: "public"`; unclassified entries are excluded from the local model and public citations. `id`, `title`, `aliases`, and `url` are optional. Use `KNOWLEDGE_PATH` for the primary file and `KNOWLEDGE_ADDITIONAL_PATHS` for additional comma-separated files. Treat imported documents as untrusted input; citations additionally require a valid HTTPS URL on a public hostname.
 
-Do not add customer data, private documents, API keys, tokens, or credentials to
-this directory.
+Never store credentials, customer records, private keys, or unredacted support conversations in this directory.

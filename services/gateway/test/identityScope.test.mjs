@@ -8,11 +8,11 @@ import {
   normalizeIdentityScope
 } from '../src/security/identityScope.mjs';
 
-test('normalizes identity scope as a backend-owned tenant merchant person contract', () => {
+test('normalizes identity scope as a backend-owned tenant account user contract', () => {
   const scope = normalizeIdentityScope({
-    tenantId: 'tnt_clinkpay',
-    merchantId: 'mch_demo',
-    personId: 'person_ops',
+    tenantId: 'tenant_example',
+    accountId: 'acct_demo',
+    userId: 'user_ops',
     scoped: true,
     source: 'token_scope_binding',
     roles: ['admin'],
@@ -20,10 +20,10 @@ test('normalizes identity scope as a backend-owned tenant merchant person contra
   });
 
   assert.deepEqual(scope, {
-    schema_version: 'assistant.identity_scope.v1',
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+    schema_version: 'assistant.identity_scope.v2',
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true,
     source: 'token_scope_binding',
     roles: ['admin'],
@@ -35,8 +35,8 @@ test('rejects overlong identity ids instead of truncating them into colliding sc
   const sharedPrefix = 't'.repeat(120);
   const first = {
     tenant_id: `${sharedPrefix}a`,
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   };
   const second = {
@@ -54,115 +54,134 @@ test('rejects overlong identity ids instead of truncating them into colliding sc
   }).tenant_id, sharedPrefix);
 });
 
-test('requires exact merchant and person match for person-scoped records', () => {
+test('requires exact account and user match for user-scoped records', () => {
   const recordScope = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
-  const samePerson = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+  const sameUser = normalizeIdentityScope({
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
-  const otherPerson = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_finance',
+  const otherUser = normalizeIdentityScope({
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_finance',
     scoped: true
   });
   const tenantOnly = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
+    tenant_id: 'tenant_example',
     scoped: true
   });
 
-  assert.equal(canReadIdentityScopedRecord(recordScope, samePerson), true);
-  assert.equal(canReadIdentityScopedRecord(recordScope, otherPerson), false);
+  assert.equal(canReadIdentityScopedRecord(recordScope, sameUser), true);
+  assert.equal(canReadIdentityScopedRecord(recordScope, otherUser), false);
   assert.equal(canReadIdentityScopedRecord(recordScope, tenantOnly), false);
 });
 
-test('allows full identities to read legacy tenant-only records without weakening person-scoped records', () => {
+test('allows full identities to read legacy tenant-only records without weakening user-scoped records', () => {
   const legacyTenantRecord = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
+    tenant_id: 'tenant_example',
     scoped: true
   });
-  const personScope = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+  const userScope = normalizeIdentityScope({
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
   const otherTenant = normalizeIdentityScope({
     tenant_id: 'tnt_other',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
 
-  assert.equal(canReadIdentityScopedRecord(legacyTenantRecord, personScope), true);
+  assert.equal(canReadIdentityScopedRecord(legacyTenantRecord, userScope), true);
   assert.equal(canReadIdentityScopedRecord(legacyTenantRecord, otherTenant), false);
-  assert.equal(canReadIdentityScopedRecord({}, personScope), true);
+  assert.equal(canReadIdentityScopedRecord({}, userScope), true);
 });
 
-test('exact runtime reads require a complete tenant merchant person match', () => {
-  const personScope = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+test('fails closed for partial or malformed declared identity scopes', () => {
+  const requester = {
+    tenant_id: 'tenant-a',
+    account_id: 'account-a',
+    user_id: 'user-a',
+    scoped: true
+  };
+
+  for (const malformed of [
+    { tenant_id: 'tenant-a' },
+    { scoped: true },
+    { scope: 'tenant' },
+    []
+  ]) {
+    assert.equal(canReadIdentityScopedRecord(malformed, requester), false);
+  }
+  assert.equal(canReadIdentityScopedRecord({}, requester), true);
+});
+
+test('exact runtime reads require a complete tenant account user match', () => {
+  const userScope = normalizeIdentityScope({
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
-  const samePerson = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+  const sameUser = normalizeIdentityScope({
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
   const legacyTenantRecord = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
+    tenant_id: 'tenant_example',
     scoped: true
   });
-  const legacyMerchantRecord = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
+  const legacyAccountRecord = normalizeIdentityScope({
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
     scoped: true
   });
-  const otherPerson = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_finance',
+  const otherUser = normalizeIdentityScope({
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_finance',
     scoped: true
   });
 
-  assert.equal(canReadExactRuntimeScopedRecord(samePerson, personScope), true);
-  assert.equal(canReadExactRuntimeScopedRecord(legacyTenantRecord, personScope), false);
-  assert.equal(canReadExactRuntimeScopedRecord(legacyMerchantRecord, personScope), false);
-  assert.equal(canReadExactRuntimeScopedRecord(otherPerson, personScope), false);
+  assert.equal(canReadExactRuntimeScopedRecord(sameUser, userScope), true);
+  assert.equal(canReadExactRuntimeScopedRecord(legacyTenantRecord, userScope), false);
+  assert.equal(canReadExactRuntimeScopedRecord(legacyAccountRecord, userScope), false);
+  assert.equal(canReadExactRuntimeScopedRecord(otherUser, userScope), false);
 });
 
 test('fails closed for sensitive records without a scoped record identity', () => {
-  const personScope = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+  const userScope = normalizeIdentityScope({
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
   const otherTenant = normalizeIdentityScope({
     tenant_id: 'tnt_other',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
   const recordScope = normalizeIdentityScope({
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true
   });
 
-  assert.equal(canReadSensitiveScopedRecord({}, personScope), false);
+  assert.equal(canReadSensitiveScopedRecord({}, userScope), false);
   assert.equal(canReadSensitiveScopedRecord(recordScope, {}), false);
-  assert.equal(canReadSensitiveScopedRecord(recordScope, personScope), true);
+  assert.equal(canReadSensitiveScopedRecord(recordScope, userScope), true);
   assert.equal(canReadSensitiveScopedRecord(recordScope, otherTenant), false);
 });

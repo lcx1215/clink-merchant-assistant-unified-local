@@ -16,6 +16,7 @@ import {
   identityScopeFromInput
 } from '../security/identityScope.mjs';
 import { attachPortMethods, createPortDescriptor } from './ports.mjs';
+import { interactionEndpointDomain } from './interactionIdentity.mjs';
 import {
   createDynamoDbClient,
   createDynamoDbRuntimeReadiness,
@@ -27,7 +28,7 @@ import {
   scanAll
 } from './dynamodbClient.mjs';
 
-const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp)/i;
+const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key)/i;
 const INTERACTION_RESERVATION_LEASE_SECONDS = 300;
 
 export function createDynamoDbRuntimeStorePorts(config = {}) {
@@ -916,8 +917,8 @@ function runItem(run, idempotencyIndexKey) {
     idempotency_key: s(run.idempotency_key || ''),
     idempotency_index_key: s(idempotencyIndexKey || ''),
     tenant_id: s(scope.tenant_id || ''),
-    merchant_id: s(scope.merchant_id || ''),
-    person_id: s(scope.person_id || ''),
+    account_id: s(scope.account_id || ''),
+    user_id: s(scope.user_id || ''),
     scoped: n(scope.scoped ? 1 : 0),
     run_json: json(run)
   };
@@ -1050,7 +1051,7 @@ function interactionRequestHash({
   input = {}
 } = {}) {
   return hashText(JSON.stringify(stableInteractionValue({
-    endpoint: sanitizeRuntimeString(endpoint, 120),
+    endpoint: interactionEndpointDomain(sanitizeRuntimeString(endpoint, 120)),
     input
   })));
 }
@@ -1082,8 +1083,8 @@ function eventItem(event) {
     session_id: s(event.session_id || ''),
     event_type: s(event.event_type || ''),
     tenant_id: s(scope.tenant_id || ''),
-    merchant_id: s(scope.merchant_id || ''),
-    person_id: s(scope.person_id || ''),
+    account_id: s(scope.account_id || ''),
+    user_id: s(scope.user_id || ''),
     scoped: n(scope.scoped ? 1 : 0),
     event_json: json(event)
   };
@@ -1102,8 +1103,8 @@ function eventScopeIndexItem(event) {
     session_id: s(event.session_id || ''),
     event_type: s(event.event_type || ''),
     tenant_id: s(scope.tenant_id || ''),
-    merchant_id: s(scope.merchant_id || ''),
-    person_id: s(scope.person_id || ''),
+    account_id: s(scope.account_id || ''),
+    user_id: s(scope.user_id || ''),
     scoped: n(1),
     event_json: json(event)
   };
@@ -1121,8 +1122,8 @@ function conversationItem(turn) {
     request_id: s(turn.request_id || ''),
     received_at: s(turn.received_at),
     tenant_id: s(scope.tenant_id || ''),
-    merchant_id: s(scope.merchant_id || ''),
-    person_id: s(scope.person_id || ''),
+    account_id: s(scope.account_id || ''),
+    user_id: s(scope.user_id || ''),
     scoped: n(scope.scoped ? 1 : 0),
     intent: s(turn.intent || ''),
     turn_json: json(turn)
@@ -1143,8 +1144,8 @@ function conversationScopeIndexItem(turn) {
     request_id: s(turn.request_id || ''),
     received_at: s(turn.received_at),
     tenant_id: s(scope.tenant_id || ''),
-    merchant_id: s(scope.merchant_id || ''),
-    person_id: s(scope.person_id || ''),
+    account_id: s(scope.account_id || ''),
+    user_id: s(scope.user_id || ''),
     scoped: n(1),
     intent: s(turn.intent || ''),
     turn_json: json(turn)
@@ -1213,8 +1214,8 @@ function normalizeConversationTurn(input = {}) {
     caller: sanitizeRuntimeString(rawInput.caller || '', 100),
     identity_scope: identityScope,
     page_context: sanitizePageContext(rawInput.page_context || rawInput.pageContext || {}),
-    question: redactSensitiveText(rawInput.message || rawInput.question || ''),
-    answer: redactSensitiveText(answer.reply || ''),
+    question: sanitizeRuntimeString(rawInput.message || rawInput.question || '', 4_000),
+    answer: sanitizeRuntimeString(answer.reply || '', 4_000),
     intent: sanitizeRuntimeString(answer.intent || '', 120),
     mode: sanitizeRuntimeString(answer.mode || 'answer', 80),
     fallback: Boolean(modelTool?.fallback),
@@ -1239,7 +1240,8 @@ function normalizeConversationTurn(input = {}) {
         : {}),
       source: sanitizeRuntimeString(item.source || '', 160),
       title: sanitizeRuntimeString(item.title || '', 200),
-      url: sanitizeRuntimeString(item.url || '', 500)
+      url: sanitizeRuntimeString(item.url || '', 500),
+      visibility: 'customer'
     }))
   };
 }
@@ -1408,15 +1410,7 @@ function collectEvidence(answer = {}) {
     ...(Array.isArray(answer.evidence) ? answer.evidence : []),
     ...(Array.isArray(answer.citations) ? answer.citations : []),
     ...(Array.isArray(answer.context_audit?.provenance?.knowledge) ? answer.context_audit.provenance.knowledge : [])
-  ].filter(item => item && typeof item === 'object');
-}
-
-function redactSensitiveText(value) {
-  return sanitizeRuntimeString(value, 4_000)
-    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]')
-    .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[redacted_api_key]')
-    .replace(/\b(pk|sk)(test|live|uat|prod)_[A-Za-z0-9_-]{12,}\b/gi, '[redacted_api_key]')
-    .replace(/\b(api[_-]?key|token|secret|password)\s*[:=]\s*['"]?[^'"\s,;]{8,}/gi, '$1=[redacted]');
+  ].filter(item => item && typeof item === 'object' && item.citation_allowed === true);
 }
 
 function summarizeText(value, maxLength) {
@@ -1436,8 +1430,8 @@ function scopeIndexKey(scopeValue = {}) {
   if (!scope.scoped || !scope.tenant_id) return '';
   return [
     `t=${scope.tenant_id}`,
-    scope.merchant_id ? `m=${scope.merchant_id}` : '',
-    scope.person_id ? `p=${scope.person_id}` : ''
+    scope.account_id ? `a=${scope.account_id}` : '',
+    scope.user_id ? `u=${scope.user_id}` : ''
   ].filter(Boolean).join('#');
 }
 
@@ -1445,14 +1439,14 @@ function scopeIndexKeysForRequester(scopeValue = {}, { exact = false } = {}) {
   const scope = identityScopeFromInput({ identity_scope: scopeValue });
   if (!scope.scoped || !scope.tenant_id) return [];
   if (exact) {
-    return scope.merchant_id && scope.person_id
-      ? [`t=${scope.tenant_id}#m=${scope.merchant_id}#p=${scope.person_id}`]
+    return scope.account_id && scope.user_id
+      ? [`t=${scope.tenant_id}#a=${scope.account_id}#u=${scope.user_id}`]
       : [];
   }
   const keys = [`t=${scope.tenant_id}`];
-  if (scope.merchant_id) keys.push(`t=${scope.tenant_id}#m=${scope.merchant_id}`);
-  if (scope.merchant_id && scope.person_id) {
-    keys.push(`t=${scope.tenant_id}#m=${scope.merchant_id}#p=${scope.person_id}`);
+  if (scope.account_id) keys.push(`t=${scope.tenant_id}#a=${scope.account_id}`);
+  if (scope.account_id && scope.user_id) {
+    keys.push(`t=${scope.tenant_id}#a=${scope.account_id}#u=${scope.user_id}`);
   }
   return [...new Set(keys)];
 }
@@ -1489,8 +1483,8 @@ function scopedIdempotencyKey(input = {}, idempotencyKey = '') {
     sanitizeRuntimeString(input.caller || '', 120),
     scope.scoped ? 'scoped' : 'unscoped',
     scope.tenant_id,
-    scope.merchant_id,
-    scope.person_id
+    scope.account_id,
+    scope.user_id
   ].join('|'));
 }
 
@@ -1507,11 +1501,11 @@ function interactionReceiptKey(conversation = {}, turn = {}) {
   const scope = identityScopeFromInput(rawInput);
   return hashText([
     replayKey,
-    sanitizeRuntimeString(conversation.endpoint || turn.endpoint || '', 120),
+    interactionEndpointDomain(sanitizeRuntimeString(conversation.endpoint || turn.endpoint || '', 120)),
     scope.scoped ? 'scoped' : 'unscoped',
     scope.tenant_id,
-    scope.merchant_id,
-    scope.person_id
+    scope.account_id,
+    scope.user_id
   ].join('|'));
 }
 

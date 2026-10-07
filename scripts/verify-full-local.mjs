@@ -6,24 +6,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const requiredFiles = [
   'services/gateway/src/server.mjs',
   'services/gateway/src/runtime/localRuntimeStore.mjs',
-  'services/gateway/src/security/localDemoAuth.mjs',
-  'integrations/dashboard/merchant-portal/package.json',
-  'integrations/dashboard/merchant-portal/apps/web-antd/src/api/assistant-support.ts',
-  'integrations/dashboard/merchant-portal/apps/web-antd/src/components/assistant-support/src/merchant-portal-host.ts',
-  'integrations/dashboard/merchant-portal/apps/web-antd/vite.config.mts',
-  'integrations/dashboard/merchant-portal/pnpm-lock.yaml',
-  'knowledge/payments-support.json',
-  'knowledge/clink-active-skills.json',
-  'knowledge/clink-integ-skills.json',
-  'knowledge/clink-official-docs.json',
-  'knowledge/clink-official-docs.llms-full.meta.json',
-  'knowledge/clink-official-docs.llms-full.txt',
-  'knowledge/clink-payment-skills.json',
+  'config/agents/customer-support.agent.json',
+  'integrations/web-widget/index.html',
+  'integrations/web-widget/support-agent-widget.js',
+  'integrations/web-widget/serve.mjs',
+  'knowledge/support-knowledge.example.json',
   'deploy/env/local-full.env',
   'production-manifest.json'
 ];
-
 const failures = [];
+const brandPattern = new RegExp('cl' + 'ink', 'iu');
+
 for (const relative of requiredFiles) {
   if (!fs.existsSync(path.join(root, relative))) failures.push(`missing:${relative}`);
 }
@@ -36,38 +29,50 @@ for (const relative of requiredFiles.filter(file => file.endsWith('.json'))) {
   }
 }
 
-const vite = read('integrations/dashboard/merchant-portal/apps/web-antd/vite.config.mts');
-assertIncludes(vite, "'/prod-api/customer-support-agent'", 'assistant_proxy_missing');
-assertIncludes(vite, "'http://127.0.0.1:19950'", 'assistant_loopback_proxy_missing');
-if (/['"]\/prod-api['"]\s*:/u.test(vite)) {
-  failures.push('general_prod_api_proxy_must_not_target_agent');
-}
-const manifest = JSON.parse(read('production-manifest.json'));
-assertIncludes(JSON.stringify(manifest.contains), 'integrations/dashboard/merchant-portal/', 'manifest_dashboard_missing');
-assertIncludes(JSON.stringify(manifest.contains), 'knowledge/', 'manifest_knowledge_missing');
 const localEnv = read('deploy/env/local-full.env');
-for (const line of ['AGENT_LOCAL_DEMO_ENABLED=true', 'ASSISTANT_KNOWLEDGE_ENABLED=true', 'NACOS_ENABLED=false']) {
-  assertIncludes(localEnv, line, `local_env_missing:${line}`);
+for (const line of [
+  'AGENT_LOCAL_DEMO_ENABLED=true',
+  'ASSISTANT_KNOWLEDGE_ENABLED=true',
+  'ASSISTANT_KNOWLEDGE_MODE=retrieval',
+  'ASSISTANT_SKILLS_ENABLED=false',
+  'ASSISTANT_SYSTEM_KNOWLEDGE_ENABLED=false',
+  'NACOS_ENABLED=false'
+]) {
+  if (!localEnv.includes(line)) failures.push(`local_env_missing:${line}`);
 }
 
-const forbidden = /(?:AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bsk-[A-Za-z0-9_-]{12,}\b)/;
+const manifest = JSON.parse(read('production-manifest.json'));
+for (const relative of [
+  'services/gateway/',
+  'integrations/web-widget/',
+  'knowledge/'
+]) {
+  if (!JSON.stringify(manifest.contains).includes(relative)) {
+    failures.push(`manifest_path_missing:${relative}`);
+  }
+}
+
+const forbiddenSecret = /(?:AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bsk-[A-Za-z0-9_-]{12,}\b)/;
 for (const relative of [
   'deploy/env/local-full.env',
   'services/gateway/src',
   'knowledge',
-  'integrations/dashboard/merchant-portal/apps/web-antd'
+  'config/agents',
+  'integrations/web-widget'
 ]) {
-  const absolute = path.join(root, relative);
-  const files = fs.statSync(absolute).isDirectory() ? walk(absolute) : [absolute];
-  for (const file of files) {
-    if (forbidden.test(fs.readFileSync(file, 'utf8'))) failures.push(`forbidden_secret_pattern:${path.relative(root, file)}`);
+  for (const file of filesUnder(path.join(root, relative))) {
+    if (forbiddenSecret.test(fs.readFileSync(file, 'utf8'))) {
+      failures.push(`forbidden_secret_pattern:${path.relative(root, file)}`);
+    }
   }
 }
 
-const dashboardRoot = path.join(root, 'integrations/dashboard/merchant-portal');
-for (const directory of walkDirectories(dashboardRoot)) {
-  if (['.git', 'dist'].includes(path.basename(directory))) {
-    failures.push(`generated_or_nested_repo:${path.relative(root, directory)}`);
+for (const file of walk(root)) {
+  const relative = path.relative(root, file);
+  if (brandPattern.test(relative)) failures.push(`brand_residue_path:${relative}`);
+  if (/\.(?:png|jpe?g|gif|ico|pdf|zip|gz|woff2?)$/iu.test(file)) continue;
+  if (brandPattern.test(fs.readFileSync(file, 'utf8'))) {
+    failures.push(`brand_residue_content:${relative}`);
   }
 }
 
@@ -79,36 +84,30 @@ if (failures.length > 0) {
 console.log(JSON.stringify({
   ok: true,
   profile: 'local-full',
-  dashboard_files: walk(dashboardRoot).length,
-  knowledge_files: walk(path.join(root, 'knowledge')).length,
-  runtime: 'local-memory + local-knowledge + bundled knowledge',
-  external_dependencies: ['company identity', 'DynamoDB', 'Nacos', 'remote model'].map(name => ({ name, required: false }))
+  runtime: 'local-memory + configured knowledge',
+  required_external_services: [],
+  local_identity: 'fixed demo scope',
+  knowledge_files: walk(path.join(root, 'knowledge')).length
 }, null, 2));
 
 function read(relative) {
   return fs.readFileSync(path.join(root, relative), 'utf8');
 }
 
-function assertIncludes(value, expected, code) {
-  if (!String(value).includes(expected)) failures.push(code);
-}
-
 function walk(directory) {
   if (!fs.existsSync(directory)) return [];
-  const entries = fs.readdirSync(directory, { withFileTypes: true });
-  return entries.flatMap(entry => {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === '.git') return [];
     const absolute = path.join(directory, entry.name);
-    if (entry.isDirectory() && ['.git', 'dist', 'node_modules'].includes(entry.name)) return [];
-    return entry.isDirectory() ? walk(absolute) : [absolute];
+    if (entry.isDirectory()) {
+      if (['.git', 'coverage', 'dist', 'node_modules'].includes(entry.name)) return [];
+      return walk(absolute);
+    }
+    return entry.isFile() ? [absolute] : [];
   });
 }
 
-function walkDirectories(directory) {
-  if (!fs.existsSync(directory)) return [];
-  return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    if (!entry.isDirectory()) return [];
-    const absolute = path.join(directory, entry.name);
-    if (entry.name === 'node_modules') return [];
-    return [absolute, ...walkDirectories(absolute)];
-  });
+function filesUnder(target) {
+  if (!fs.existsSync(target)) return [];
+  return fs.statSync(target).isDirectory() ? walk(target) : [target];
 }

@@ -28,8 +28,8 @@ Both endpoints return the same `agent.capabilities.v1` envelope.
   "schema_version": "agent.capabilities.v1",
   "package": {
     "id": "customer-support",
-    "entry_agent": "customer-support/clinkbill-assistant",
-    "name": "ClinkBill Ask Assistant",
+    "entry_agent": "customer-support/default",
+    "name": "Customer Support Ask Assistant",
     "version": 1
   },
   "public_contract": {
@@ -73,9 +73,8 @@ discover:
 - which context fields are allowed and which data must never be sent;
 - whether `assistant.context_audit.v1` is available for context quality,
   provenance, and redaction debugging;
-- whether advisory Clink integration validation tools are active, including
-  webhook design and payment handoff contract validators;
-- whether protected Clink operator planning is active, and which CLI/secret
+- whether optional read-only validation and context tools are active;
+- whether protected support operator planning is active, and which CLI/secret
   actions can be planned without default runtime execution;
 - which files and scripts keep the package movable.
 
@@ -100,9 +99,9 @@ discover:
   A real enterprise frontend should call the same `/v1/*` APIs, and a real
   enterprise knowledge adapter should continue returning structured evidence
   through the same answer envelope.
-- Model-provider replacement must remain independent. A new local enterprise
-  model, private deployed model service, company model gateway, cloud API, or
-  proxy should be added behind the model gateway without changing public API
+- Model-provider replacement must remain independent. A new local model,
+  private hosted service, cloud API, or proxy should be added behind the model
+  gateway without changing public API
   callers.
 - Runtime bundle replacement is additive and slot-scoped. A model, knowledge,
   tool, handoff, event, or run-store battery can change only behind its runtime

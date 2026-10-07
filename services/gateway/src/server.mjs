@@ -17,12 +17,10 @@ import {
   verifyCustomerSupportAgentGatewayAuth
 } from './security/gatewayAuth.mjs';
 import {
-  createCompanyIdentityResolver,
-  isCompanyIdentityBaseUrl
-} from './security/companyIdentityResolver.mjs';
-import { createCompanyFeatureAccessResolver } from './security/companyFeatureAccessResolver.mjs';
+  createIdentityProviderResolver,
+  isIdentityProviderBaseUrl
+} from './security/identityProviderResolver.mjs';
 import {
-  createLocalDemoFeatureAccessResolver,
   createLocalDemoGatewayAuth,
   createLocalDemoIdentityResolver
 } from './security/localDemoAuth.mjs';
@@ -30,7 +28,7 @@ import {
   hasCompleteIdentityScope,
   normalizeIdentityScope
 } from './security/identityScope.mjs';
-import { normalizePublicClinkDocsUrl } from './agent/publicSources.mjs';
+import { normalizePublicDocumentationUrl } from './agent/publicSources.mjs';
 import {
   advanceRunContext,
   assertRunIoBudget,
@@ -47,13 +45,10 @@ import {
   withOptionalAbortSignal
 } from './shared/abort.mjs';
 
-const COMPANY_GATEWAY_PREFIX = '/prod-api/customer-support-agent';
-const CLINK_DOCS_HOME_SOURCE = Object.freeze({
-  id: 'clink-documentation',
-  title: 'Clink Documentation',
-  label: 'Clink Docs',
-  kind: 'docs',
-  url: 'https://docs.clinkbill.com'
+const DOCUMENTATION_HOME_SOURCE = Object.freeze({
+  title: 'Documentation',
+  label: 'Documentation',
+  kind: 'knowledge'
 });
 const SERVICE_NAME = 'customer-support-agent-gateway';
 const STREAM_REPLY_BOUNDARY = /[\n。！？!?；;，,、：:]/u;
@@ -85,15 +80,10 @@ export function createGatewayServer(options = {}) {
       ? createLocalDemoGatewayAuth(config)
       : verifyCustomerSupportAgentGatewayAuth);
   const identityResolver = options.identityResolver
-    || options.companyIdentityResolver
+    || options.identityProviderResolver
     || (config.localDemo?.enabled
       ? createLocalDemoIdentityResolver(config)
-      : createConfiguredCompanyIdentityResolver(config));
-  const featureAccessResolver = options.featureAccessResolver
-    || options.companyFeatureAccessResolver
-    || (config.localDemo?.enabled
-      ? createLocalDemoFeatureAccessResolver(config)
-      : createConfiguredCompanyFeatureAccessResolver(config));
+      : createConfiguredIdentityProviderResolver(config));
   let startupModelReadiness = Promise.resolve();
   const requestReady = async () => {
     assertRuntimeConfigReady(config);
@@ -127,7 +117,7 @@ export function createGatewayServer(options = {}) {
       const tracksRunContext = ['/assistant/query', '/assistant/query-stream'].includes(route.path);
       requestActivity = eventLoopMonitor.trackRequest?.({
         sse: req.method === 'POST'
-          && route.companyGateway
+          && route.agentApi
           && route.path === '/assistant/query-stream'
       });
       requestAbort = createRequestAbortContext({
@@ -194,15 +184,7 @@ export function createGatewayServer(options = {}) {
         return sendText(res, 204, '', 'image/x-icon');
       }
 
-      if (
-        config.localDemo?.enabled
-        && req.method === 'GET'
-        && url.pathname === '/platform/customer-support-agent/enabled'
-      ) {
-        return sendJson(res, 200, { enabled: true, source: 'local-demo' });
-      }
-
-      if (!route.companyGateway || !isAllowedCompanyGatewayRoute(req.method, route.path)) {
+      if (!route.agentApi || !isAllowedAssistantApiRoute(req.method, route.path)) {
         return sendJson(res, 404, {
           ok: false,
           error: 'not_found'
@@ -212,7 +194,6 @@ export function createGatewayServer(options = {}) {
       if (req.method === 'GET' && isConversationHistoryRoute(route.path)) {
         const auth = await gatewayAuthVerifier(withOptionalAbortSignal({
           headers: req.headers,
-          featureAccessResolver,
           identityResolver
         }, requestAbort.signal));
         if (!auth.ok) {
@@ -221,7 +202,7 @@ export function createGatewayServer(options = {}) {
         if (!hasCompleteIdentityScope(auth.authContext)) {
           return sendJson(res, 401, authErrorResponse({
             reason: 'identity_rejected',
-            message: 'Company identity was rejected.'
+            message: 'The authenticated identity was rejected.'
           }));
         }
 
@@ -279,7 +260,6 @@ export function createGatewayServer(options = {}) {
       const auth = workflowIo
         ? await workflowIo.run('gateway_auth', () => gatewayAuthVerifier(withOptionalAbortSignal({
             headers: req.headers,
-            featureAccessResolver,
             identityResolver
           }, requestAbort.signal)), {
             statusForResult: result => result.ok ? 'ok' : 'error',
@@ -287,7 +267,6 @@ export function createGatewayServer(options = {}) {
           })
         : await gatewayAuthVerifier(withOptionalAbortSignal({
             headers: req.headers,
-            featureAccessResolver,
             identityResolver
           }, requestAbort.signal));
       if (!auth.ok) {
@@ -318,7 +297,7 @@ export function createGatewayServer(options = {}) {
           requestInput,
           gatewayAuthContext
         );
-        const endpoint = '/prod-api/customer-support-agent/v1/assistant/query';
+        const endpoint = '/v1/assistant/query';
         const reservation = await workflowIo.run(
           'interaction_reservation',
           () => reserveAssistantInteraction(runtime, { endpoint, input })
@@ -399,7 +378,7 @@ export function createGatewayServer(options = {}) {
       }
 
       if (req.method === 'POST' && route.path === '/assistant/query-stream') {
-        const endpoint = '/prod-api/customer-support-agent/v1/assistant/query-stream';
+        const endpoint = '/v1/assistant/query-stream';
         const input = withGatewayAuthContext(
           requestInput,
           gatewayAuthContext
@@ -717,7 +696,11 @@ function configureModelReadiness(runtime = {}) {
     }
     if (!readinessPromise) {
       readinessPromise = Promise.resolve()
-        .then(() => runtime.model.ready());
+        .then(() => runtime.model.ready())
+        .catch((error) => {
+          readinessPromise = null;
+          throw error;
+        });
     }
     return readinessPromise;
   };
@@ -865,7 +848,7 @@ async function sendAssistantQueryStream({
     if (signal?.aborted) throw abortReason(signal);
     if (workflowIo) {
       await workflowIo.run('interaction_commit', () => recordAssistantInteraction(runtime, {
-        endpoint: '/prod-api/customer-support-agent/v1/assistant/query-stream',
+        endpoint: '/v1/assistant/query-stream',
         input,
         answer,
         reservation
@@ -876,7 +859,7 @@ async function sendAssistantQueryStream({
       };
     } else {
       await recordAssistantInteraction(runtime, {
-        endpoint: '/prod-api/customer-support-agent/v1/assistant/query-stream',
+        endpoint: '/v1/assistant/query-stream',
         input,
         answer,
         reservation
@@ -937,14 +920,14 @@ async function sendAssistantQueryStream({
       return null;
     }
     const recordFailure = () => recordAssistantFailureInteraction(runtime, {
-      endpoint: '/prod-api/customer-support-agent/v1/assistant/query-stream',
+      endpoint: '/v1/assistant/query-stream',
       input,
       reservation,
       error,
       runContext: error?.runContext || runContext,
       runLogger,
       config,
-      merchantVisible: true,
+      customerVisible: true,
       onRunStep: emitStreamStatus
     });
     const failedAnswer = await (
@@ -1016,19 +999,19 @@ function stripApiVersion(pathname) {
 
 function resolveRoute(pathname = '') {
   const requestPath = String(pathname || '/');
-  if (requestPath === COMPANY_GATEWAY_PREFIX || requestPath.startsWith(`${COMPANY_GATEWAY_PREFIX}/`)) {
+  if (requestPath === '/v1' || requestPath.startsWith('/v1/')) {
     return {
-      companyGateway: true,
-      path: stripApiVersion(requestPath.slice(COMPANY_GATEWAY_PREFIX.length) || '/')
+      agentApi: true,
+      path: stripApiVersion(requestPath)
     };
   }
   return {
-    companyGateway: false,
+    agentApi: false,
     path: requestPath
   };
 }
 
-function isAllowedCompanyGatewayRoute(method, routePath) {
+function isAllowedAssistantApiRoute(method, routePath) {
   const normalizedMethod = String(method || '').toUpperCase();
   if (normalizedMethod === 'GET' && isConversationHistoryRoute(routePath)) {
     return true;
@@ -1161,7 +1144,7 @@ async function recordAssistantFailureInteraction(runtime, {
   runContext,
   runLogger,
   config,
-  merchantVisible = false,
+  customerVisible = false,
   onRunStep
 } = {}) {
   const statusCode = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
@@ -1175,7 +1158,7 @@ async function recordAssistantFailureInteraction(runtime, {
     runContext,
     runLogger,
     config,
-    merchantVisible,
+    customerVisible,
     onRunStep
   });
   await runtime.interactions.record({
@@ -1185,7 +1168,7 @@ async function recordAssistantFailureInteraction(runtime, {
       answer: failedAnswer,
       terminal_status: 'failed',
       http_status: statusCode,
-      public_response: merchantVisible
+      public_response: customerVisible
         ? publicAnswerProjection(failedAnswer)
         : publicResponse
     },
@@ -1214,7 +1197,7 @@ function prepareFailedAnswerForCompletion({
   runContext,
   runLogger,
   config,
-  merchantVisible = false,
+  customerVisible = false,
   onRunStep
 } = {}) {
   let context = runContext;
@@ -1234,13 +1217,13 @@ function prepareFailedAnswerForCompletion({
     schema_version: 'assistant.response.v1',
     request_id: input.request_id || null,
     idempotency_key: input.idempotency_key || null,
-    mode: merchantVisible ? 'answer' : 'error',
-    product: config?.assistant?.product || 'ClinkBill',
-    reply: merchantVisible
+    mode: customerVisible ? 'answer' : 'error',
+    product: config?.assistant?.product || 'Customer Support',
+    reply: customerVisible
       ? localizedText('model_degraded', input.response_language)
       : '',
     intent: 'general_support',
-    needs_handoff: merchantVisible,
+    needs_handoff: customerVisible,
     model_status: {
       degraded: true,
       reason: publicResponse.error || 'provider_error'
@@ -1515,7 +1498,7 @@ function publicAnswerProjection(answer = {}) {
     request_id: answer.request_id || null,
     idempotency_key: answer.idempotency_key || null,
     mode: answer.mode || 'answer',
-    product: answer.product || 'ClinkBill',
+    product: answer.product || 'Customer Support',
     reply: answer.reply || '',
     intent: answer.intent || 'general_support',
     model_status: publicModelStatusProjection(answer.model_status),
@@ -1578,10 +1561,7 @@ function publicModelDegradationReason(reason = '') {
 }
 
 function publicAnswerSourcesProjection(answer = {}) {
-  const rawItems = [
-    ...(Array.isArray(answer.citations) ? answer.citations : []),
-    ...(Array.isArray(answer.evidence) ? answer.evidence : [])
-  ];
+  const rawItems = Array.isArray(answer.citations) ? answer.citations : [];
   const seen = new Map();
   const projected = [];
   for (const item of rawItems) {
@@ -1598,17 +1578,17 @@ function publicAnswerSourcesProjection(answer = {}) {
 
 function publicAnswerSourceProjection(item = {}) {
   if (!item || typeof item !== 'object') return null;
+  if (item.citation_allowed !== true && item.visibility !== 'customer') return null;
   const url = normalizePublicSourceUrl(item.url);
   if (!url) return null;
   const parsedUrl = new URL(url);
-  const isDocsHome = parsedUrl.pathname === '/' && !parsedUrl.search && !parsedUrl.hash;
   return {
     id: publicSourceText(item.id, 200) || url,
     title: publicSourceText(item.title, 200)
-      || (isDocsHome ? CLINK_DOCS_HOME_SOURCE.title : publicSourceTitle(parsedUrl)),
-    label: publicSourceText(item.label, 80) || CLINK_DOCS_HOME_SOURCE.label,
-    kind: CLINK_DOCS_HOME_SOURCE.kind,
-    url: isDocsHome ? CLINK_DOCS_HOME_SOURCE.url : url
+      || publicSourceTitle(parsedUrl),
+    label: publicSourceText(item.label, 80) || DOCUMENTATION_HOME_SOURCE.label,
+    kind: DOCUMENTATION_HOME_SOURCE.kind,
+    url
   };
 }
 
@@ -1625,20 +1605,20 @@ function publicSourceTitle(url) {
     .split('/')
     .filter(Boolean)
     .at(-1) || '';
-  if (!rawSegment) return CLINK_DOCS_HOME_SOURCE.title;
+  if (!rawSegment) return DOCUMENTATION_HOME_SOURCE.title;
 
   let segment = rawSegment;
   try {
     segment = decodeURIComponent(rawSegment);
   } catch {
-    return CLINK_DOCS_HOME_SOURCE.title;
+    return DOCUMENTATION_HOME_SOURCE.title;
   }
   return publicSourceText(segment.replace(/[-_]+/g, ' '), 200)
-    || CLINK_DOCS_HOME_SOURCE.title;
+    || DOCUMENTATION_HOME_SOURCE.title;
 }
 
 function normalizePublicSourceUrl(value) {
-  return normalizePublicClinkDocsUrl(value);
+  return normalizePublicDocumentationUrl(value);
 }
 
 function publicContextCardsProjection(envelope = {}) {
@@ -1778,20 +1758,12 @@ function isMainModule() {
   return Boolean(process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href);
 }
 
-function createConfiguredCompanyIdentityResolver(config = {}) {
-  const identityConfig = config.companyIdentity || {};
-  if (!isCompanyIdentityBaseUrl(identityConfig.baseUrl)) return null;
-  return createCompanyIdentityResolver({
+function createConfiguredIdentityProviderResolver(config = {}) {
+  const identityConfig = config.identityProvider || {};
+  if (!isIdentityProviderBaseUrl(identityConfig.baseUrl)) return null;
+  return createIdentityProviderResolver({
     baseUrl: identityConfig.baseUrl,
-    timeoutMs: identityConfig.timeoutMs
-  });
-}
-
-function createConfiguredCompanyFeatureAccessResolver(config = {}) {
-  const identityConfig = config.companyIdentity || {};
-  if (!isCompanyIdentityBaseUrl(identityConfig.baseUrl)) return null;
-  return createCompanyFeatureAccessResolver({
-    baseUrl: identityConfig.baseUrl,
+    resolvePath: identityConfig.resolvePath,
     timeoutMs: identityConfig.timeoutMs
   });
 }

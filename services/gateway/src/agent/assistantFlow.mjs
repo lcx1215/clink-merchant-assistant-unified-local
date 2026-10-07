@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { isPublicClinkDocsUrl } from './publicSources.mjs';
+import { isPublicDocumentationUrl } from './publicSources.mjs';
 import {
   sanitizeContextText,
   sanitizePageContextText,
@@ -26,8 +26,8 @@ const BROWSER_IDENTITY_FIELDS = new Set([
   'clientid',
   'identityscope',
   'tenantid',
-  'merchantid',
-  'personid',
+  'accountid',
+  'userid',
   'user'
 ]);
 
@@ -100,7 +100,7 @@ export function normalizeAssistantQuery(input = {}) {
     title: sanitizePageContextText(pageContext.title || pageContext.name, 120),
     product_area: sanitizePageContextText(pageContext.product_area || pageContext.area, 80),
     entity_type: sanitizePageContextText(pageContext.entity_type, 80),
-    entity_id: sanitizeContextText(pageContext.entity_id || pageContext.account_id || pageContext.customer_id, 120),
+    entity_id: sanitizePageContextText(pageContext.entity_id || pageContext.account_id || pageContext.customer_id, 120),
     visible_section: sanitizePageContextText(pageContext.visible_section || pageContext.section, 120),
     scroll_percent: normalizeScrollPercent(pageContext.scroll_percent ?? pageContext.scrollPercent),
     visible_text: sanitizePageContextText(pageContext.visible_text || pageContext.summary, 1600),
@@ -115,6 +115,7 @@ export function normalizeAssistantQuery(input = {}) {
     experiment: input.experiment || null,
     user: input.user || {},
     message,
+    modality: normalizeModality(input.input_type || input.inputType || input.modality || input.media_type),
     quick_question: input.quick_question || '',
     request_human: Boolean(input.request_human || input.requestHuman),
     auth_context: authContext,
@@ -184,10 +185,14 @@ function normalizeScrollPercent(value) {
   return Math.min(100, Math.max(0, parsed));
 }
 
+function normalizeModality(value) {
+  return sanitizeContextString(value, 40).toLowerCase();
+}
+
 function normalizeConversation(conversation = {}) {
   return {
     session_id: sanitizeContextText(conversation.session_id || conversation.sessionId, 120),
-    conversation_id: sanitizeContextText(conversation.conversation_id || conversation.conversationId || conversation.id, 120),
+    conversation_id: sanitizeContextText(conversation.conversation_id || conversation.conversationId || conversation.id, 180),
     last_intent: sanitizeContextText(conversation.last_intent || conversation.lastIntent, 80),
     unresolved_issue: sanitizeContextText(conversation.unresolved_issue || conversation.unresolvedIssue, 240),
     last_answer_summary: sanitizeContextText(conversation.last_answer_summary || conversation.lastAnswerSummary, 500),
@@ -205,7 +210,7 @@ export function confidenceLabel(confidence, threshold) {
 export function buildOpenActions({ citations, pageContext, responseLanguage }) {
   const actionLanguage = responseLanguage || 'en-US';
   const citationActions = citations
-    .filter((citation) => isPublicClinkDocsUrl(citation.url))
+    .filter((citation) => citation.citation_allowed === true && isPublicDocumentationUrl(citation.url))
     .map((citation) => ({
       type: 'open_url',
       label: citation.title || citation.id || localizedText('open_evidence', actionLanguage),

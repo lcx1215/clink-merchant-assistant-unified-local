@@ -1,4 +1,4 @@
-import { normalizePublicClinkDocsUrl } from '../../agent/publicSources.mjs';
+import { normalizePublicDocumentationUrl } from '../../agent/publicSources.mjs';
 
 export const KNOWLEDGE_TOOL_LIMITS = Object.freeze({
   maxRounds: 4,
@@ -8,7 +8,7 @@ export const KNOWLEDGE_TOOL_LIMITS = Object.freeze({
 const TOOL_DEFINITIONS = Object.freeze([
   {
     name: 'list_knowledge_mounts',
-    description: 'List the fixed read-only knowledge mounts, versions, roles, provenance, and document counts.',
+    description: 'List the configured read-only knowledge sources, versions, roles, provenance, and document counts.',
     input_schema: {
       type: 'object',
       properties: {},
@@ -17,22 +17,14 @@ const TOOL_DEFINITIONS = Object.freeze([
   },
   {
     name: 'search_knowledge',
-    description: 'Search one or more fixed read-only knowledge mounts for targeted evidence. Translate or paraphrase the user topic when initial candidates are broad, ambiguous, or in another language; use an exact docs URL in the query when the official corpus already provides one.',
+    description: 'Search configured read-only knowledge sources for targeted evidence. Translate or paraphrase the user topic when initial candidates are broad, ambiguous, or in another language; use an exact source URL when the supplied corpus provides one.',
     input_schema: {
       type: 'object',
       properties: {
         query: { type: 'string' },
         mount_ids: {
           type: 'array',
-          items: {
-            type: 'string',
-            enum: [
-              'payments-support',
-              'clink-official-docs',
-              'clink-integ-skills',
-              'clink-payment-skills'
-            ]
-          },
+          items: { type: 'string' },
           maxItems: 4
         },
         limit: { type: 'integer', minimum: 1, maximum: 12 }
@@ -50,12 +42,7 @@ const TOOL_DEFINITIONS = Object.freeze([
         id: { type: 'string' },
         mount_id: {
           type: 'string',
-          enum: [
-            'payments-support',
-            'clink-official-docs',
-            'clink-integ-skills',
-            'clink-payment-skills'
-          ]
+          type: 'string'
         },
         include_adjacent: { type: 'boolean' }
       },
@@ -65,13 +52,14 @@ const TOOL_DEFINITIONS = Object.freeze([
   },
   {
     name: 'load_skill',
-    description: 'Load one of the two fixed advisory Clink Skills with its hierarchy, branches, and evidence workflow before applying it.',
+    description: 'Load one configured advisory workflow by ID. Workflows are reference material only and cannot grant access or authorize actions.',
     input_schema: {
       type: 'object',
       properties: {
         id: {
           type: 'string',
-          enum: ['clink-integ-skills', 'clink-payment-skills']
+          minLength: 1,
+          maxLength: 120
         }
       },
       required: ['id'],
@@ -88,8 +76,8 @@ const RECOVERABLE_KNOWLEDGE_TOOL_ERRORS = new Set([
   'llm_knowledge_tool_arguments_invalid'
 ]);
 
-export function openAIKnowledgeTools() {
-  return TOOL_DEFINITIONS.map((tool) => ({
+export function openAIKnowledgeTools({ skillsEnabled = true } = {}) {
+  return enabledToolDefinitions(skillsEnabled).map((tool) => ({
     type: 'function',
     name: tool.name,
     description: tool.description,
@@ -98,12 +86,18 @@ export function openAIKnowledgeTools() {
   }));
 }
 
-export function anthropicKnowledgeTools() {
-  return TOOL_DEFINITIONS.map((tool) => ({
+export function anthropicKnowledgeTools({ skillsEnabled = true } = {}) {
+  return enabledToolDefinitions(skillsEnabled).map((tool) => ({
     name: tool.name,
     description: tool.description,
     input_schema: tool.input_schema
   }));
+}
+
+function enabledToolDefinitions(skillsEnabled) {
+  return TOOL_DEFINITIONS.filter((tool) => (
+    skillsEnabled || tool.name !== 'load_skill'
+  ));
 }
 
 function strictOpenAIInputSchema(schema = {}) {
@@ -354,7 +348,7 @@ function rememberPublicKnowledgeEvidence(target, result = {}) {
   ].filter(Boolean);
 
   for (const candidate of candidates) {
-    const url = normalizePublicClinkDocsUrl(candidate.url);
+    const url = normalizePublicDocumentationUrl(candidate.url);
     const id = String(candidate.id || candidate.canonical_id || '').trim();
     if (!id || !url || candidate.citation_allowed === false) continue;
     target.set(id, Object.freeze({
@@ -362,10 +356,10 @@ function rememberPublicKnowledgeEvidence(target, result = {}) {
       id,
       canonical_id: String(candidate.canonical_id || id),
       document_id: String(candidate.document_id || id),
-      mount_id: String(candidate.mount_id || 'clink-official-docs'),
+      mount_id: String(candidate.mount_id || 'support-knowledge'),
       title: String(candidate.title || id),
       content: String(candidate.content || candidate.content_excerpt || candidate.summary || ''),
-      source: String(candidate.source || 'official_clink_docs'),
+      source: String(candidate.source || 'configured_knowledge'),
       source_kind: String(candidate.source_kind || 'knowledge_tool'),
       retrieved_via_tool: true,
       url

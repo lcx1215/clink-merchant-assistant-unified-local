@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "id": "sample-support-boundary",
+      "title": "Example support knowledge boundary",
+      "visibility": "customer",
+      "aliases": ["What can this assistant answer?", "Can you check my account?"],
+      "content": "This is example guidance, not an organization's policy. The assistant can explain the rules and product information provided in its configured knowledge base. It cannot confirm private account state unless the host has connected an authorized business-data adapter. Never ask a customer to share passwords, API keys, session tokens, one-time codes, or other authentication secrets."
+    },
+    {
+      "id": "sample-escalation-guidance",
+      "title": "Example escalation guidance",
+      "visibility": "customer",
+      "aliases": ["I need a user", "Please contact support"],
+      "content": "This example does not define a real contact address, response time, service-level commitment, or case outcome. Configure approved contact details and escalation rules in your own knowledge base before using the assistant with customers."
+    }
+  ]
+}

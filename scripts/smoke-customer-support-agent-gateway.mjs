@@ -3,53 +3,47 @@
 const baseUrl = normalizeBaseUrl(
   process.env.ASSISTANT_GATEWAY_BASE_URL || 'http://127.0.0.1:19950'
 );
-const timeoutMs = Number(process.env.COMPANY_GATEWAY_SMOKE_TIMEOUT_MS || 80) * 1000;
-const gatewaySessionHeaders = {
+const timeoutMs = Number(process.env.ASSISTANT_GATEWAY_SMOKE_TIMEOUT_MS || 80) * 1000;
+const gatewayHeaders = {
   'content-type': 'application/json',
-  Authorization: requiredEnv('COMPANY_GATEWAY_SMOKE_AUTHORIZATION'),
-  ClientID: requiredEnv('COMPANY_GATEWAY_SMOKE_CLIENT_ID')
+  Authorization: requiredEnv('ASSISTANT_GATEWAY_SMOKE_AUTHORIZATION'),
+  ClientID: requiredEnv('ASSISTANT_GATEWAY_SMOKE_CLIENT_ID')
 };
 
-const queryBody = {
-  request_id: `smoke_company_gateway_${Date.now()}`,
-  caller: 'customer-support-agent-gateway-smoke',
-  message: 'Checkout Session 应该怎么创建和接入？',
+const answer = await postJson('/v1/assistant/query', gatewayHeaders, JSON.stringify({
+  request_id: `smoke_assistant_gateway_${Date.now()}`,
+  caller: 'customer-support-agent-smoke',
+  message: 'What information should I include when I contact support?',
   page_context: {
-    title: 'Checkout',
-    product_area: 'checkout',
-    visible_section: 'checkout-session',
-    visible_text: 'Checkout Session 创建、支付跳转、订单状态和 webhook。'
+    title: 'Help and support',
+    product_area: 'support',
+    visible_section: 'Contact options',
+    visible_text: 'Find the approved support contact method and describe the issue you need help with.'
   },
   auth_context: {
-    tenant_id: 'tnt_spoof',
-    merchant_id: 'mch_spoof',
-    person_id: 'person_spoof',
+    tenant_id: 'tenant_spoof',
+    account_id: 'account_spoof',
+    user_id: 'user_spoof',
     scoped: true
   }
-};
+}));
+assertStatus('authenticated_identity_query', answer, 200);
+assertPublicProjection(answer.body);
 
-const query = await postJson(
-  '/prod-api/customer-support-agent/v1/assistant/query',
-  gatewaySessionHeaders,
-  JSON.stringify(queryBody)
-);
-assertStatus('authenticated_identity_query', query, 200);
-assertPublicProjection('authenticated_identity_query', query.body);
-
-const missingLoginHeaders = await postJson(
-  '/prod-api/customer-support-agent/v1/assistant/query',
+const missingIdentity = await postJson(
+  '/v1/assistant/query',
   { 'content-type': 'application/json' },
-  JSON.stringify({ message: 'Missing forwarded login headers probe.' })
+  JSON.stringify({ message: 'Identity boundary probe.' })
 );
-assertStatus('missing_login_headers', missingLoginHeaders, 401);
-if (missingLoginHeaders.body?.error?.code !== 'company_gateway_login_headers_missing') {
-  throw new Error('missing_login_headers returned an unexpected error code');
+assertStatus('missing_identity_headers', missingIdentity, 401);
+if (missingIdentity.body?.error?.code !== 'gateway_login_headers_missing') {
+  throw new Error('missing_identity_headers returned an unexpected error code');
 }
 
 console.log([
-  'company_gateway=ok',
+  'assistant_gateway=ok',
   'authenticated_identity_query=200',
-  'missing_login_headers=401',
+  'missing_identity_headers=401',
   'public_projection=true',
   `base_url=${baseUrl}`
 ].join(' '));
@@ -79,22 +73,20 @@ async function postJson(path, headers, body) {
 
 function assertStatus(label, response, expected) {
   if (response.status !== expected) {
-    throw new Error(
-      `${label} expected HTTP ${expected}, got ${response.status}: ${JSON.stringify(response.body).slice(0, 240)}`
-    );
+    throw new Error(`${label} expected HTTP ${expected}, got ${response.status}: ${JSON.stringify(response.body).slice(0, 240)}`);
   }
 }
 
-function assertPublicProjection(label, body) {
+function assertPublicProjection(body) {
   const serialized = JSON.stringify(body);
   if (body?.schema_version !== 'assistant.response.v1') {
-    throw new Error(`${label} returned unexpected schema_version`);
+    throw new Error('Assistant returned an unexpected response schema');
   }
-  if (typeof body.reply !== 'string' || body.reply.trim().length === 0) {
-    throw new Error(`${label} returned an empty reply`);
+  if (typeof body.reply !== 'string' || !body.reply.trim()) {
+    throw new Error('Assistant returned an empty reply');
   }
-  if (/(openai-compatible|fallback|context_audit|tool_results|confidence|tnt_spoof|mch_spoof|person_spoof)/i.test(serialized)) {
-    throw new Error(`${label} leaked internal fields`);
+  if (/(openai-compatible|fallback|context_audit|tool_results|confidence|tenant_spoof|account_spoof|user_spoof)/i.test(serialized)) {
+    throw new Error('Assistant response leaked internal fields');
   }
 }
 
@@ -103,7 +95,7 @@ function normalizeBaseUrl(value) {
 }
 
 function requiredEnv(name) {
-  const value = String(process.env[name] || '').trim();
+  const value = process.env[name];
   if (!value) throw new Error(`${name} is required`);
   return value;
 }

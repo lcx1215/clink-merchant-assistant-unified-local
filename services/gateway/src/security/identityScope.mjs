@@ -1,19 +1,19 @@
-export const IDENTITY_SCOPE_SCHEMA_VERSION = 'assistant.identity_scope.v1';
+export const IDENTITY_SCOPE_SCHEMA_VERSION = 'assistant.identity_scope.v2';
 
 const MAX_ID_LENGTH = 120;
 
 export function normalizeIdentityScope(value = {}) {
   const input = value && typeof value === 'object' ? value : {};
   const tenantId = sanitizeIdentityId(input.tenant_id ?? input.tenantId);
-  const merchantId = sanitizeIdentityId(input.merchant_id ?? input.merchantId);
-  const personId = sanitizeIdentityId(input.person_id ?? input.personId);
+  const accountId = sanitizeIdentityId(input.account_id ?? input.accountId);
+  const userId = sanitizeIdentityId(input.user_id ?? input.userId);
   const scoped = Boolean(input.scoped);
 
   return {
     schema_version: IDENTITY_SCOPE_SCHEMA_VERSION,
     tenant_id: tenantId,
-    merchant_id: merchantId,
-    person_id: personId,
+    account_id: accountId,
+    user_id: userId,
     scoped,
     source: sanitizeIdentityText(input.source || (scoped ? 'identity_scope' : 'unscoped'), 80),
     roles: sanitizeIdentityList(input.roles),
@@ -43,13 +43,33 @@ export function canReadIdentityScopedRecord(recordScopeValue = {}, requesterScop
   // Public knowledge records intentionally have no identity scope and remain
   // readable by every requester. Sensitive record readers must use the
   // fail-closed variant below instead.
-  if (!recordScope.scoped || !recordScope.tenant_id) return true;
+  if (isExplicitlyUnscopedRecord(recordScopeValue)) return true;
   if (!requesterScope.scoped || !requesterScope.tenant_id) return false;
+  if (!recordScope.scoped || !recordScope.tenant_id) return false;
   if (recordScope.tenant_id !== requesterScope.tenant_id) return false;
-  if (recordScope.merchant_id && recordScope.merchant_id !== requesterScope.merchant_id) return false;
-  if (recordScope.person_id && recordScope.person_id !== requesterScope.person_id) return false;
+  if (recordScope.account_id && recordScope.account_id !== requesterScope.account_id) return false;
+  if (recordScope.user_id && recordScope.user_id !== requesterScope.user_id) return false;
 
   return true;
+}
+
+function isExplicitlyUnscopedRecord(value) {
+  if (value === null || value === undefined) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.keys(value).length === 0) return true;
+
+  return value.schema_version === IDENTITY_SCOPE_SCHEMA_VERSION
+    && value.source === 'unscoped'
+    && value.scoped === false
+    && !sanitizeIdentityId(value.tenant_id ?? value.tenantId)
+    && !sanitizeIdentityId(value.account_id ?? value.accountId)
+    && !sanitizeIdentityId(value.user_id ?? value.userId)
+    && !(Array.isArray(value.roles) && value.roles.length > 0)
+    && !(Array.isArray(value.scopes) && value.scopes.length > 0)
+    && Object.keys(value).every((key) => [
+      'schema_version', 'source', 'scoped', 'tenant_id', 'tenantId',
+      'account_id', 'accountId', 'user_id', 'userId', 'roles', 'scopes'
+    ].includes(key));
 }
 
 export function canReadSensitiveScopedRecord(recordScopeValue = {}, requesterScopeValue = {}) {
@@ -81,16 +101,16 @@ export function canReadExactRuntimeScopedRecord(
   const requesterScope = normalizeIdentityScope(requesterScopeValue);
   return (
     recordScope.tenant_id === requesterScope.tenant_id
-    && recordScope.merchant_id === requesterScope.merchant_id
-    && recordScope.person_id === requesterScope.person_id
+    && recordScope.account_id === requesterScope.account_id
+    && recordScope.user_id === requesterScope.user_id
   );
 }
 
 export function identityScopeGranularity(scopeValue = {}) {
   const scope = normalizeIdentityScope(scopeValue);
   if (!scope.scoped || !scope.tenant_id) return 'unscoped';
-  if (scope.tenant_id && scope.merchant_id && scope.person_id) return 'tenant_merchant_person';
-  if (scope.tenant_id && scope.merchant_id) return 'tenant_merchant';
+  if (scope.tenant_id && scope.account_id && scope.user_id) return 'tenant_account_user';
+  if (scope.tenant_id && scope.account_id) return 'tenant_account';
   return 'tenant';
 }
 
@@ -105,15 +125,15 @@ export function hasCompleteIdentityScope(scopeValue = {}) {
   }
   if (scopeValue.scoped !== true) return false;
   if (!hasValidIdentityId(scopeValue.tenant_id ?? scopeValue.tenantId)) return false;
-  if (!hasValidIdentityId(scopeValue.merchant_id ?? scopeValue.merchantId)) return false;
-  if (!hasValidIdentityId(scopeValue.person_id ?? scopeValue.personId)) return false;
+  if (!hasValidIdentityId(scopeValue.account_id ?? scopeValue.accountId)) return false;
+  if (!hasValidIdentityId(scopeValue.user_id ?? scopeValue.userId)) return false;
 
   const scope = normalizeIdentityScope(scopeValue);
   return Boolean(
     scope.scoped
     && scope.tenant_id
-    && scope.merchant_id
-    && scope.person_id
+    && scope.account_id
+    && scope.user_id
   );
 }
 

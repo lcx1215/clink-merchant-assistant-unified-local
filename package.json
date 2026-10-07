@@ -1,9 +1,9 @@
 {
-  "name": "clink-customer-support-agent",
+  "name": "customer-support-agent",
   "version": "2.2.4-SNAPSHOT",
   "private": true,
   "type": "module",
-  "description": "Stateless Clink customer-support Agent backend with local verification assets.",
+  "description": "Product-neutral customer-support Agent with local verification assets.",
   "engines": {
     "node": ">=20.19.0"
   },
@@ -25,13 +25,10 @@
     "test": "npm test --prefix services/gateway",
     "eval:context": "node scripts/eval-context-quality.mjs --json",
     "eval:knowledge": "node scripts/eval-knowledge-golden-set.mjs --json",
-    "eval:skills": "node scripts/eval-skill-answer-quality.mjs",
     "eval:model:smoke": "node scripts/eval-real-model-smoke.mjs",
     "knowledge:normalize": "node scripts/normalize-knowledge-bundles.mjs",
-    "knowledge:sync-system": "node scripts/ingest-clink-docs.mjs --raw-only",
     "check:lightweight": "node scripts/check-lightweight-push-candidate.mjs",
     "check:portable": "bash scripts/check-portable.sh",
-    "check:java-gateway": "node scripts/check-java-gateway-contract.mjs",
     "verify:gateway": "node scripts/verify-customer-support-agent-gateway.mjs",
     "verify:internal": "node scripts/verify-internal-agent-topology.mjs --json",
     "verify:full-local": "node scripts/verify-full-local.mjs",

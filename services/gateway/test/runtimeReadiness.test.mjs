@@ -32,7 +32,7 @@ test('production customer-support-agent without a runtime table stays live but n
     assert.equal(health.status, 503);
     assert.equal(healthBody.error, 'dynamodb_runtime_table_not_configured');
 
-    const query = await fetch(`${baseUrl}/prod-api/customer-support-agent/v1/assistant/query`, {
+    const query = await fetch(`${baseUrl}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -319,7 +319,7 @@ test('production customer-support-agent without a model key stays live but not r
     assert.equal(readinessBody.status, 'DOWN');
     assert.equal('error' in readinessBody, false);
 
-    const query = await fetch(`${baseUrl}/prod-api/customer-support-agent/v1/assistant/query`, {
+    const query = await fetch(`${baseUrl}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -421,13 +421,14 @@ test('production readiness fails closed when the cached model canary fails', asy
   });
 });
 
-test('startup caches one failed model canary without blocking business routes', async () => {
+test('startup readiness retries a failed model canary while keeping business routes available', async () => {
   const runtime = createRuntimeStub();
   let canaryCalls = 0;
   let modelCalls = 0;
   runtime.model = {
     async ready() {
       canaryCalls += 1;
+      if (canaryCalls > 1) return { ok: true };
       const error = new Error('llm_http_400');
       error.code = 'llm_http_400';
       error.statusCode = 503;
@@ -446,7 +447,7 @@ test('startup caches one failed model canary without blocking business routes', 
     }
   };
   runtime.tools = {
-    async loadBillingContext() {
+    async loadBusinessContext() {
       return {
         source: 'account-data-not-connected',
         customer: { verified: false },
@@ -455,7 +456,7 @@ test('startup caches one failed model canary without blocking business routes', 
         invoices: []
       };
     },
-    async validateClinkSupportInput() {
+    async validateSupportInput() {
       return [];
     }
   };
@@ -491,12 +492,12 @@ test('startup caches one failed model canary without blocking business routes', 
 
     const firstReady = await fetch(`${baseUrl}/readyz`);
     const secondReady = await fetch(`${baseUrl}/readyz`);
-    assert.equal(firstReady.status, 503);
-    assert.equal(secondReady.status, 503);
-    assert.equal(canaryCalls, 1);
+    assert.equal(firstReady.status, 200);
+    assert.equal(secondReady.status, 200);
+    assert.equal(canaryCalls, 2);
 
     const cards = await fetch(
-      `${baseUrl}/prod-api/customer-support-agent/v1/assistant/context-cards`,
+      `${baseUrl}/v1/assistant/context-cards`,
       {
         method: 'POST',
         headers: {
@@ -513,7 +514,7 @@ test('startup caches one failed model canary without blocking business routes', 
     assert.equal(cards.status, 200);
 
     const query = await fetch(
-      `${baseUrl}/prod-api/customer-support-agent/v1/assistant/query`,
+      `${baseUrl}/v1/assistant/query`,
       {
         method: 'POST',
         headers: {
@@ -530,7 +531,7 @@ test('startup caches one failed model canary without blocking business routes', 
     assert.equal(query.status, 200);
     assert.equal(queryBody.model_status.degraded, true);
     assert.equal(modelCalls, 1);
-    assert.equal(canaryCalls, 1);
+    assert.equal(canaryCalls, 2);
   } finally {
     await closeStartedServer(server);
   }
@@ -572,7 +573,7 @@ test('production readiness and assistant requests fail closed when no identity r
     assert.equal((await health.json()).error, 'identity_resolver_not_configured');
     assert.equal(readiness.status, 503);
 
-    const response = await fetch(`${baseUrl}/prod-api/customer-support-agent/v1/assistant/query`, {
+    const response = await fetch(`${baseUrl}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -586,13 +587,13 @@ test('production readiness and assistant requests fail closed when no identity r
       ok: false,
       error: {
         code: 'identity_unavailable',
-        message: 'Company identity is temporarily unavailable.'
+        message: 'Identity verification is temporarily unavailable.'
       }
     });
   });
 });
 
-test('production startup wires company identity and feature access resolvers from the explicit base URL', async () => {
+test('production startup resolves host identity through the configured provider adapter', async () => {
   const identityService = createIdentityFixtureServer();
   await listen(identityService);
   const identityAddress = identityService.address();
@@ -608,7 +609,7 @@ test('production startup wires company identity and feature access resolvers fro
 
   const server = createGatewayServer({
     config: productionConfig({
-      COMPANY_IDENTITY_BASE_URL: identityBaseUrl
+      IDENTITY_PROVIDER_BASE_URL: identityBaseUrl
     }),
     runtime: createRuntimeStub(),
     configureRunStore: false,
@@ -630,7 +631,7 @@ test('production startup wires company identity and feature access resolvers fro
       const health = await fetch(`${baseUrl}/health`);
       assert.equal(health.status, 200);
 
-      const response = await fetch(`${baseUrl}/prod-api/customer-support-agent/v1/assistant/query`, {
+      const response = await fetch(`${baseUrl}/v1/assistant/query`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -641,12 +642,8 @@ test('production startup wires company identity and feature access resolvers fro
 
       assert.equal(response.status, 200);
       assert.deepEqual(
-        calls.map((call) => call.url).sort(),
-        [
-          '/platform/customer-support-agent/enabled',
-          '/platform/merchant-auth/dynamic/current',
-          '/platform/user/getInfo'
-        ]
+        calls.map((call) => call.url),
+        ['/v1/identity/resolve']
       );
       for (const call of calls) {
         assert.equal(call.authorization, 'Bearer fixture-access-token');
@@ -686,7 +683,7 @@ test('production customer-support-agent without an explicit DynamoDB region stay
     assert.equal(readinessBody.status, 'DOWN');
     assert.equal('error' in readinessBody, false);
 
-    const query = await fetch(`${baseUrl}/prod-api/customer-support-agent/v1/assistant/query`, {
+    const query = await fetch(`${baseUrl}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -794,7 +791,7 @@ test('customer-support-agent accepts an existing gateway session', async () => {
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}/prod-api/customer-support-agent/v1/assistant/query`, {
+    const response = await fetch(`${baseUrl}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -813,14 +810,14 @@ async function fixtureIdentityResolver() {
 
 function resolvedIdentity() {
   return {
-    schema_version: 'assistant.identity_scope.v1',
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_live',
-    person_id: 'person_10001',
-    roles: ['merchant_admin'],
+    schema_version: 'assistant.identity_scope.v2',
+    tenant_id: 'tenant_example',
+    account_id: 'acct_live',
+    user_id: 'user_10001',
+    roles: ['account_admin'],
     scopes: ['assistant:query'],
     scoped: true,
-    source: 'company_identity_services'
+    source: 'identity_provider'
   };
 }
 
@@ -852,7 +849,7 @@ async function fixtureGatewayAuthVerifier({ headers = {} } = {}) {
     return {
       ok: false,
       statusCode: 401,
-      reason: 'company_gateway_login_headers_missing',
+      reason: 'gateway_login_headers_missing',
       message: 'Authorization and ClientID are required.'
     };
   }
@@ -926,39 +923,14 @@ function quietLogger() {
 function createIdentityFixtureServer() {
   return http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/platform/user/getInfo') {
+    if (req.method === 'POST' && req.url === '/v1/identity/resolve') {
       res.end(JSON.stringify({
-        code: 200,
-        data: {
-          user: {
-            tenantId: 'tnt_clinkpay',
-            userId: 'person_10001'
-          },
-          permissions: ['assistant:query'],
-          roles: ['merchant_admin']
-        }
-      }));
-      return;
-    }
-    if (req.url === '/platform/merchant-auth/dynamic/current') {
-      res.end(JSON.stringify({
-        code: 200,
-        data: {
-          tenant: {
-            tenantId: 'tnt_clinkpay'
-          },
-          dynamicMerchant: {
-            merchantId: 'mch_live'
-          }
-        }
-      }));
-      return;
-    }
-    if (req.url === '/platform/customer-support-agent/enabled') {
-      res.end(JSON.stringify({
-        code: 200,
-        data: {
-          enabled: true
+        identity: {
+          tenant_id: 'tenant_example',
+          account_id: 'account_live',
+          user_id: 'user_10001',
+          roles: ['support_agent'],
+          scopes: ['assistant:query']
         }
       }));
       return;

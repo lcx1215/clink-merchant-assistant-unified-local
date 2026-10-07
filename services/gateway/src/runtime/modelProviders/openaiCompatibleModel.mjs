@@ -32,6 +32,7 @@ import {
   knowledgeLoopEvidence,
   knowledgeRecoveryInstruction
 } from './knowledgeLoop.mjs';
+import { isSecureEndpoint } from '../../security/secureEndpoint.mjs';
 
 const BUSINESS_EMPTY_RESPONSE_RETRIES = 2;
 
@@ -65,11 +66,16 @@ export function createOpenAICompatibleModelPort({
       async ready() {
         if (!configured) throw providerReadinessError(missingConfigReason);
         if (!readinessPromise) {
-          readinessPromise = checkOpenAICompatibleReadiness({
-            config,
-            metadata,
-            systemKnowledge
-          });
+          readinessPromise = Promise.resolve()
+            .then(() => checkOpenAICompatibleReadiness({
+              config,
+              metadata,
+              systemKnowledge
+            }))
+            .catch((error) => {
+              readinessPromise = null;
+              throw error;
+            });
         }
         return readinessPromise;
       },
@@ -317,12 +323,10 @@ function readinessGrounding() {
       exact_api_operation_found: false,
       api_operation_found: false
     },
-    billing: {
+    business_context: {
       source: 'readiness-canary',
-      customer: { verified: false },
-      subscriptions: [],
-      transactions: [],
-      invoices: []
+      account: null,
+      records: []
     },
     validation: [],
     handoff: false
@@ -344,6 +348,7 @@ function openAICompatibleMissingReason(config) {
     return 'invalid_model_request_variant';
   }
   if (!config.llm.baseUrl) return 'missing_model_base_url';
+  if (!isSecureEndpoint(config.llm.baseUrl)) return 'insecure_model_base_url';
   if (!config.llm.apiKey) return 'missing_api_key';
   if (!config.llm.model) return 'missing_model_name';
   return '';
@@ -378,7 +383,7 @@ async function callOpenAICompatible({
       onToolCall: onKnowledgeToolCall
     });
     const tools = toolSession.enabled && useNativeKnowledgeTools
-      ? openAIKnowledgeTools()
+      ? openAIKnowledgeTools({ skillsEnabled: config.skills?.enabled !== false })
       : [];
     if (toolSession.enabled && !useNativeKnowledgeTools) {
       return callOpenAIReadOnlyCompatibility({
@@ -666,9 +671,12 @@ async function requestOpenAICompatibleOnce({
   onReplyDelta,
   serializedBody
 }) {
-  const response = await fetch(endpointFor(config, apiStyle), {
+  const endpoint = endpointFor(config, apiStyle);
+  if (!isSecureEndpoint(endpoint)) throw providerError('insecure_model_endpoint', apiStyle);
+  const response = await fetch(endpoint, {
     method: 'POST',
     signal,
+    redirect: 'error',
     headers: {
       authorization: `Bearer ${config.llm.apiKey}`,
       'content-type': 'application/json'
@@ -1381,9 +1389,9 @@ function compatibilityToolArguments({
         .map((item) => String(item?.mount_id || ''))
     );
     return {
-      id: searchedMounts.has('clink-payment-skills')
-        ? 'clink-payment-skills'
-        : 'clink-integ-skills'
+      id: searchedMounts.has('support-guidance')
+        ? 'support-guidance'
+        : 'support-workflows'
     };
   }
   return {};

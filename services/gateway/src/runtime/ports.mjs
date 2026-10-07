@@ -51,7 +51,6 @@ export function describeRuntimePorts(ports) {
 export const RUNTIME_BUNDLE_REQUIRED_METHODS = Object.freeze({
   model: ['generateAnswer'],
   knowledge: ['retrieve'],
-  tools: ['loadBillingContext', 'validateClinkSupportInput'],
   contextCards: ['select'],
   events: ['record', 'list'],
   conversations: ['recordTurn', 'list', 'get', 'insights'],
@@ -59,9 +58,9 @@ export const RUNTIME_BUNDLE_REQUIRED_METHODS = Object.freeze({
 });
 
 const batteryContracts = Object.freeze({
-  model: ['LLM API, local model, private model service, or company model gateway', 'Model swaps stay behind generateAnswer(query, context); frontend and OpenAPI do not change.'],
+  model: ['LLM API, local model, private model service, or hosted model endpoint', 'Model swaps stay behind generateAnswer(query, context); frontend and OpenAPI do not change.'],
   knowledge: ['image-bundled JSON, full-text search, vector RAG, or enterprise knowledge API', 'Knowledge swaps stay behind retrieve(input) and return cited evidence records.'],
-  tools: ['fixture tools, payment APIs, subscription APIs, risk APIs, or validation services', 'Tool swaps stay behind read/policy-gated methods; mutating actions require explicit policy gates.'],
+  tools: ['optional host-owned read-only business context', 'Business data stays optional; mutating actions require explicit policy gates and are not part of the default answer path.'],
   contextCards: ['local selector, product selector service, experiment runner, or personalization service', 'Card swaps return assistant.context_cards.v1 and never grant authorization.'],
   events: ['DynamoDB, stream, warehouse, or observability pipeline', 'Event swaps preserve event envelopes and identity-scope read rules.'],
   conversations: ['DynamoDB, warehouse, support console, or analytics pipeline', 'Conversation swaps preserve operator-only review APIs, identity-scope read rules, and safe redacted turn projections.'],
@@ -104,7 +103,7 @@ export function describeRuntimeBundle(ports, required = RUNTIME_BUNDLE_REQUIRED_
     name: 'customer-support-runtime-bundle',
     version: 'bundle.v1',
     status,
-    public_api: 'HTTP JSON behind company gateway',
+    public_api: 'versioned HTTP JSON API',
     orchestrator_entrypoint: 'createOrchestrator(config, runtime)',
     runtime_descriptor_endpoint: 'not exposed over HTTP',
     capability_descriptor_endpoint: 'not exposed over HTTP',
@@ -121,7 +120,7 @@ export function describeRuntimeBundle(ports, required = RUNTIME_BUNDLE_REQUIRED_
       'Frontend callers use HTTP JSON/OpenAPI only and never import runtime modules.',
       'The orchestrator is the backend entrypoint over runtime ports.',
       'Model and knowledge swaps must not change assistant.response.v1.',
-      'Auth, tenant scope, secrets, refunds, chargebacks, production actions, and handoff policy remain deterministic backend policy, not RAG/model decisions.',
+      'Identity, tenant scope, secrets, privileged actions, and handoff policy remain deterministic backend policy, not model decisions.',
       'Descriptors expose adapter metadata only; no callables, prompts, credentials, tokens, cookies, raw customer data, or preview URLs.'
     ]
   };

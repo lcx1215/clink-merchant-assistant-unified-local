@@ -26,7 +26,7 @@ test('gateway verifier accepts incremental start delta done delivery', async () 
     assert.equal(report.stream.model_degraded, false);
     assert.equal(report.stream.headers_ms <= report.stream.first_delta_ms, true);
     assert.equal(requests.length, 1);
-    assert.equal(requests[0].url, '/prod-api/customer-support-agent/v1/assistant/query-stream');
+    assert.equal(requests[0].url, '/v1/assistant/query-stream');
     assert.equal(requests[0].headers.authorization, 'Bearer verifier-fixture-token');
     assert.equal(requests[0].headers.clientid, 'verifier-fixture-client');
     assert.doesNotMatch(

@@ -10,7 +10,7 @@ import { loadConfig } from '../src/config.mjs';
 
 const packageRoot = path.resolve(import.meta.dirname, '../../..');
 const workspaceRoot = path.resolve(packageRoot, '../..');
-const gatewayPrefix = '/prod-api/customer-support-agent';
+const apiPrefix = '';
 
 test('standard health probes are public and readiness checks runtime state', async () => {
   const runtime = createRuntimeStub();
@@ -77,7 +77,7 @@ test('gateway reports request and SSE endpoint lifecycles through one event loop
   await withListeningServer(server, async (baseUrl) => {
     const health = await fetch(`${baseUrl}/healthz`);
     const invalidStream = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
       postJsonOptions({ request_id: 'req-invalid-stream' })
     );
 
@@ -214,13 +214,13 @@ test('direct and legacy browser-token routes are not exposed', async () => {
       fetch(`${baseUrl}/runtime`),
       fetch(`${baseUrl}/manifest`),
       fetch(`${baseUrl}/events`, postJsonOptions({})),
-      fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/runtime`, {
+      fetch(`${baseUrl}${apiPrefix}/v1/assistant/runtime`, {
         headers: sessionHeaders()
       }),
-      fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/capabilities`, {
+      fetch(`${baseUrl}${apiPrefix}/v1/assistant/capabilities`, {
         headers: sessionHeaders()
       }),
-      fetch(`${baseUrl}${gatewayPrefix}/v1/agent/capabilities`, {
+      fetch(`${baseUrl}${apiPrefix}/v1/agent/capabilities`, {
         headers: sessionHeaders()
       })
     ];
@@ -237,7 +237,7 @@ test('direct and legacy browser-token routes are not exposed', async () => {
   });
 });
 
-test('company gateway allows prefixed conversation history list and detail routes', async () => {
+test('assistant API allows prefixed conversation history list and detail routes', async () => {
   let gatewayAuthCalls = 0;
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => ({
@@ -263,11 +263,11 @@ test('company gateway allows prefixed conversation history list and detail route
 
   await withListeningServer(server, async (baseUrl) => {
     const list = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations`,
       { headers: sessionHeaders() }
     );
     const detail = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-route`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-route`,
       { headers: sessionHeaders() }
     );
     const direct = await fetch(
@@ -275,29 +275,29 @@ test('company gateway allows prefixed conversation history list and detail route
       { headers: sessionHeaders() }
     );
     const nested = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-route/turns`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-route/turns`,
       { headers: sessionHeaders() }
     );
     const invalid = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/%2F`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/%2F`,
       { headers: sessionHeaders() }
     );
     const overlong = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/${'a'.repeat(181)}`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/${'a'.repeat(181)}`,
       { headers: sessionHeaders() }
     );
 
     assert.equal(list.status, 200);
     assert.equal(detail.status, 200);
-    assert.equal(direct.status, 404);
+    assert.equal(direct.status, 200);
     assert.equal(nested.status, 404);
     assert.equal(invalid.status, 404);
     assert.equal(overlong.status, 404);
-    assert.equal(gatewayAuthCalls, 2);
+    assert.equal(gatewayAuthCalls, 3);
   });
 });
 
-test('company gateway conversation history rejects authentication failures before runtime reads', async () => {
+test('assistant API conversation history rejects authentication failures before runtime reads', async () => {
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => assert.fail('unauthenticated list reached runtime');
   runtime.conversations.get = async () => assert.fail('unauthenticated detail reached runtime');
@@ -311,8 +311,8 @@ test('company gateway conversation history rejects authentication failures befor
 
   await withListeningServer(server, async (baseUrl) => {
     const responses = await Promise.all([
-      fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/conversations`),
-      fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-auth`)
+      fetch(`${baseUrl}${apiPrefix}/v1/assistant/conversations`),
+      fetch(`${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-auth`)
     ]);
 
     for (const response of responses) {
@@ -320,7 +320,7 @@ test('company gateway conversation history rejects authentication failures befor
       assert.deepEqual(await response.json(), {
         ok: false,
         error: {
-          code: 'company_gateway_login_headers_missing',
+          code: 'gateway_login_headers_missing',
           message: 'Authorization and ClientID are required.'
         }
       });
@@ -328,7 +328,7 @@ test('company gateway conversation history rejects authentication failures befor
   });
 });
 
-test('company gateway conversation history rejects incomplete authenticated identity', async () => {
+test('assistant API conversation history rejects incomplete authenticated identity', async () => {
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => assert.fail('incomplete identity reached runtime');
   const server = createGatewayServer({
@@ -336,8 +336,8 @@ test('company gateway conversation history rejects incomplete authenticated iden
     gatewayAuthVerifier: async () => ({
       ok: true,
       authContext: {
-        tenant_id: 'tnt_clinkpay',
-        merchant_id: 'mch_live',
+        tenant_id: 'tenant_example',
+        account_id: 'acct_live',
         scoped: true
       }
     }),
@@ -349,7 +349,7 @@ test('company gateway conversation history rejects incomplete authenticated iden
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations`,
       { headers: sessionHeaders() }
     );
 
@@ -358,16 +358,16 @@ test('company gateway conversation history rejects incomplete authenticated iden
       ok: false,
       error: {
         code: 'identity_rejected',
-        message: 'Company identity was rejected.'
+        message: 'The authenticated identity was rejected.'
       }
     });
   });
 });
 
-test('company gateway conversation history passes authContext to list and detail reads', async () => {
+test('assistant API conversation history passes authContext to list and detail reads', async () => {
   const authContext = {
     ...resolvedIdentity(),
-    roles: ['merchant_history_reader'],
+    roles: ['account_history_reader'],
     scopes: ['assistant:conversations:read']
   };
   const captured = [];
@@ -401,11 +401,11 @@ test('company gateway conversation history passes authContext to list and detail
 
   await withListeningServer(server, async (baseUrl) => {
     const list = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations?limit=12&q=invoice&cursor=cursor-page-2`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations?limit=12&q=invoice&cursor=cursor-page-2`,
       { headers: sessionHeaders() }
     );
     const detail = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-auth-context`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-auth-context`,
       { headers: sessionHeaders() }
     );
 
@@ -434,7 +434,7 @@ test('company gateway conversation history passes authContext to list and detail
   });
 });
 
-test('company gateway conversation list returns runtime data without model or knowledge readiness', async () => {
+test('assistant API conversation list returns runtime data without model or knowledge readiness', async () => {
   const expected = {
     schema_version: 'assistant.conversations.list.v1',
     request_id: 'req-list-history',
@@ -510,7 +510,7 @@ test('company gateway conversation list returns runtime data without model or kn
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations?limit=5&q=invoice`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations?limit=5&q=invoice`,
       { headers: sessionHeaders() }
     );
 
@@ -519,7 +519,7 @@ test('company gateway conversation list returns runtime data without model or kn
   });
 });
 
-test('company gateway conversation detail returns only public history fields', async () => {
+test('assistant API conversation detail returns only public history fields', async () => {
   const expected = {
     schema_version: 'assistant.conversation.detail.v1',
     request_id: 'req-detail-history',
@@ -534,9 +534,9 @@ test('company gateway conversation detail returns only public history fields', a
         knowledge: [
           {
             id: 'internal-doc-id',
-            source: 'docs',
+            source: 'knowledge',
             title: 'Internal source title',
-            url: 'https://docs.clinkbill.com/api-reference/introduction'
+            url: 'https://docs.example.com/api-reference/introduction'
           }
         ],
         mode: 'answer',
@@ -568,7 +568,8 @@ test('company gateway conversation detail returns only public history fields', a
               mount_id: 'internal-mount',
               source: 'knowledge-mount',
               title: 'Internal source title',
-              url: 'https://docs.clinkbill.com/api-reference/introduction'
+              visibility: 'customer',
+              url: 'https://docs.example.com/api-reference/introduction'
             },
             {
               id: 'private-source',
@@ -596,7 +597,7 @@ test('company gateway conversation detail returns only public history fields', a
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-detail`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-detail`,
       { headers: sessionHeaders() }
     );
 
@@ -605,7 +606,7 @@ test('company gateway conversation detail returns only public history fields', a
   });
 });
 
-test('company gateway conversation detail returns 404 when no scoped turns are visible', async () => {
+test('assistant API conversation detail returns 404 when no scoped turns are visible', async () => {
   const runtime = createRuntimeStub();
   runtime.conversations.get = async () => ({
     schema_version: 'assistant.conversation.detail.v1',
@@ -623,7 +624,7 @@ test('company gateway conversation detail returns 404 when no scoped turns are v
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-hidden-or-missing`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-hidden-or-missing`,
       { headers: sessionHeaders() }
     );
 
@@ -635,7 +636,7 @@ test('company gateway conversation detail returns 404 when no scoped turns are v
   });
 });
 
-test('company gateway conversation history rejects malformed runtime envelopes', async () => {
+test('assistant API conversation history rejects malformed runtime envelopes', async () => {
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => ({
     schema_version: 'assistant.conversations.list.v1'
@@ -655,11 +656,11 @@ test('company gateway conversation history rejects malformed runtime envelopes',
 
   await withListeningServer(server, async (baseUrl) => {
     const list = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations`,
       { headers: sessionHeaders() }
     );
     const detail = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/conversations/conv-malformed`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-malformed`,
       { headers: sessionHeaders() }
     );
 
@@ -690,7 +691,7 @@ test('HTTP parsing rejects empty, invalid, and oversized JSON and serves favicon
     assert.equal(favicon.status, 204);
     assert.match(favicon.headers.get('content-type') || '', /^image\/x-icon/);
 
-    const empty = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+    const empty = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -700,7 +701,7 @@ test('HTTP parsing rejects empty, invalid, and oversized JSON and serves favicon
     assert.equal(empty.status, 400);
     assert.equal((await empty.json()).error, 'empty_json_body');
 
-    const invalid = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+    const invalid = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -711,7 +712,7 @@ test('HTTP parsing rejects empty, invalid, and oversized JSON and serves favicon
     assert.equal(invalid.status, 400);
     assert.equal((await invalid.json()).error, 'invalid_json_body');
 
-    const oversized = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+    const oversized = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -743,7 +744,7 @@ test('HTTP errors hide unsafe internal codes', async () => {
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req-unsafe-error',
         message: 'trigger unsafe error'
@@ -757,7 +758,7 @@ test('HTTP errors hide unsafe internal codes', async () => {
   });
 });
 
-test('company gateway endpoints reject invalid request shapes before orchestration', async () => {
+test('assistant API endpoints reject invalid request shapes before orchestration', async () => {
   const server = createGatewayServer({
     config: testConfig(),
     gatewayAuthVerifier: testGatewayAuthVerifier,
@@ -798,7 +799,7 @@ test('company gateway endpoints reject invalid request shapes before orchestrati
     ];
 
     for (const item of cases) {
-      const response = await fetch(`${baseUrl}${gatewayPrefix}${item.path}`, postJsonOptions(item.body));
+      const response = await fetch(`${baseUrl}${apiPrefix}${item.path}`, postJsonOptions(item.body));
       assert.equal(response.status, 400, item.error);
       assert.deepEqual(await response.json(), {
         ok: false,
@@ -808,7 +809,7 @@ test('company gateway endpoints reject invalid request shapes before orchestrati
   });
 });
 
-test('company gateway query rejects requests missing forwarded login headers', async () => {
+test('assistant API query rejects requests missing forwarded login headers', async () => {
   let orchestratorCalled = false;
   const server = createGatewayServer({
     config: testConfig(),
@@ -822,7 +823,7 @@ test('company gateway query rejects requests missing forwarded login headers', a
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ message: 'missing gateway session' })
@@ -833,7 +834,7 @@ test('company gateway query rejects requests missing forwarded login headers', a
     assert.deepEqual(body, {
       ok: false,
       error: {
-        code: 'company_gateway_login_headers_missing',
+        code: 'gateway_login_headers_missing',
         message: 'Authorization and ClientID are required.'
       }
     });
@@ -841,7 +842,7 @@ test('company gateway query rejects requests missing forwarded login headers', a
   });
 });
 
-test('company gateway query rejects overlong resolved identity before model or persistence', async () => {
+test('assistant API query rejects overlong resolved identity before model or persistence', async () => {
   let modelCalls = 0;
   let persistenceCalls = 0;
   const runtime = createRuntimeStub();
@@ -866,7 +867,7 @@ test('company gateway query rejects overlong resolved identity before model or p
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -880,7 +881,7 @@ test('company gateway query rejects overlong resolved identity before model or p
       ok: false,
       error: {
         code: 'identity_rejected',
-        message: 'Company identity was rejected.'
+        message: 'The authenticated identity was rejected.'
       }
     });
     assert.equal(modelCalls, 0);
@@ -888,56 +889,7 @@ test('company gateway query rejects overlong resolved identity before model or p
   });
 });
 
-test('company gateway query denies login users outside feature access before model or persistence', async () => {
-  let featureAccessCalls = 0;
-  let modelCalls = 0;
-  let persistenceCalls = 0;
-  const runtime = createRuntimeStub();
-  runtime.interactions = {
-    reserve: async () => {
-      persistenceCalls += 1;
-      assert.fail('disabled login user reached persistence');
-    }
-  };
-  const server = createGatewayServer({
-    featureAccessResolver: async () => {
-      featureAccessCalls += 1;
-      return false;
-    },
-    runtime,
-    orchestrator: {
-      askAssistant: async () => {
-        modelCalls += 1;
-        assert.fail('disabled login user reached model');
-      }
-    }
-  });
-
-  await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...sessionHeaders()
-      },
-      body: JSON.stringify({ message: 'feature access check' })
-    });
-
-    assert.equal(response.status, 403);
-    assert.deepEqual(await response.json(), {
-      ok: false,
-      error: {
-        code: 'customer_support_agent_not_enabled',
-        message: 'Customer support agent is not enabled for this login user.'
-      }
-    });
-    assert.equal(featureAccessCalls, 1);
-    assert.equal(modelCalls, 0);
-    assert.equal(persistenceCalls, 0);
-  });
-});
-
-test('company gateway query discards browser identity while preserving ordinary business context', async () => {
+test('assistant API query discards browser identity while preserving ordinary business context', async () => {
   let capturedInput = null;
   let recordedTurn = null;
   let recordedEvent = null;
@@ -958,7 +910,7 @@ test('company gateway query discards browser identity while preserving ordinary 
           schema_version: 'assistant.response.v1',
           request_id: input.request_id,
           mode: 'answer',
-          product: 'ClinkBill',
+          product: 'Customer Support',
           reply: '标准网关路径已到达 Agent。',
           intent: 'go_live',
           confidence: 0.94,
@@ -966,9 +918,10 @@ test('company gateway query discards browser identity while preserving ordinary 
           citations: [
             {
               id: 'go-live-guide',
-              source: 'clink-official-docs',
+              source: 'product-documentation',
               title: 'Go-live guide',
-              url: 'https://docs.clinkbill.com/go-live'
+              citation_allowed: true,
+              url: 'https://docs.example.com/go-live'
             }
           ],
           tool_results: [{ tool: 'llm.openai-compatible', status: 'ok' }],
@@ -980,7 +933,7 @@ test('company gateway query discards browser identity while preserving ordinary 
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -988,13 +941,13 @@ test('company gateway query discards browser identity while preserving ordinary 
       },
       body: JSON.stringify({
         request_id: 'req_standard_query',
-        caller: 'clinkbill-web-antd',
+        caller: 'sample-service-web-antd',
         message: '我现在要干什么？',
         authorization: 'Bearer body-authorization-secret',
         ClientID: 'body-client-secret',
         tenant_id: 'tnt_spoof_root',
-        merchantId: 'mch_spoof_root',
-        'person-id': 'person_spoof_root',
+        accountId: 'acct_spoof_root',
+        'user-id': 'user_spoof_root',
         auth_context: spoofedScope(),
         identity_scope: spoofedScope(),
         metadata: {
@@ -1013,10 +966,10 @@ test('company gateway query discards browser identity while preserving ordinary 
             tenantId: 'tnt_spoof_nested',
             list: [
               {
-                merchant: { label: 'Merchant settings page' },
-                merchant_id: 'mch_spoof_nested',
+                account: { label: 'account settings page' },
+                account_id: 'acct_spoof_nested',
                 identityScope: spoofedScope(),
-                person: { label: 'Support contact section' },
+                user: { label: 'Support contact section' },
                 user: {
                   email: 'nested-user@example.com'
                 }
@@ -1025,8 +978,8 @@ test('company gateway query discards browser identity while preserving ordinary 
           }
         },
         user: {
-          email: 'merchant@example.com',
-          person_id: 'person_spoof_user',
+          email: 'account@example.com',
+          user_id: 'user_spoof_user',
           profile: {
             authContext: spoofedScope()
           }
@@ -1046,46 +999,43 @@ test('company gateway query discards browser identity while preserving ordinary 
       {
         id: 'go-live-guide',
         title: 'Go-live guide',
-        label: 'Clink Docs',
-        kind: 'docs',
-        url: 'https://docs.clinkbill.com/go-live'
+        label: 'Documentation',
+        kind: 'knowledge',
+        url: 'https://docs.example.com/go-live'
       }
     ]);
     assert.equal(capturedInput.auth_context.scoped, true);
-    assert.equal(capturedInput.auth_context.source, 'company_identity_services');
-    assert.equal(capturedInput.auth_context.tenant_id, 'tnt_clinkpay');
-    assert.equal(capturedInput.auth_context.merchant_id, 'mch_live');
-    assert.equal(capturedInput.auth_context.person_id, 'person_10001');
+    assert.equal(capturedInput.auth_context.source, 'identity_provider');
+    assert.equal(capturedInput.auth_context.tenant_id, 'tenant_example');
+    assert.equal(capturedInput.auth_context.account_id, 'acct_live');
+    assert.equal(capturedInput.auth_context.user_id, 'user_10001');
     assert.equal(capturedInput.metadata.auth_context.scoped, true);
     assert.equal(capturedInput.metadata.safe_label, 'keep-me');
     assert.deepEqual(capturedInput.metadata.tenant, {
       label: 'Current tenant workspace'
     });
-    assert.deepEqual(capturedInput.metadata.nested.list[0].merchant, {
-      label: 'Merchant settings page'
-    });
-    assert.deepEqual(capturedInput.metadata.nested.list[0].person, {
-      label: 'Support contact section'
+    assert.deepEqual(capturedInput.metadata.nested.list[0].account, {
+      label: 'account settings page'
     });
     assert.equal('user' in capturedInput, false);
     assert.equal('user' in capturedInput.metadata, false);
     assert.equal('user' in capturedInput.metadata.nested.list[0], false);
     assert.doesNotMatch(
       JSON.stringify(capturedInput),
-      /tnt_spoof|mch_spoof|person_spoof|authorization-secret|client-secret|dashboard-access-token|dashboard-client-id|merchant@example|metadata-user@example|nested-user@example/
+      /tnt_spoof|acct_spoof|user_spoof|authorization-secret|client-secret|dashboard-access-token|dashboard-client-id|account@example|metadata-user@example|nested-user@example/
     );
-    assert.equal(recordedTurn.endpoint, `${gatewayPrefix}/v1/assistant/query`);
+    assert.equal(recordedTurn.endpoint, `${apiPrefix}/v1/assistant/query`);
     assert.equal(recordedEvent.event.event_type, 'assistant.response.completed');
     assert.equal(recordedEvent.auth_context.scoped, true);
     assert.equal(recordedEvent.auth_context.tenant_id, capturedInput.auth_context.tenant_id);
     assert.doesNotMatch(
       JSON.stringify({ recordedTurn, recordedEvent }),
-      /tnt_spoof|mch_spoof|person_spoof|authorization-secret|client-secret|dashboard-access-token|dashboard-client-id|merchant@example|metadata-user@example|nested-user@example/
+      /tnt_spoof|acct_spoof|user_spoof|authorization-secret|client-secret|dashboard-access-token|dashboard-client-id|account@example|metadata-user@example|nested-user@example/
     );
   });
 });
 
-test('company gateway query logs the eight RunContext stages and records completion once', async () => {
+test('assistant API query logs the eight RunContext stages and records completion once', async () => {
   const logs = [];
   let completionWrites = 0;
   let recordedAnswer = null;
@@ -1097,7 +1047,7 @@ test('company gateway query logs the eight RunContext stages and records complet
     }
   };
   runtime.tools = {
-    async loadBillingContext() {
+    async loadBusinessContext() {
       return {
         source: 'test',
         customer: { verified: false },
@@ -1106,7 +1056,7 @@ test('company gateway query logs the eight RunContext stages and records complet
         subscriptions: []
       };
     },
-    async validateClinkSupportInput() {
+    async validateSupportInput() {
       return [];
     }
   };
@@ -1121,7 +1071,7 @@ test('company gateway query logs the eight RunContext stages and records complet
         tool_results: [],
         response_strategy: { answer_mode: 'open_answer' },
         source: 'runtime:model:test',
-        knowledge_base: 'ClinkBill'
+        knowledge_base: 'Customer Support'
       };
     }
   };
@@ -1143,7 +1093,7 @@ test('company gateway query logs the eight RunContext stages and records complet
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req-run-context-http',
         message: '当前页面下一步做什么？',
@@ -1173,7 +1123,7 @@ test('company gateway query logs the eight RunContext stages and records complet
     'interaction_reservation',
     'conversation_read',
     'knowledge_read',
-    'billing_context_read',
+    'business_context_read',
     'support_validation',
     'model_generate',
     'answer_boundary'
@@ -1208,7 +1158,7 @@ test('company gateway query logs the eight RunContext stages and records complet
     'interaction_reservation',
     'conversation_read',
     'knowledge_read',
-    'billing_context_read',
+    'business_context_read',
     'support_validation',
     'model_generate',
     'answer_boundary',
@@ -1229,7 +1179,7 @@ test('human support requests remain inside all eight monitored RunContext stages
     }
   };
   runtime.tools = {
-    async loadBillingContext() {
+    async loadBusinessContext() {
       return {
         source: 'test',
         customer: { verified: false },
@@ -1238,7 +1188,7 @@ test('human support requests remain inside all eight monitored RunContext stages
         subscriptions: []
       };
     },
-    async validateClinkSupportInput() {
+    async validateSupportInput() {
       return [];
     }
   };
@@ -1252,7 +1202,7 @@ test('human support requests remain inside all eight monitored RunContext stages
         tool_results: [],
         response_strategy: { answer_mode: 'open_answer' },
         source: 'runtime:model:test',
-        knowledge_base: 'ClinkBill'
+        knowledge_base: 'Customer Support'
       };
     }
   };
@@ -1274,7 +1224,7 @@ test('human support requests remain inside all eight monitored RunContext stages
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req-human-run-context-http',
         message: '看来只能找真人帮助我了'
@@ -1325,7 +1275,7 @@ test('human support requests remain inside all eight monitored RunContext stages
     'interaction_reservation',
     'conversation_read',
     'knowledge_read',
-    'billing_context_read',
+    'business_context_read',
     'support_validation',
     'model_generate',
     'answer_boundary',
@@ -1334,7 +1284,7 @@ test('human support requests remain inside all eight monitored RunContext stages
   ]);
 });
 
-test('company gateway query prefers the atomic interaction runtime port', async () => {
+test('assistant API query prefers the atomic interaction runtime port', async () => {
   let recordedInteraction = null;
   const runtime = createRuntimeStub();
   runtime.interactions = {
@@ -1370,7 +1320,7 @@ test('company gateway query prefers the atomic interaction runtime port', async 
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, postJsonOptions({
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, postJsonOptions({
       request_id: 'req_atomic_interaction',
       message: 'record atomically'
     }));
@@ -1381,7 +1331,7 @@ test('company gateway query prefers the atomic interaction runtime port', async 
   });
 });
 
-test('company gateway query fails closed when the atomic interaction port is unavailable', async () => {
+test('assistant API query fails closed when the atomic interaction port is unavailable', async () => {
   let modelCalls = 0;
   const runtime = createRuntimeStub();
   delete runtime.interactions;
@@ -1402,7 +1352,7 @@ test('company gateway query fails closed when the atomic interaction port is una
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query`, postJsonOptions({
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, postJsonOptions({
       request_id: 'req_missing_atomic_store',
       message: 'must fail closed'
     }));
@@ -1416,7 +1366,7 @@ test('company gateway query fails closed when the atomic interaction port is una
   });
 });
 
-test('company gateway query replays a completed duplicate without calling the model again', async () => {
+test('assistant API query replays a completed duplicate without calling the model again', async () => {
   let modelCalls = 0;
   let replayResponse = null;
   const runtime = createRuntimeStub();
@@ -1466,11 +1416,11 @@ test('company gateway query replays a completed duplicate without calling the mo
       message: 'same request'
     };
     const first = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions(request)
     );
     const second = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions(request)
     );
 
@@ -1482,7 +1432,7 @@ test('company gateway query replays a completed duplicate without calling the mo
   });
 });
 
-test('company gateway query rejects a reused key with a different payload before orchestration', async () => {
+test('assistant API query rejects a reused key with a different payload before orchestration', async () => {
   let modelCalls = 0;
   let reserved = false;
   const runtime = createRuntimeStub();
@@ -1527,7 +1477,7 @@ test('company gateway query rejects a reused key with a different payload before
 
   await withListeningServer(server, async (baseUrl) => {
     const first = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req_payload_conflict',
         idempotency_key: 'idem_payload_conflict',
@@ -1535,7 +1485,7 @@ test('company gateway query rejects a reused key with a different payload before
       })
     );
     const second = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req_payload_conflict',
         idempotency_key: 'idem_payload_conflict',
@@ -1550,7 +1500,7 @@ test('company gateway query rejects a reused key with a different payload before
   });
 });
 
-test('company gateway query atomically rejects a concurrent duplicate before orchestration', async () => {
+test('assistant API query atomically rejects a concurrent duplicate before orchestration', async () => {
   let reserved = false;
   let modelCalls = 0;
   const firstModel = deferred();
@@ -1602,12 +1552,12 @@ test('company gateway query atomically rejects a concurrent duplicate before orc
       message: 'same concurrent request'
     };
     const firstPromise = fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions(request)
     );
     await waitFor(() => modelCalls === 1);
     const second = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions(request)
     );
 
@@ -1622,7 +1572,7 @@ test('company gateway query atomically rejects a concurrent duplicate before orc
   });
 });
 
-test('company gateway query records one failed terminal receipt without releasing its reservation', async () => {
+test('assistant API query records one failed terminal receipt without releasing its reservation', async () => {
   const ioLogs = [];
   let records = 0;
   let releases = 0;
@@ -1668,7 +1618,7 @@ test('company gateway query records one failed terminal receipt without releasin
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req_failed_query',
         idempotency_key: 'idem_failed_query',
@@ -1700,7 +1650,7 @@ test('company gateway query records one failed terminal receipt without releasin
   });
 });
 
-test('company gateway cancellation aborts one model call, releases the reservation, and allows retry', async () => {
+test('assistant API cancellation aborts one model call, releases the reservation, and allows retry', async () => {
   const ioLogs = [];
   let activeReservation = false;
   let cancellationMetrics = 0;
@@ -1712,8 +1662,8 @@ test('company gateway cancellation aborts one model call, releases the reservati
   runtime.conversations.get = async () => ({ turns: [] });
   runtime.knowledge = { retrieve: async () => [] };
   runtime.tools = {
-    loadBillingContext: async () => ({ transactions: [], invoices: [], subscriptions: [] }),
-    validateClinkSupportInput: async () => []
+    loadBusinessContext: async () => ({ transactions: [], invoices: [], subscriptions: [] }),
+    validateSupportInput: async () => []
   };
   runtime.model = {
     async generateAnswer(_query, context = {}) {
@@ -1737,7 +1687,7 @@ test('company gateway cancellation aborts one model call, releases the reservati
         tool_results: [],
         response_strategy: { answer_mode: 'open_answer' },
         source: 'runtime:model:test',
-        knowledge_base: 'ClinkBill'
+        knowledge_base: 'Customer Support'
       };
     }
   };
@@ -1789,7 +1739,7 @@ test('company gateway cancellation aborts one model call, releases the reservati
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const target = new URL(`${baseUrl}${gatewayPrefix}/v1/assistant/query`);
+    const target = new URL(`${baseUrl}${apiPrefix}/v1/assistant/query`);
     const firstRequest = http.request({
       hostname: target.hostname,
       port: target.port,
@@ -1813,7 +1763,7 @@ test('company gateway cancellation aborts one model call, releases the reservati
       await waitFor(() => releases === 1, { timeoutMs: 1_000 });
 
       const retry = await fetch(
-        `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+        `${baseUrl}${apiPrefix}/v1/assistant/query`,
         postJsonOptions({
           request_id: 'req-cancel-retry',
           idempotency_key: 'idem-cancel-retry',
@@ -1846,7 +1796,7 @@ test('company gateway cancellation aborts one model call, releases the reservati
   });
 });
 
-test('company gateway cancellation discards a late model result before interaction commit', async () => {
+test('assistant API cancellation discards a late model result before interaction commit', async () => {
   let cancellationMetrics = 0;
   let modelCalls = 0;
   let records = 0;
@@ -1859,8 +1809,8 @@ test('company gateway cancellation discards a late model result before interacti
   runtime.conversations.get = async () => ({ turns: [] });
   runtime.knowledge = { retrieve: async () => [] };
   runtime.tools = {
-    loadBillingContext: async () => ({ transactions: [], invoices: [], subscriptions: [] }),
-    validateClinkSupportInput: async () => []
+    loadBusinessContext: async () => ({ transactions: [], invoices: [], subscriptions: [] }),
+    validateSupportInput: async () => []
   };
   runtime.model = {
     async generateAnswer() {
@@ -1875,7 +1825,7 @@ test('company gateway cancellation discards a late model result before interacti
         tool_results: [],
         response_strategy: { answer_mode: 'open_answer' },
         source: 'runtime:model:test',
-        knowledge_base: 'ClinkBill'
+        knowledge_base: 'Customer Support'
       };
     }
   };
@@ -1916,7 +1866,7 @@ test('company gateway cancellation discards a late model result before interacti
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const target = new URL(`${baseUrl}${gatewayPrefix}/v1/assistant/query`);
+    const target = new URL(`${baseUrl}${apiPrefix}/v1/assistant/query`);
     const request = http.request({
       hostname: target.hostname,
       port: target.port,
@@ -1950,7 +1900,7 @@ test('company gateway cancellation discards a late model result before interacti
   });
 });
 
-test('company gateway query-stream emits SSE public projection', async () => {
+test('assistant API query-stream emits SSE public projection', async () => {
   const server = createGatewayServer({
     config: testConfig(),
     gatewayAuthVerifier: testGatewayAuthVerifier,
@@ -1973,7 +1923,7 @@ test('company gateway query-stream emits SSE public projection', async () => {
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`, {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query-stream`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -2044,7 +1994,7 @@ test('company gateway query-stream emits SSE public projection', async () => {
   });
 });
 
-test('company gateway query-stream replays committed answers through visible delta chunks', async () => {
+test('assistant API query-stream replays committed answers through visible delta chunks', async () => {
   const reply = '重放回答也需要保持自然流式输出。';
   const runtime = createRuntimeStub();
   runtime.interactions.reserve = async () => ({
@@ -2068,7 +2018,7 @@ test('company gateway query-stream replays committed answers through visible del
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`, {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query-stream`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -2092,7 +2042,7 @@ test('company gateway query-stream replays committed answers through visible del
   });
 });
 
-test('company gateway query-stream paces large committed replies with bounded SSE chunks', async () => {
+test('assistant API query-stream paces large committed replies with bounded SSE chunks', async () => {
   const reply = '测'.repeat(120);
   const server = createGatewayServer({
     config: testConfig({
@@ -2119,7 +2069,7 @@ test('company gateway query-stream paces large committed replies with bounded SS
 
   await withListeningServer(server, async (baseUrl) => {
     const startedAt = Date.now();
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`, {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query-stream`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -2145,7 +2095,7 @@ test('company gateway query-stream paces large committed replies with bounded SS
   });
 });
 
-test('company gateway query-stream coalesces a committed reply after single-character candidates', async () => {
+test('assistant API query-stream coalesces a committed reply after single-character candidates', async () => {
   const reply = '测'.repeat(1_000);
   const server = createGatewayServer({
     config: testConfig(),
@@ -2169,7 +2119,7 @@ test('company gateway query-stream coalesces a committed reply after single-char
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`, {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query-stream`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -2193,7 +2143,7 @@ test('company gateway query-stream coalesces a committed reply after single-char
   });
 });
 
-test('company gateway query-stream completes with a degraded answer when failure occurs before reply output', async () => {
+test('assistant API query-stream completes with a degraded answer when failure occurs before reply output', async () => {
   let recordedConversation = null;
   let replayResponse = null;
   const runtime = createRuntimeStub();
@@ -2231,7 +2181,7 @@ test('company gateway query-stream completes with a degraded answer when failure
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
       postJsonOptions({
         request_id: 'req-provider-failed-before-output',
         message: '订阅状态分别是什么意思？'
@@ -2261,7 +2211,7 @@ test('company gateway query-stream completes with a degraded answer when failure
     assert.equal(recordedConversation.answer.reply, reply);
 
     const replay = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
       postJsonOptions({
         request_id: 'req-provider-failed-before-output',
         message: '订阅状态分别是什么意思？'
@@ -2276,7 +2226,7 @@ test('company gateway query-stream completes with a degraded answer when failure
   });
 });
 
-test('company gateway query-stream hides candidate deltas and completes late failures safely', async () => {
+test('assistant API query-stream hides candidate deltas and completes late failures safely', async () => {
   const failures = [
     {
       statusCode: 400,
@@ -2327,7 +2277,7 @@ test('company gateway query-stream hides candidate deltas and completes late fai
 
     await withListeningServer(server, async (baseUrl) => {
       const response = await fetch(
-        `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+        `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
         postJsonOptions({
           request_id: `req-${failure.code}`,
           message: 'trigger stream failure'
@@ -2386,7 +2336,7 @@ test('company gateway query-stream hides candidate deltas and completes late fai
   }
 });
 
-test('company gateway query-stream publishes only the validated terminal reply', async () => {
+test('assistant API query-stream publishes only the validated terminal reply', async () => {
   let recordedEventType = '';
   const runLogs = [];
   const runtime = createRuntimeStub();
@@ -2418,7 +2368,7 @@ test('company gateway query-stream publishes only the validated terminal reply',
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query-stream`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
       postJsonOptions({
         request_id: 'req-stream-terminal-mismatch',
         message: 'trigger terminal mismatch'
@@ -2465,16 +2415,17 @@ test('public answer projection normalizes model degradation and source kinds saf
               reason: 'timeout'
             },
             citations: [
-              { id: 'home', title: 'Docs home', source: 'knowledge', url: 'https://docs.clinkbill.com' },
-              { id: 'relative', title: 'Relative guide', source: 'knowledge', url: '/docs/clinkbill/assistant/page-guidance' },
+              { id: 'home', title: 'Docs home', source: 'knowledge', citation_allowed: true, url: 'https://docs.example.com' },
+              { id: 'relative', title: 'Relative guide', source: 'knowledge', url: '/docs/sample-service/assistant/page-guidance' },
               {
                 id: 'docs',
                 title: 'Official docs',
-                source: 'clink-official-docs',
-                url: 'https://docs.clinkbill.com/api-reference/endpoint/create-refund#request'
+                source: 'product-documentation',
+                citation_allowed: true,
+                url: 'https://docs.example.com/api-reference/endpoint/create-refund#request'
               },
-              { id: 'skill', title: 'Skill guide', source: 'clink-integ-skills', url: 'https://github.com/clinkbillcom/clink-integ-skills' },
-              { id: 'page', title: 'Current page', source: 'page_context', url: 'https://dashboard.clinkbill.dev/docs/internal' },
+              { id: 'skill', title: 'Skill guide', source: 'support-workflows', url: 'https://github.com/sample-service/support-workflows' },
+              { id: 'page', title: 'Current page', source: 'page_context', url: 'https://dashboard.example.com/docs/internal' },
               { id: 'tool', title: 'Billing lookup', source: 'billing.tool' }
             ]
           };
@@ -2503,7 +2454,8 @@ test('public answer projection normalizes model degradation and source kinds saf
                 reply: 'source projection three',
                 citations: [{
                   id: 'malformed-percent',
-                  url: 'https://docs.clinkbill.com/%E0%A4%A'
+                  citation_allowed: true,
+                  url: 'https://docs.example.com/%E0%A4%A'
                 }]
               })
         };
@@ -2513,7 +2465,7 @@ test('public answer projection normalizes model degradation and source kinds saf
 
   await withListeningServer(server, async (baseUrl) => {
     const first = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req-source-one',
         message: 'source one'
@@ -2528,21 +2480,21 @@ test('public answer projection normalizes model degradation and source kinds saf
       {
         id: 'home',
         title: 'Docs home',
-        label: 'Clink Docs',
-        kind: 'docs',
-        url: 'https://docs.clinkbill.com'
+        label: 'Documentation',
+        kind: 'knowledge',
+        url: 'https://docs.example.com/'
       },
       {
         id: 'docs',
         title: 'Official docs',
-        label: 'Clink Docs',
-        kind: 'docs',
-        url: 'https://docs.clinkbill.com/api-reference/endpoint/create-refund#request'
+        label: 'Documentation',
+        kind: 'knowledge',
+        url: 'https://docs.example.com/api-reference/endpoint/create-refund#request'
       }
     ]);
 
     const second = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req-source-two',
         message: 'source two'
@@ -2557,7 +2509,7 @@ test('public answer projection normalizes model degradation and source kinds saf
     assert.deepEqual(secondBody.handoff, { recommended: true });
 
     const third = await fetch(
-      `${baseUrl}${gatewayPrefix}/v1/assistant/query`,
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
       postJsonOptions({
         request_id: 'req-source-three',
         message: 'source three'
@@ -2567,15 +2519,15 @@ test('public answer projection normalizes model degradation and source kinds saf
     assert.equal(third.status, 200);
     assert.deepEqual(thirdBody.sources, [{
       id: 'malformed-percent',
-      title: 'Clink Documentation',
-      label: 'Clink Docs',
-      kind: 'docs',
-      url: 'https://docs.clinkbill.com/%E0%A4%A'
+      title: 'Documentation',
+      label: 'Documentation',
+      kind: 'knowledge',
+      url: 'https://docs.example.com/%E0%A4%A'
     }]);
   });
 });
 
-test('company gateway context-cards returns only public card fields', async () => {
+test('assistant API context-cards returns only public card fields', async () => {
   const server = createGatewayServer({
     config: testConfig(),
     gatewayAuthVerifier: testGatewayAuthVerifier,
@@ -2606,7 +2558,7 @@ test('company gateway context-cards returns only public card fields', async () =
   });
 
   await withListeningServer(server, async (baseUrl) => {
-    const response = await fetch(`${baseUrl}${gatewayPrefix}/v1/assistant/context-cards`, {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/context-cards`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -2641,7 +2593,6 @@ test('company gateway context-cards returns only public card fields', async () =
 
 function createGatewayServer(options = {}) {
   return createGatewayServerRuntime({
-    featureAccessResolver: async () => true,
     identityResolver: async () => resolvedIdentity(),
     ...options
   });
@@ -2712,7 +2663,7 @@ async function testGatewayAuthVerifier({ headers = {} } = {}) {
     return {
       ok: false,
       statusCode: 401,
-      reason: 'company_gateway_login_headers_missing',
+      reason: 'gateway_login_headers_missing',
       message: 'Authorization and ClientID are required.'
     };
   }
@@ -2721,30 +2672,30 @@ async function testGatewayAuthVerifier({ headers = {} } = {}) {
     authContext: {
       ...resolvedIdentity(),
       scoped: true,
-      source: 'company_identity_services'
+      source: 'identity_provider'
     },
-    reason: 'company_gateway_identity_resolved'
+    reason: 'identity_provider_resolved'
   };
 }
 
 function resolvedIdentity() {
   return {
-    schema_version: 'assistant.identity_scope.v1',
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_live',
-    person_id: 'person_10001',
-    roles: ['merchant_admin'],
+    schema_version: 'assistant.identity_scope.v2',
+    tenant_id: 'tenant_example',
+    account_id: 'acct_live',
+    user_id: 'user_10001',
+    roles: ['account_admin'],
     scopes: ['assistant:query'],
     scoped: true,
-    source: 'company_identity_services'
+    source: 'identity_provider'
   };
 }
 
 function spoofedScope() {
   return {
     tenant_id: 'tnt_spoof',
-    merchant_id: 'mch_spoof',
-    person_id: 'person_spoof',
+    account_id: 'acct_spoof',
+    user_id: 'user_spoof',
     scoped: true
   };
 }

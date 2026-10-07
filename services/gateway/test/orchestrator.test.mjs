@@ -5,8 +5,8 @@ import { buildContextCardsEnvelope } from '../src/agent/contextCards.mjs';
 
 const config = {
   assistant: {
-    product: 'ClinkBill',
-    knowledgeBase: 'ClinkBill',
+    product: 'Customer Support',
+    knowledgeBase: 'Customer Support',
     confidenceThreshold: 0.68
   }
 };
@@ -99,7 +99,7 @@ test('ordinary business topics and page questions each use one model call', asyn
       request_id: `req-business-${index}`,
       message,
       page_context: {
-        title: 'Developers - Clink',
+        title: 'Developers - support',
         product_area: 'Developers',
         visible_text: 'API Keys Webhooks Checkout Session'
       }
@@ -110,7 +110,7 @@ test('ordinary business topics and page questions each use one model call', asyn
 
   assert.equal(seen.length, cases.length);
   assert.equal(seen.every(item => item.intent === 'general_support'), true);
-  assert.equal(seen.every(item => item.page === 'Developers - Clink'), true);
+  assert.equal(seen.every(item => item.page === 'Developers - support'), true);
 });
 
 test('provider-validated tool evidence clears only the recoverable knowledge-missing handoff', async () => {
@@ -118,8 +118,8 @@ test('provider-validated tool evidence clears only the recoverable knowledge-mis
     id: 'nearby-checkout-guide',
     title: 'Checkout overview',
     content: 'General checkout guidance.',
-    source: 'official_clink_docs',
-    url: 'https://docs.clinkbill.com/cn/build-integration'
+    source: 'product_documentation',
+    url: 'https://docs.example.com/cn/build-integration'
   }];
   Object.defineProperty(initialKnowledge, 'retrieval_meta', {
     value: {
@@ -149,8 +149,8 @@ test('provider-validated tool evidence clears only the recoverable knowledge-mis
           citations: [{
             id: 'openapi-create-checkout-session',
             title: 'Create checkout session',
-            source: 'official_clink_docs',
-            url: 'https://docs.clinkbill.com/cn/api-reference/endpoint/create-checkout-session'
+            source: 'product_documentation',
+            url: 'https://docs.example.com/cn/api-reference/endpoint/create-checkout-session'
           }],
           model_output: {
             schema_version: 'model.answer.v1',
@@ -191,7 +191,7 @@ test('answer-boundary replacement is degraded and not reported as reliable', asy
           tool_results: [{
             tool: 'model.answerBoundary',
             status: 'replaced_internal_terms',
-            reason: 'merchant_visible_internal_terms'
+            reason: 'customer_visible_internal_terms'
           }]
         };
       }
@@ -221,7 +221,7 @@ test('answer-boundary redaction preserves a reliable safe remainder', async () =
           tool_results: [{
             tool: 'model.answerBoundary',
             status: 'redacted_internal_terms',
-            reason: 'merchant_visible_internal_terms_redacted'
+            reason: 'customer_visible_internal_terms_redacted'
           }],
           model_output: {
             schema_version: 'model.answer.v1',
@@ -266,19 +266,19 @@ test('account-specific unresolved issues get a normal answer plus a support reco
   assert.deepEqual(capturedEscalation, {
     schema_version: 'assistant.handoff_decision.v1',
     recommended: true,
-    priority: 'P1',
-    type: 'human_authority_or_judgment_required',
-    reason: 'account_specific_state_required'
+    priority: 'P2',
+    type: 'agent_unable_to_resolve_reliably',
+    reason: 'cannot_verify_account_state'
   });
   assert.equal(answer.intent, 'general_support');
   assert.deepEqual(answer.handoff, {
     recommended: true,
-    priority: 'P1',
-    type: 'human_authority_or_judgment_required',
-    reason: 'account_specific_state_required'
+    priority: 'P2',
+    type: 'agent_unable_to_resolve_reliably',
+    reason: 'cannot_verify_account_state'
   });
   assert.match(answer.reply, /常见原因/);
-  assert.match(answer.reply, /平台的支持入口|官方支持渠道/);
+  assert.match(answer.reply, /当前服务的支持入口/);
 });
 
 test('support channel questions use a concise deterministic human bridge', async () => {
@@ -470,8 +470,8 @@ test('model uncertainty does not escalate answerable cited documentation', async
           id: 'webhook-doc',
           title: 'Webhook',
           content: 'Webhook 是服务端事件通知。',
-          source: 'official_clink_docs',
-          url: 'https://docs.clinkbill.com/developers/webhooks'
+          source: 'product_documentation',
+          url: 'https://docs.example.com/developers/webhooks'
         }];
         docs.retrieval_meta = {};
         return docs;
@@ -482,10 +482,10 @@ test('model uncertainty does not escalate answerable cited documentation', async
         return {
           ...modelAnswer('Webhook 是服务端事件通知。'),
           citations: [{
-            source: 'official_clink_docs',
+            source: 'product_documentation',
             id: 'webhook-doc',
             title: 'Webhook',
-            url: 'https://docs.clinkbill.com/developers/webhooks'
+            url: 'https://docs.example.com/developers/webhooks'
           }],
           model_output: {
             structured: true,
@@ -591,9 +591,9 @@ test('context cards keep page-specific ranking and general support intent', () =
     }
   });
 
-  assert.equal(result.cards[0].id, 'webhook-signature');
+  assert.equal(result.cards[0].id, 'explain-current-page');
   assert.equal(result.cards[0].intent, 'general_support');
-  assert.equal(result.cards[0].question, 'Webhook 验签失败怎么办？');
+  assert.equal(result.cards[0].question, '这个页面展示了什么？有哪些需要注意的？');
 });
 
 function runtime(overrides = {}) {
@@ -609,7 +609,7 @@ function runtime(overrides = {}) {
       }
     },
     tools: overrides.tools || {
-      async loadBillingContext() {
+      async loadBusinessContext() {
         return {
           source: 'test',
           customer: { verified: false },
@@ -618,7 +618,7 @@ function runtime(overrides = {}) {
           subscriptions: []
         };
       },
-      async validateClinkSupportInput() {
+      async validateSupportInput() {
         return [];
       }
     },
@@ -642,16 +642,16 @@ function modelAnswer(reply) {
       answer_mode: 'open_answer'
     },
     source: 'runtime:model:test',
-    knowledge_base: 'ClinkBill'
+    knowledge_base: 'Customer Support'
   };
 }
 
 function scopedIdentity() {
   return {
-    schema_version: 'assistant.identity_scope.v1',
+    schema_version: 'assistant.identity_scope.v2',
     scoped: true,
     tenant_id: 'tenant-1',
-    merchant_id: 'merchant-1',
-    person_id: 'person-1'
+    account_id: 'account-1',
+    user_id: 'user-1'
   };
 }

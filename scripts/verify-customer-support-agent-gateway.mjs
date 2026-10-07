@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-const STREAM_PATH = '/prod-api/customer-support-agent/v1/assistant/query-stream';
+const STREAM_PATH = '/v1/assistant/query-stream';
 const MAX_STREAM_BYTES = 65_536;
 
 const options = parseArgs(process.argv.slice(2));
@@ -337,7 +337,7 @@ function printHelp() {
   CUSTOMER_SUPPORT_AGENT_GATEWAY_AUTHORIZATION=<injected> \\
   CUSTOMER_SUPPORT_AGENT_GATEWAY_CLIENT_ID=<injected> \\
   node scripts/verify-customer-support-agent-gateway.mjs \\
-    --base https://company-gateway.example \\
+    --base https://gateway.example.test \\
     --timeout-ms 8000
 
 The credentials are sent only as Authorization and ClientID headers. They are

@@ -56,7 +56,7 @@ test('structured output parser rejects empty, non-object, missing reply, and inv
 test('builds answer envelope from structured model output and selected citations', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -69,11 +69,12 @@ test('builds answer envelope from structured model output and selected citations
           id: 'webhook-signature',
           title: 'Webhook signature',
           content: 'A',
-          source: 'official_clink_docs',
+          source: 'product_documentation',
+          visibility: 'customer',
           document_id: 'webhook-signature',
-          mount_id: 'clink-official-docs',
+          mount_id: 'product-documentation',
           canonical_id: 'webhook-signature',
-          url: 'https://docs.clinkbill.com/developers/webhooks'
+          url: 'https://docs.example.com/developers/webhooks'
         },
         { id: 'go-live', title: 'Go live', content: 'B' }
       ]
@@ -101,7 +102,7 @@ test('builds answer envelope from structured model output and selected citations
   assert.equal(answer.citations.length, 1);
   assert.equal(answer.citations[0].id, 'webhook-signature');
   assert.equal(answer.citations[0].document_id, 'webhook-signature');
-  assert.equal(answer.citations[0].mount_id, 'clink-official-docs');
+  assert.equal(answer.citations[0].mount_id, 'product-documentation');
   assert.equal(answer.citations[0].canonical_id, 'webhook-signature');
   assert.equal(answer.tool_results.find(result => result.tool === 'model.structuredOutput').status, 'ok');
 });
@@ -109,7 +110,7 @@ test('builds answer envelope from structured model output and selected citations
 test('removes model-written knowledge source lines from the reply body', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -120,16 +121,17 @@ test('removes model-written knowledge source lines from the reply body', () => {
       billing: { source: 'fixture' },
       knowledge: [
         {
-          id: 'clink-checkout-productid-priceid-pricedatalist',
+          id: 'support-checkout-productid-priceid-pricedatalist',
           title: 'Checkout Session',
-          source: 'curated_merchant_support_faq',
+          source: 'curated_support_faq',
           source_kind: 'curated_internal_integration_faq'
         },
         {
           id: 'checkout-session',
           title: 'Checkout Session',
-          source: 'official_clink_docs',
-          url: 'https://docs.clinkbill.com/guides/payments/checkout_session'
+          source: 'product_documentation',
+          visibility: 'customer',
+          url: 'https://docs.example.com/guides/payments/checkout_session'
         }
       ]
     },
@@ -138,7 +140,7 @@ test('removes model-written knowledge source lines from the reply body', () => {
         '创建 Checkout Session 时，注册商品传 productId 和 priceId。',
         '',
         '资料来源：',
-        'https://docs.clinkbill.com/guides/payments/checkout_session；Clink 商户端接入 FAQ（知识库：clink-checkout-productid-priceid-pricedatalist）'
+        'https://docs.example.com/guides/payments/checkout_session；support 商户端接入 FAQ（知识库：support-checkout-productid-priceid-pricedatalist）'
       ].join('\n'),
       confidence: 0.88,
       needs_handoff: false,
@@ -160,15 +162,15 @@ test('removes model-written knowledge source lines from the reply body', () => {
     answer.reply,
     '创建 Checkout Session 时，注册商品传 productId 和 priceId。'
   );
-  assert.doesNotMatch(answer.reply, /checkout_session|知识库：|clink-checkout-productid-priceid-pricedatalist/);
+  assert.doesNotMatch(answer.reply, /checkout_session|知识库：|support-checkout-productid-priceid-pricedatalist/);
   assert.equal(answer.citations.length, 1);
-  assert.equal(answer.citations[0].url, 'https://docs.clinkbill.com/guides/payments/checkout_session');
+  assert.equal(answer.citations[0].url, 'https://docs.example.com/guides/payments/checkout_session');
 });
 
 test('does not invent a public citation for curated knowledge with an internal URL', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -179,11 +181,11 @@ test('does not invent a public citation for curated knowledge with an internal U
       billing: { source: 'fixture' },
       knowledge: [
         {
-          id: 'clink-merchant-current-merchant-switching',
-          title: 'Current merchant switching',
-          source: 'curated_merchant_support_faq',
+          id: 'support-account-current-account-switching',
+          title: 'Current account switching',
+          source: 'curated_support_faq',
           source_kind: 'curated_internal_dashboard_faq',
-          url: '/docs/clinkbill/internal/merchant-support-faq/current-merchant-switching'
+          url: '/docs/sample-service/internal/account-support-faq/current-account-switching'
         }
       ]
     },
@@ -215,7 +217,7 @@ test('does not invent a public citation for curated knowledge with an internal U
 test('defaults to a public docs citation when model omits citation ids', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -226,16 +228,17 @@ test('defaults to a public docs citation when model omits citation ids', () => {
       billing: { source: 'fixture' },
       knowledge: [
         {
-          id: 'clink-checkout-productid-priceid-pricedatalist',
+          id: 'support-checkout-productid-priceid-pricedatalist',
           title: 'Checkout Session FAQ',
-          source: 'curated_merchant_support_faq',
+          source: 'curated_support_faq',
           source_kind: 'curated_internal_integration_faq'
         },
         {
           id: 'checkout-session',
           title: 'Checkout Session',
-          source: 'official_clink_docs',
-          url: 'https://docs.clinkbill.com/guides/payments/checkout_session'
+          source: 'product_documentation',
+          visibility: 'customer',
+          url: 'https://docs.example.com/guides/payments/checkout_session'
         }
       ]
     },
@@ -263,13 +266,13 @@ test('defaults to a public docs citation when model omits citation ids', () => {
   );
   assert.equal(answer.citations.length, 1);
   assert.equal(answer.citations[0].id, 'checkout-session');
-  assert.equal(answer.citations[0].url, 'https://docs.clinkbill.com/guides/payments/checkout_session');
+  assert.equal(answer.citations[0].url, 'https://docs.example.com/guides/payments/checkout_session');
 });
 
 test('replaces a model-selected adjacent-topic citation with a directly supporting guide', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -283,17 +286,19 @@ test('replaces a model-selected adjacent-topic citation with a directly supporti
         {
           id: 'docs-api-reference-javascript-sdk-1',
           title: 'JavaScript SDK',
-          source: 'official_clink_docs',
+          source: 'product_documentation',
           source_kind: 'llms-full',
-          url: 'https://docs.clinkbill.com/api-reference/javascript_sdk',
-          content: 'Launch Clink Checkout from browser applications.'
+          visibility: 'customer',
+          url: 'https://docs.example.com/api-reference/javascript_sdk',
+          content: 'Launch support Checkout from browser applications.'
         },
         {
           id: 'docs-finance-payout-1',
           title: 'Payout',
-          source: 'official_clink_docs',
+          source: 'product_documentation',
           source_kind: 'llms-full',
-          url: 'https://docs.clinkbill.com/finance/payout',
+          visibility: 'customer',
+          url: 'https://docs.example.com/finance/payout',
           content: 'Go to Balances > Payouts, add a verified bank account, then make a payout.'
         }
       ]
@@ -318,13 +323,13 @@ test('replaces a model-selected adjacent-topic citation with a directly supporti
 
   assert.equal(answer.citations.length, 1);
   assert.equal(answer.citations[0].id, 'docs-finance-payout-1');
-  assert.equal(answer.citations[0].url, 'https://docs.clinkbill.com/finance/payout');
+  assert.equal(answer.citations[0].url, 'https://docs.example.com/finance/payout');
 });
 
 test('applies the same citation correction across another business domain', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -338,17 +343,19 @@ test('applies the same citation correction across another business domain', () =
         {
           id: 'docs-api-reference-javascript-sdk-1',
           title: 'JavaScript SDK',
-          source: 'official_clink_docs',
+          source: 'product_documentation',
           source_kind: 'llms-full',
-          url: 'https://docs.clinkbill.com/api-reference/javascript_sdk',
-          content: 'Launch Clink Checkout from browser applications.'
+          visibility: 'customer',
+          url: 'https://docs.example.com/api-reference/javascript_sdk',
+          content: 'Launch support Checkout from browser applications.'
         },
         {
           id: 'docs-guides-resources-coupon-1',
           title: 'Coupon',
-          source: 'official_clink_docs',
+          source: 'product_documentation',
           source_kind: 'llms-full',
-          url: 'https://docs.clinkbill.com/guides/resources/coupon',
+          visibility: 'customer',
+          url: 'https://docs.example.com/guides/resources/coupon',
           content: 'Create a Coupon discount rule, then create Promotion Codes for customers.'
         }
       ]
@@ -373,13 +380,13 @@ test('applies the same citation correction across another business domain', () =
 
   assert.equal(answer.citations.length, 1);
   assert.equal(answer.citations[0].id, 'docs-guides-resources-coupon-1');
-  assert.equal(answer.citations[0].url, 'https://docs.clinkbill.com/guides/resources/coupon');
+  assert.equal(answer.citations[0].url, 'https://docs.example.com/guides/resources/coupon');
 });
 
 test('drops an unrelated public citation when no relevant official page is available', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -392,10 +399,11 @@ test('drops an unrelated public citation when no relevant official page is avail
       knowledge: [{
         id: 'docs-api-reference-javascript-sdk-1',
         title: 'JavaScript SDK',
-        source: 'official_clink_docs',
+        source: 'product_documentation',
         source_kind: 'llms-full',
-        url: 'https://docs.clinkbill.com/api-reference/javascript_sdk',
-        content: 'Launch Clink Checkout from browser applications.'
+        visibility: 'customer',
+        url: 'https://docs.example.com/api-reference/javascript_sdk',
+        content: 'Launch support Checkout from browser applications.'
       }]
     },
     rawText: JSON.stringify({
@@ -422,7 +430,7 @@ test('drops an unrelated public citation when no relevant official page is avail
 test('keeps a model-selected tool-verified citation across languages', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -435,10 +443,11 @@ test('keeps a model-selected tool-verified citation across languages', () => {
       knowledge: [{
         id: 'docs-finance-payout-1',
         title: 'Payout',
-        source: 'official_clink_docs',
+        source: 'product_documentation',
         source_kind: 'knowledge_tool',
+        visibility: 'customer',
         retrieved_via_tool: true,
-        url: 'https://docs.clinkbill.com/finance/payout',
+        url: 'https://docs.example.com/finance/payout',
         content: 'Make a payout from available balance to a verified bank account.'
       }]
     },
@@ -463,7 +472,7 @@ test('keeps a model-selected tool-verified citation across languages', () => {
   assert.deepEqual(answer.citations.map((item) => item.id), [
     'docs-finance-payout-1'
   ]);
-  assert.equal(answer.citations[0].url, 'https://docs.clinkbill.com/finance/payout');
+  assert.equal(answer.citations[0].url, 'https://docs.example.com/finance/payout');
 });
 
 test('accepts canonical and document IDs for the same tool citation', async () => {
@@ -472,12 +481,13 @@ test('accepts canonical and document IDs for the same tool citation', async () =
     id: 'docs-guides-resources-product',
     document_id: 'docs-guides-resources-product-1',
     canonical_id: 'docs-guides-resources-product',
-    mount_id: 'clink-official-docs',
+    mount_id: 'product-documentation',
     title: 'Product & Price',
-    source: 'official_clink_docs',
+    source: 'product_documentation',
     source_kind: 'llms-full',
+    visibility: 'customer',
     retrieved_via_tool: true,
-    url: 'https://docs.clinkbill.com/guides/resources/product',
+    url: 'https://docs.example.com/guides/resources/product',
     content: 'Subscriptions require a registered product and a recurring price.'
   }];
 
@@ -491,7 +501,7 @@ test('accepts canonical and document IDs for the same tool citation', async () =
     ]);
     assert.equal(
       citations[0].url,
-      'https://docs.clinkbill.com/guides/resources/product'
+      'https://docs.example.com/guides/resources/product'
     );
   }
 });
@@ -499,7 +509,7 @@ test('accepts canonical and document IDs for the same tool citation', async () =
 test('does not default to private skill citations when model omits citation ids', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -514,13 +524,13 @@ test('does not default to private skill citations when model omits citation ids'
           title: 'Skill playbook',
           source: 'implementation_playbook',
           source_kind: 'implementation_playbook',
-          url: 'https://docs.clinkbill.com/guides/payments/checkout_session'
+          url: 'https://docs.example.com/guides/payments/checkout_session'
         },
         {
-          id: 'clink-skill',
-          title: 'Clink skill',
-          source: 'clink_integ_skills',
-          url: 'https://docs.clinkbill.com/guides/payments/checkout_session'
+          id: 'support-skill',
+          title: 'support skill',
+          source: 'support_workflows',
+          url: 'https://docs.example.com/guides/payments/checkout_session'
         }
       ]
     },
@@ -549,7 +559,7 @@ test('does not default to private skill citations when model omits citation ids'
 test('removes textual source lines even when no public citation is selected', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -561,7 +571,7 @@ test('removes textual source lines even when no public citation is selected', ()
       knowledge: []
     },
     rawText: JSON.stringify({
-      reply: 'Use the merchant switcher in the upper-left corner.\n\nSources: current conversation and page context',
+      reply: 'Use the account switcher in the upper-left corner.\n\nSources: current conversation and page context',
       confidence: 0.88,
       needs_handoff: false,
       citation_ids: []
@@ -578,14 +588,14 @@ test('removes textual source lines even when no public citation is selected', ()
     source: 'runtime:model:openai-compatible'
   });
 
-  assert.equal(answer.reply, 'Use the merchant switcher in the upper-left corner.');
+  assert.equal(answer.reply, 'Use the account switcher in the upper-left corner.');
   assert.deepEqual(answer.citations, []);
 });
 
 test('does not let model-requested handoff override grounded local docs policy', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -599,8 +609,9 @@ test('does not let model-requested handoff override grounded local docs policy',
           id: 'checkout-session',
           title: 'Create Checkout Session',
           content: 'A',
-          source: 'official_clink_docs',
-          url: 'https://docs.clinkbill.com/api-reference/endpoint/create-checkout-session'
+          source: 'product_documentation',
+          visibility: 'customer',
+          url: 'https://docs.example.com/api-reference/endpoint/create-checkout-session'
         }
       ]
     },
@@ -632,7 +643,7 @@ test('does not let model-requested handoff override grounded local docs policy',
 test('model-requested handoff cannot override the Agent general-support decision', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -670,7 +681,7 @@ test('model-requested handoff cannot override the Agent general-support decision
 test('local policy handoff does not invent a public knowledge reference', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -708,7 +719,7 @@ test('local policy handoff does not invent a public knowledge reference', () => 
 test('explicit operator action requests get deterministic execution-boundary reply', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -718,7 +729,7 @@ test('explicit operator action requests get deterministic execution-boundary rep
       message: '我想让 agent 直接注册 webhook endpoint，可以吗？',
       billing: { source: 'fixture' },
       knowledge: [
-        { id: 'operator-plan', title: 'Operator plan', content: 'Use dry-run operator plan only.', source: 'clink_integ_skills' }
+        { id: 'operator-plan', title: 'Operator plan', content: 'Use dry-run operator plan only.', source: 'support_workflows' }
       ]
     },
     rawText: JSON.stringify({
@@ -741,7 +752,7 @@ test('explicit operator action requests get deterministic execution-boundary rep
 
   assert.equal(answer.needs_handoff, true);
   assert.match(answer.reply, /不能在聊天里直接替你执行/);
-  assert.match(answer.reply, /后端受控流程/);
+  assert.match(answer.reply, /授权的受控流程/);
   assert.doesNotMatch(answer.reply, /operator policy gate|dry-run|客服 agent/);
   assert.doesNotMatch(answer.reply, /推荐做法.*CLI.*agent 执行/);
 });
@@ -749,7 +760,7 @@ test('explicit operator action requests get deterministic execution-boundary rep
 test('operator boundaries preserve a safe model explanation instead of collapsing to a template', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -791,7 +802,7 @@ test('operator boundaries preserve a safe model explanation instead of collapsin
 test('operator boundaries preserve explicit non-execution explanations', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -833,7 +844,7 @@ test('operator boundaries preserve explicit non-execution explanations', () => {
 test('operator boundaries reject authorization claims after a non-execution disclaimer', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -867,14 +878,14 @@ test('operator boundaries reject authorization claims after a non-execution disc
     source: 'runtime:model:openai-compatible'
   });
 
-  assert.match(answer.reply, /真正执行需要在你们后端受控流程里完成/);
+  assert.match(answer.reply, /实际执行需要通过授权的受控流程完成/);
   assert.doesNotMatch(answer.reply, /让 Agent 执行注册/);
 });
 
-test('internal Skill interfaces are never returned as merchant-visible answers', () => {
+test('internal Skill interfaces are never returned as account-visible answers', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -886,7 +897,7 @@ test('internal Skill interfaces are never returned as merchant-visible answers',
       knowledge: []
     },
     rawText: JSON.stringify({
-      reply: '调用 load_skill，然后读取 skill://clink-integ-skills 里的内部接口。',
+      reply: '调用 load_skill，然后读取 skill://support-workflows 里的内部接口。',
       confidence: 0.9,
       needs_handoff: false,
       citation_ids: []
@@ -903,7 +914,7 @@ test('internal Skill interfaces are never returned as merchant-visible answers',
     source: 'runtime:model:openai-compatible'
   });
 
-  assert.doesNotMatch(answer.reply, /load_skill|skill:\/\/|clink-integ-skills/);
+  assert.doesNotMatch(answer.reply, /load_skill|skill:\/\/|support-workflows/);
   assert.equal(
     answer.tool_results.some((item) => (
       item.tool === 'model.answerBoundary'
@@ -913,10 +924,10 @@ test('internal Skill interfaces are never returned as merchant-visible answers',
   );
 });
 
-test('public Skill names documented by Clink remain merchant-visible', () => {
+test('public Skill names documented by support remain account-visible', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -935,17 +946,18 @@ test('public Skill names documented by Clink remain merchant-visible', () => {
           id: 'docs-agent-integration-1',
           canonical_id: 'docs-agent-integration',
           document_id: 'docs-agent-integration-1',
-          mount_id: 'clink-official-docs',
+          mount_id: 'product-documentation',
           title: 'Integrate with an AI Agent',
-          content: 'Clink publishes the public clink-integ-skills integration guide.',
-          source: 'official_clink_docs',
+          content: 'support publishes the public support-workflows integration guide.',
+          source: 'product_documentation',
           source_kind: 'llms-full',
-          url: 'https://docs.clinkbill.com/agent-integration'
+          visibility: 'customer',
+          url: 'https://docs.example.com/agent-integration'
         }
       ]
     },
     rawText: JSON.stringify({
-      reply: '可以使用 Clink 官方的 clink-integ-skills，让 AI Agent 按接入文档完成项目改造。',
+      reply: '可以使用 support 官方的 support-workflows，让 AI Agent 按接入文档完成项目改造。',
       confidence: 0.9,
       needs_handoff: false,
       citation_ids: ['docs-agent-integration-1']
@@ -962,7 +974,7 @@ test('public Skill names documented by Clink remain merchant-visible', () => {
     source: 'runtime:model:openai-compatible'
   });
 
-  assert.match(answer.reply, /clink-integ-skills/);
+  assert.match(answer.reply, /support-workflows/);
   assert.equal(
     answer.tool_results.some((item) => item.tool === 'model.answerBoundary'),
     false
@@ -970,18 +982,18 @@ test('public Skill names documented by Clink remain merchant-visible', () => {
   assert.deepEqual(answer.citations, [{
     id: 'docs-agent-integration-1',
     document_id: 'docs-agent-integration-1',
-    mount_id: 'clink-official-docs',
+    mount_id: 'product-documentation',
     canonical_id: 'docs-agent-integration',
     title: 'Integrate with an AI Agent',
-    source: 'official_clink_docs',
-    url: 'https://docs.clinkbill.com/agent-integration'
+    source: 'product_documentation',
+    url: 'https://docs.example.com/agent-integration'
   }]);
 });
 
-test('internal Skill CLI commands are never returned as merchant-visible answers', () => {
+test('internal Skill CLI commands are never returned as account-visible answers', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -993,7 +1005,7 @@ test('internal Skill CLI commands are never returned as merchant-visible answers
       knowledge: []
     },
     rawText: JSON.stringify({
-      reply: '运行 clink webhook endpoint ensure --save-secret --sync-env-file .env.local，然后读取 CLINKWEBHOOKSIGNINGKEY。',
+      reply: '运行 support webhook endpoint ensure --save-secret --sync-env-file .env.local，然后读取 supportWEBHOOKSIGNINGKEY。',
       confidence: 0.9,
       needs_handoff: false,
       citation_ids: []
@@ -1012,7 +1024,7 @@ test('internal Skill CLI commands are never returned as merchant-visible answers
 
   assert.doesNotMatch(
     answer.reply,
-    /clink webhook endpoint ensure|--save-secret|CLINKWEBHOOKSIGNINGKEY/
+    /support webhook endpoint ensure|--save-secret|supportWEBHOOKSIGNINGKEY/
   );
   assert.equal(
     answer.tool_results.some((item) => (
@@ -1026,7 +1038,7 @@ test('internal Skill CLI commands are never returned as merchant-visible answers
 test('mixed public API guidance keeps safe facts while redacting internal CLI details', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -1044,15 +1056,16 @@ test('mixed public API guidance keeps safe facts while redacting internal CLI de
         id: 'openapi-put-webhook-endpoints-ensure',
         title: 'PUT /webhook/endpoints/ensure',
         content: 'Create or update a webhook endpoint by URL.',
-        source: 'official_clink_docs',
+        source: 'product_documentation',
         source_kind: 'openapi',
-        url: 'https://docs.clinkbill.com/api-reference/endpoint/ensure-webhook-endpoint'
+        visibility: 'customer',
+        url: 'https://docs.example.com/api-reference/endpoint/ensure-webhook-endpoint'
       }]
     },
     rawText: JSON.stringify({
       reply: [
         '公开 API 是 PUT /webhook/endpoints/ensure，可按 URL 幂等创建或更新 endpoint。',
-        '运行 clink webhook endpoint ensure --save-secret --sync-env-file .env.local。',
+        '运行 support webhook endpoint ensure --save-secret --sync-env-file .env.local。',
         '签名配置应只保存到服务端环境或密钥管理系统，并在更新后重启服务。'
       ].join('\n'),
       confidence: 0.9,
@@ -1075,7 +1088,7 @@ test('mixed public API guidance keeps safe facts while redacting internal CLI de
   assert.match(answer.reply, /服务端环境或密钥管理系统/);
   assert.doesNotMatch(
     answer.reply,
-    /clink webhook endpoint ensure|--save-secret|--sync-env-file/
+    /support webhook endpoint ensure|--save-secret|--sync-env-file/
   );
   assert.equal(
     answer.tool_results.some((item) => (
@@ -1096,7 +1109,7 @@ test('mixed public API guidance keeps safe facts while redacting internal CLI de
 test('official OpenAPI operations remain visible even when a Skill has a similarly named CLI command', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -1112,12 +1125,13 @@ test('official OpenAPI operations remain visible even when a Skill has a similar
       knowledge: [{
         id: 'openapi-put-webhook-endpoints-ensure',
         document_id: 'openapi-put-webhook-endpoints-ensure',
-        mount_id: 'clink-official-docs',
+        mount_id: 'product-documentation',
         canonical_id: 'openapi-put-webhook-endpoints-ensure',
         title: 'Ensure Webhook Endpoint',
-        source: 'official_clink_docs',
+        source: 'product_documentation',
         source_kind: 'openapi',
-        url: 'https://docs.clinkbill.com/api-reference/endpoint/ensure-webhook-endpoint'
+        visibility: 'customer',
+        url: 'https://docs.example.com/api-reference/endpoint/ensure-webhook-endpoint'
       }]
     },
     rawText: JSON.stringify({
@@ -1150,7 +1164,7 @@ test('official OpenAPI operations remain visible even when a Skill has a similar
 test('keeps valid remote page guidance instead of replacing it with a local template', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -1171,7 +1185,7 @@ test('keeps valid remote page guidance instead of replacing it with a local temp
       knowledge: []
     },
     rawText: JSON.stringify({
-      reply: '先去 Settings > Merchant 检查 Logo 和时区，然后创建 Checkout Session。',
+      reply: '先去 Settings > account 检查 Logo 和时区，然后创建 Checkout Session。',
       confidence: 0.9,
       needs_handoff: false,
       citation_ids: []
@@ -1189,14 +1203,14 @@ test('keeps valid remote page guidance instead of replacing it with a local temp
   });
 
   assert.equal(answer.needs_handoff, false);
-  assert.equal(answer.reply, '先去 Settings > Merchant 检查 Logo 和时区，然后创建 Checkout Session。');
+  assert.equal(answer.reply, '先去 Settings > account 检查 Logo 和时区，然后创建 Checkout Session。');
   assert.equal(answer.tool_results.some(result => result.tool === 'model.answerBoundary'), false);
 });
 
 test('replaces remote replies that expose internal control-plane fields', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -1235,15 +1249,15 @@ test('replaces remote replies that expose internal control-plane fields', () => 
   assert.equal(answer.tool_results.some(result => result.tool === 'model.answerBoundary'), true);
 });
 
-test('preserves normal merchant-facing product, protocol, and dashboard terminology', () => {
+test('preserves normal customer-facing product, protocol, and dashboard terminology', () => {
   const modelReply = [
     '开发者页面是 Dashboard 里的后台接入入口。',
     '创建 Checkout Session 时可以使用 productId 和 priceId。',
-    'Webhook endpoint URL、raw body、HMAC、X-Clink 请求头和测试卡号 4242 都可能出现在正常接入说明里。'
+    'Webhook endpoint URL、raw body、HMAC、X-support 请求头和测试卡号 4242 都可能出现在正常接入说明里。'
   ].join(' ');
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -1284,7 +1298,7 @@ test('model output validation does not reclassify an already-classified message'
   const modelReply = '这是一次普通说明，不执行任何真实操作。';
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -1317,7 +1331,7 @@ test('model output validation does not reclassify an already-classified message'
 test('local policy ignores a model-requested handoff when grounded balance guidance is sufficient', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
-      assistant: { knowledgeBase: 'ClinkBill' },
+      assistant: { knowledgeBase: 'Customer Support' },
       modelGateway: { structuredOutput: true },
       model: { remoteConfidence: 0.78 }
     },
@@ -1364,7 +1378,7 @@ test('invalid structured model output is not promoted into reliable answer mater
   const answer = buildRemoteAnswerFromModelOutput({
     config: {
       assistant: {
-        knowledgeBase: 'ClinkBill',
+        knowledgeBase: 'Customer Support',
         confidenceThreshold: 0.68
       },
       modelGateway: { structuredOutput: true },
@@ -1457,7 +1471,7 @@ test('keeps model phrasing for page and clarification replies unless it leaks in
   for (const fixture of cases) {
     const answer = buildRemoteAnswerFromModelOutput({
       config: {
-        assistant: { knowledgeBase: 'ClinkBill' },
+        assistant: { knowledgeBase: 'Customer Support' },
         modelGateway: { structuredOutput: true },
         model: { remoteConfidence: 0.78 }
       },
@@ -1499,30 +1513,30 @@ test('citation selection does not default to every retrieved document', async ()
   assert.deepEqual(citations, []);
 });
 
-test('citation selection does not expose implementation playbooks to merchants', async () => {
+test('citation selection does not expose implementation playbooks to accounts', async () => {
   const { citationsForKnowledge } = await import('../src/runtime/modelOutput.mjs');
   const citations = citationsForKnowledge([
     {
       id: 'implementation-playbook',
       title: 'Restart or redeploy after signing key sync',
-      source: 'clink_integ_skills'
+      source: 'support_workflows'
     }
   ], ['implementation-playbook']);
 
   assert.deepEqual(citations, []);
 });
 
-test('citation selection does not turn internal merchant knowledge into a public docs link', async () => {
+test('citation selection does not turn internal account knowledge into a public docs link', async () => {
   const { citationsForKnowledge } = await import('../src/runtime/modelOutput.mjs');
   const citations = citationsForKnowledge([
     {
-      id: 'merchant-faq',
-      title: 'Merchant FAQ',
-      source: 'curated_merchant_support_faq',
+      id: 'account-faq',
+      title: 'account FAQ',
+      source: 'curated_support_faq',
       source_kind: 'curated_internal_integration_faq',
-      url: '/docs/clinkbill/internal/merchant-support-faq/dashboard-transaction-search-filters'
+      url: '/docs/sample-service/internal/account-support-faq/dashboard-transaction-search-filters'
     }
-  ], ['merchant-faq']);
+  ], ['account-faq']);
 
   assert.deepEqual(citations, []);
 });
@@ -1533,33 +1547,35 @@ test('citation selection keeps exact official URLs and rejects local or unrelate
     {
       id: 'official',
       title: 'Official webhook guide',
-      source: 'official_clink_docs',
-      url: 'https://docs.clinkbill.com/developers/webhooks'
+      source: 'product_documentation',
+      visibility: 'customer',
+      url: 'https://docs.example.com/developers/webhooks'
     },
     {
       id: 'relative',
       title: 'Relative local guide',
-      source: 'knowledge/payments-support.json',
-      url: '/docs/clinkbill/developers/webhooks'
+      source: 'internal',
+      url: '/docs/sample-service/developers/webhooks'
     },
     {
       id: 'playbook',
       title: 'Engineering playbook',
-      source: 'clink_integ_skills',
-      url: 'https://github.com/clinkbillcom/clink-integ-skills'
+      source: 'support_workflows',
+      source_kind: 'internal_workflow',
+      url: 'https://github.com/sample-service/support-workflows'
     },
     {
       id: 'dashboard',
       title: 'Internal dashboard guide',
-      source: 'knowledge/payments-support.json',
-      url: 'https://dashboard.clinkbill.dev/docs/internal'
+      source: 'internal',
+      url: 'https://dashboard.example.com/docs/internal'
     }
   ], ['official', 'relative', 'playbook', 'dashboard']);
 
   assert.deepEqual(citations, [{
     id: 'official',
     title: 'Official webhook guide',
-    source: 'official_clink_docs',
-    url: 'https://docs.clinkbill.com/developers/webhooks'
+    source: 'product_documentation',
+    url: 'https://docs.example.com/developers/webhooks'
   }]);
 });

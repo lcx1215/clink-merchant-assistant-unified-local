@@ -38,10 +38,10 @@ test('browser identity stripping recurses through arrays without deleting busine
     rows: [
       {
         tenant_id: 'spoofed',
-        merchant: { name: 'Business merchant' },
+        account: { name: 'Business account' },
         nested: {
           Authorization: 'Bearer secret',
-          personId: 'spoofed-person',
+          userId: 'spoofed-user',
           label: 'keep'
         }
       },
@@ -51,7 +51,7 @@ test('browser identity stripping recurses through arrays without deleting busine
     tenant: { display_name: 'Business tenant' },
     rows: [
       {
-        merchant: { name: 'Business merchant' },
+        account: { name: 'Business account' },
         nested: {
           label: 'keep'
         }
@@ -98,15 +98,16 @@ test('query normalization clamps scroll values and action building uses safe fal
 
   assert.deepEqual(buildOpenActions({
     citations: [
-      { id: 'relative', title: 'Relative', url: '/docs/internal' },
-      { id: 'github', title: 'Playbook', url: 'https://github.com/clinkbillcom/clink-integ-skills' },
-      { id: 'dashboard', title: 'Dashboard', url: 'https://dashboard.clinkbill.dev/docs/internal' },
-      { id: 'official', title: 'Webhook guide', url: 'https://docs.clinkbill.com/developers/webhooks' }
+      { id: 'relative', title: 'Relative', url: '/docs/internal', citation_allowed: true },
+      { id: 'github', title: 'Playbook', url: 'https://github.com/sample-service/support-workflows' },
+      { id: 'dashboard', title: 'Dashboard', url: 'https://dashboard.example.com/docs/internal' },
+      { id: 'untrusted', title: 'Untrusted', url: 'https://docs.example.com/internal' },
+      { id: 'official', title: 'Webhook guide', url: 'https://docs.example.com/developers/webhooks', citation_allowed: true }
     ],
     pageContext: {}
   }), [{
     type: 'open_url',
     label: 'Webhook guide',
-    url: 'https://docs.clinkbill.com/developers/webhooks'
+    url: 'https://docs.example.com/developers/webhooks'
   }]);
 });

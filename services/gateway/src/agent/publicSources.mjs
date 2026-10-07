@@ -1,16 +1,23 @@
-const PUBLIC_DOCS_HOST = 'docs.clinkbill.com';
+import { isIP } from 'node:net';
 
-export function normalizePublicClinkDocsUrl(value) {
+export function normalizePublicDocumentationUrl(value) {
   const raw = String(value || '').trim();
   if (!raw || raw.length > 300) return '';
 
   try {
     const url = new URL(raw);
+    const hostname = url.hostname.replace(/^\[|\]$/gu, '').toLowerCase();
+    const canonicalHostname = hostname.replace(/\.+$/u, '');
     if (
       url.protocol !== 'https:'
-      || url.hostname.toLowerCase() !== PUBLIC_DOCS_HOST
+      || !canonicalHostname
+      || hostname !== canonicalHostname
+      || url.port
       || url.username
       || url.password
+      || isIP(canonicalHostname)
+      || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/iu.test(canonicalHostname)
+      || !canonicalHostname.includes('.')
     ) return '';
     return url.toString();
   } catch {
@@ -18,6 +25,6 @@ export function normalizePublicClinkDocsUrl(value) {
   }
 }
 
-export function isPublicClinkDocsUrl(value) {
-  return Boolean(normalizePublicClinkDocsUrl(value));
+export function isPublicDocumentationUrl(value) {
+  return Boolean(normalizePublicDocumentationUrl(value));
 }

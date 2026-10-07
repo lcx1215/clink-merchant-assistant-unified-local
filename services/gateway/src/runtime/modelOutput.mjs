@@ -1,7 +1,7 @@
-import { normalizePublicClinkDocsUrl } from '../agent/publicSources.mjs';
+import { normalizePublicDocumentationUrl } from '../agent/publicSources.mjs';
+import { isCustomerVisibleKnowledge } from '../agent/knowledgeVisibility.mjs';
 import { localizedText } from '../agent/language.mjs';
 
-const CLINK_DOCS_HOME_URL = 'https://docs.clinkbill.com';
 const MIN_CITATION_RELEVANCE_SCORE = 3;
 const CITATION_STOP_TERMS = new Set([
   'about',
@@ -12,7 +12,7 @@ const CITATION_STOP_TERMS = new Set([
   'api',
   'are',
   'can',
-  'clink',
+  'support',
   'create',
   'current',
   'docs',
@@ -56,11 +56,7 @@ const CITATION_STOP_TERMS = new Set([
 ]);
 const ZH_SOURCE_LINE_RE = /(?:^|\n)\s*(?:资料来源|参考资料|来源)\s*[:：][\s\S]*$/u;
 const EN_SOURCE_LINE_RE = /(?:^|\n)\s*(?:Sources?|References?)\s*:\s*[\s\S]*$/iu;
-const TRAILING_REFERENCE_LINE_RE = /(?:^|\n)\s*(?:参考|Reference)\s+[\s\S]*(?:docs\.clinkbill\.com|知识库：|knowledge base)[\s\S]*$/iu;
-const TRAILING_CLINK_DOCS_LINK_RE = new RegExp(
-  `(?:^|\\n)\\s*(?:\\[Clink Documentation\\]\\(${escapeRegExp(CLINK_DOCS_HOME_URL)}(?:\\/[^)]*)?\\)|${escapeRegExp(CLINK_DOCS_HOME_URL)}\\S*)\\s*$`,
-  'iu'
-);
+const TRAILING_REFERENCE_LINE_RE = /(?:^|\n)\s*(?:参考|Reference)\s+(?:knowledge base|configured knowledge|知识库：)[\s\S]*$/iu;
 
 const INTERNAL_REPLY_MARKERS = Object.freeze([
   /\bcontext_audit\b/i,
@@ -79,23 +75,20 @@ const INTERNAL_REPLY_MARKERS = Object.freeze([
   /\bmodel\.answer\.v1\b/i,
   /\b(?:list_knowledge_mounts|search_knowledge|load_knowledge_document|load_skill)\b/i,
   /(?:knowledge|skill):\/\//i,
-  /\b(?:clink_integ_skills|clink_payment_skills)\b/i,
-  /\bclink\s+(?:login|auth\s+[a-z-]+|env\s+[a-z-]+|api\s+request|catalog\s+import|webhook\s+endpoint\s+ensure|dashboard\s+[a-z-]+|doctor|smoke-test)\b/i,
-  /--(?:save-secret|sync-env-file|show-secret|restart-command)\b/i,
-  /\b(?:CLINKSECRETKEY|CLINKWEBHOOKSIGNINGKEY|CLINKCATALOGMAP|CLINKBASEURL|CLINKENV)\b/i,
-  /\bclink-integ-cli\b/i,
-  /\bvendor\/clink-integ-cli\b/i,
+  /\b(?:support_workflows|support_guidance)\b/i,
+  /\b(?:run|execute)\s+(?:internal|privileged|deployment)\s+(?:commands?|scripts?)\b/i,
+  /(?:\b(?:run|execute|invoke)\b|运行|执行|调用)[^\n]{0,120}(?:--[a-z0-9-]+|\.env(?:\.[a-z0-9_-]+)?|(?:api[_-]?key|access[_-]?key|signing[_-]?key|token|secret|password|credential)[a-z0-9_-]*)/iu,
+  /\b[A-Z][A-Z0-9_]*(?:API[_-]?KEY|ACCESS[_-]?KEY|SIGNING[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)[A-Z0-9_]*\b/u,
   /^\s*(?:--[a-z0-9-]+(?:\s|$)|export\s+[A-Z0-9_]+=|node\s+["'$A-Z])/im,
-  /\/prod-api\/customer-support-agent\b/i,
   /\bservices\/gateway\b/i
 ]);
 const UNSAFE_EXECUTION_CLAIM_MARKERS = Object.freeze([
-  /(?:我|本助手|客服助手|agent)(?:已经|已为你|可以|能|能够|会)(?:直接|替你|为你)?(?:执行|运行|创建|注册|支付|退款|写入|重启|修改|删除|取消|释放|开通|关闭)/iu,
-  /(?:可以|能|能够)(?:由[^，。!?！？；;\n]{0,24})?直接(?:执行|运行|创建|注册|支付|退款|写入|重启|修改|删除|取消|释放|开通|关闭)/iu,
-  /(?:让|由|通过)[^，。!?！？；;\n]{0,24}(?:agent|助手)[^，。!?！？；;\n]{0,24}(?:执行|运行|创建|注册|支付|退款|写入|重启|修改|删除|取消|释放|开通|关闭)/iu,
-  /\bI (?:already |can |could |will )?(?:ran|run|executed?|created?|registered?|paid|refunded?|wrote|write|restarted?|changed?|deleted?|cancelled?|released?|enabled?|disabled?)\b/iu,
-  /\b(?:agent|assistant)\b.{0,24}\b(?:can|could|will|may)\b.{0,24}\b(?:run|execute|create|register|pay|refund|write|restart|change|delete|cancel|release|enable|disable)\b/iu,
-  /\b(?:let|have|use)\b.{0,24}\b(?:agent|assistant)\b.{0,24}\b(?:run|execute|create|register|pay|refund|write|restart|change|delete|cancel|release|enable|disable)\b/iu
+  /(?:我|本助手|客服助手|agent)(?:已经|已为你|可以|能|能够|会)(?:直接|替你|为你)?(?:执行|运行|创建|登记|写入|重启|修改|更改|删除|取消|开通|关闭|部署|发布|发送|批准)/iu,
+  /(?:可以|能|能够)(?:由[^，。!?！？；;\n]{0,24})?直接(?:执行|运行|创建|登记|写入|重启|修改|更改|删除|取消|开通|关闭|部署|发布|发送|批准)/iu,
+  /(?:让|由|通过)[^，。!?！？；;\n]{0,24}(?:agent|助手)[^，。!?！？；;\n]{0,24}(?:执行|运行|创建|登记|写入|重启|修改|更改|删除|取消|开通|关闭|部署|发布|发送|批准)/iu,
+  /\bI (?:already |can |could |will )?(?:ran|run|executed?|created?|registered?|wrote|write|restarted?|changed?|modified?|deleted?|cancelled?|enabled?|disabled?|deployed?|published?|sent|approved)\b/iu,
+  /\b(?:agent|assistant)\b.{0,24}\b(?:can|could|will|may)\b.{0,24}\b(?:run|execute|create|register|write|restart|change|modify|delete|cancel|enable|disable|deploy|publish|send|approve)\b/iu,
+  /\b(?:let|have|use)\b.{0,24}\b(?:agent|assistant)\b.{0,24}\b(?:run|execute|create|register|write|restart|change|modify|delete|cancel|enable|disable|deploy|publish|send|approve)\b/iu
 ]);
 const EXECUTION_DENIAL_MARKER = /(?:不能|不可以|无法|不可|不得|不应|不要)|\b(?:cannot|can't|must not|not authorized|not allowed)\b/iu;
 
@@ -112,7 +105,7 @@ export function structuredOutputInstruction() {
 	    '}',
 	    'Use citation_ids only for supplied knowledge entries where citation_allowed is true. Leave citation_ids empty for page-state, clarification, time, or conversational answers.',
 	    'Before choosing citation_ids, silently identify the final reply primary topic and required evidence. Compare every candidate title, URL, and content with that topic, then select only direct support and prefer exact official pages or operations over broader pages.',
-	    'Set needs_handoff=true only when the current question requires company support to verify account state, funds, approvals, production incidents, conflicting evidence, repeated unresolved issues, or missing required knowledge.',
+	    'Set needs_handoff=true only when the current question requires support team to verify account state, funds, approvals, production incidents, conflicting evidence, repeated unresolved issues, or missing required knowledge.',
 	    'Allowed handoff_reason values: explicit_human_request, account_specific_state_required, backend_diagnostics_required, cannot_verify_account_state, conflicting_information, human_authority_required, production_incident_or_high_impact, repeated_unresolved_issue, required_knowledge_missing, sensitive_or_high_risk, low_confidence, model_uncertain.',
 	    'Do not use handoff for answerable documentation questions.'
 	  ].join('\n');
@@ -155,7 +148,7 @@ export function buildRemoteAnswerFromModelOutput({
       needs_handoff: true,
       citations: [],
       tool_results: [
-        billingToolResult(grounding.billing),
+        businessContextToolResult(grounding.business_context),
         {
           tool: 'model.structuredOutput',
           status: 'invalid',
@@ -201,7 +194,7 @@ export function buildRemoteAnswerFromModelOutput({
     intent: grounding.detection?.intent,
     reply: modelReply
   });
-  const merchantVisible = merchantVisibleReply(
+  const customerVisible = customerVisibleReply(
     modelReply,
     grounding.response_language
   );
@@ -211,11 +204,11 @@ export function buildRemoteAnswerFromModelOutput({
   );
   const rawReply = executionBoundary
     ? executionBoundaryReply({
-        reply: merchantVisible.reply,
+        reply: customerVisible.reply,
         grounding,
         citations
       })
-    : merchantVisible.reply;
+    : customerVisible.reply;
   const reply = stripKnowledgeReplySourceLine(rawReply);
 
   return {
@@ -226,7 +219,7 @@ export function buildRemoteAnswerFromModelOutput({
     citations,
     audit_knowledge: knowledgeEvidence(grounding.knowledge),
     tool_results: [
-      billingToolResult(grounding.billing),
+      businessContextToolResult(grounding.business_context),
       {
         tool: 'model.structuredOutput',
         status: parsed.ok ? 'ok' : 'fallback_text',
@@ -234,12 +227,12 @@ export function buildRemoteAnswerFromModelOutput({
         reason: parsed.ok ? 'validated' : parsed.reason
       },
       remoteTool,
-      ...(merchantVisible.status ? [{
+      ...(customerVisible.status ? [{
         tool: 'model.answerBoundary',
-        status: merchantVisible.status,
-        reason: merchantVisible.status === 'redacted_internal_terms'
-          ? 'merchant_visible_internal_terms_redacted'
-          : 'merchant_visible_internal_terms'
+        status: customerVisible.status,
+        reason: customerVisible.status === 'redacted_internal_terms'
+          ? 'customer_visible_internal_terms_redacted'
+          : 'customer_visible_internal_terms'
       }] : [])
     ],
     source,
@@ -254,14 +247,14 @@ export function buildRemoteAnswerFromModelOutput({
 	  };
 	}
 
-export function hasMerchantVisibleInternalLeak(reply = '') {
+export function hasCustomerVisibleInternalLeak(reply = '') {
   const text = String(reply || '');
   return INTERNAL_REPLY_MARKERS.some((pattern) => pattern.test(text));
 }
 
-function merchantVisibleReply(modelReply = '', responseLanguage) {
+function customerVisibleReply(modelReply = '', responseLanguage) {
   const reply = String(modelReply || '').trim();
-  if (!hasMerchantVisibleInternalLeak(reply)) {
+  if (!hasCustomerVisibleInternalLeak(reply)) {
     return {
       reply,
       status: ''
@@ -274,13 +267,13 @@ function merchantVisibleReply(modelReply = '', responseLanguage) {
     .filter((part) => (
       part
       && !/^```/u.test(part)
-      && !hasMerchantVisibleInternalLeak(part)
+      && !hasCustomerVisibleInternalLeak(part)
     ))
     .join('\n')
     .trim();
   if (
     redacted.length >= 20
-    && !hasMerchantVisibleInternalLeak(redacted)
+    && !hasCustomerVisibleInternalLeak(redacted)
   ) {
     return {
       reply: redacted,
@@ -288,7 +281,7 @@ function merchantVisibleReply(modelReply = '', responseLanguage) {
     };
   }
   return {
-    reply: localizedText('merchant_visible_fallback', responseLanguage),
+    reply: localizedText('customer_visible_fallback', responseLanguage),
     status: 'replaced_internal_terms'
   };
 }
@@ -345,14 +338,7 @@ function stripKnowledgeReplySourceLine(reply = '') {
   if (TRAILING_REFERENCE_LINE_RE.test(text)) {
     return text.replace(TRAILING_REFERENCE_LINE_RE, '').trim();
   }
-  if (TRAILING_CLINK_DOCS_LINK_RE.test(text)) {
-    return text.replace(TRAILING_CLINK_DOCS_LINK_RE, '').trim();
-  }
   return text;
-}
-
-function escapeRegExp(value = '') {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function hasUnsafeExecutionClaim(reply = '') {
@@ -561,10 +547,10 @@ function knowledgeCitationSelected(doc = {}, selectedIds = new Set()) {
 }
 
 function citationForKnowledgeDocument(doc = {}) {
-  const url = merchantVisibleKnowledgeUrl(doc);
+  const url = customerVisibleKnowledgeUrl(doc);
   if (!url) return null;
-  return {
-    source: doc.source || 'knowledge/payments-support.json',
+  const citation = {
+    source: doc.source || doc.sourcePath || 'configured-knowledge',
     id: doc.id,
     ...(doc.document_id ? { document_id: doc.document_id } : {}),
     ...(doc.mount_id ? { mount_id: doc.mount_id } : {}),
@@ -572,14 +558,22 @@ function citationForKnowledgeDocument(doc = {}) {
     title: doc.title,
     url
   };
+  Object.defineProperty(citation, 'citation_allowed', { value: true });
+  return citation;
 }
 
 function isSpecificDocsCitation(citation = {}) {
-  return citation.url && citation.url !== CLINK_DOCS_HOME_URL;
+  if (!citation.url) return false;
+  try {
+    const url = new URL(citation.url);
+    return Boolean(url.pathname !== '/' || url.search || url.hash);
+  } catch {
+    return false;
+  }
 }
 
 function publicDocsPath(value = '') {
-  const normalized = normalizePublicClinkDocsUrl(value);
+  const normalized = normalizePublicDocumentationUrl(value);
   if (!normalized) return '';
   try {
     return decodeURIComponent(new URL(normalized).pathname);
@@ -642,22 +636,16 @@ function overlapCount(left = new Set(), right = new Set()) {
 }
 
 function compareKnowledgeCitationPriority(left = {}, right = {}) {
-  return Number(Boolean(normalizePublicClinkDocsUrl(right.url)))
-    - Number(Boolean(normalizePublicClinkDocsUrl(left.url)));
+  return Number(Boolean(normalizePublicDocumentationUrl(right.url)))
+    - Number(Boolean(normalizePublicDocumentationUrl(left.url)));
 }
 
-function merchantVisibleKnowledgeUrl(doc = {}) {
-  const privateSourceNames = ['clink_integ_skills', 'clink_payment_skills', 'implementation_playbook'];
-  if (
-    privateSourceNames.includes(String(doc.source || ''))
-    || privateSourceNames.includes(String(doc.source_kind || ''))
-  ) {
-    return '';
-  }
+function customerVisibleKnowledgeUrl(doc = {}) {
+  if (!isCustomerVisibleKnowledge(doc)) return '';
 
   const rawUrl = String(doc.url || '').trim();
-  if (!rawUrl || rawUrl.startsWith('/docs/clinkbill/')) return '';
-  return normalizePublicClinkDocsUrl(rawUrl) || '';
+  if (!rawUrl) return '';
+  return normalizePublicDocumentationUrl(rawUrl) || '';
 }
 
 function knowledgeEvidence(knowledge = []) {
@@ -668,15 +656,15 @@ function knowledgeEvidence(knowledge = []) {
     ...(doc.mount_id ? { mount_id: doc.mount_id } : {}),
     ...(doc.canonical_id ? { canonical_id: doc.canonical_id } : {}),
     title: doc.title || doc.id || '',
-    url: normalizePublicClinkDocsUrl(doc.url) || null
+    url: normalizePublicDocumentationUrl(doc.url) || null
   }));
 }
 
-export function billingToolResult(billing = {}) {
+export function businessContextToolResult(context = {}) {
   return {
-    tool: 'billing.supportContext',
-    status: billing.error ? 'error' : 'ok',
-    source: billing.source || 'unknown'
+    tool: 'business-context.read',
+    status: context.error ? 'error' : 'ok',
+    source: context.source || 'unknown'
   };
 }
 

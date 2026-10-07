@@ -28,20 +28,14 @@ const REQUIRED_COVERAGE = {
     'security'
   ],
   assignment_routes: [
-    'integration_validation',
-    'risk_guidance',
-    'support_triage'
+    'authorization_review',
+    'safety_review',
+    'support_contact',
+    'general_support'
   ],
   context_cards: [
-    'webhook-signature',
-    'go-live',
-    'checkout-session',
-    'available-balance',
-    'refund-review',
-    'subscription-lifecycle',
-    'catalog-pricing',
-    'agent-payment-session',
-    'individual-onboarding'
+    'ask-a-question',
+    'explain-current-page'
   ],
   audit_sources: [
     'assistant_query',
@@ -53,13 +47,7 @@ const REQUIRED_COVERAGE = {
     'usable',
     'rich'
   ],
-  page_module_transitions: [
-    'developers_webhooks_to_checkout',
-    'checkout_to_balance',
-    'balance_to_refund',
-    'refund_to_subscription',
-    'subscription_to_onboarding'
-  ]
+  page_module_transitions: []
 };
 
 export async function runContextEvals(options = {}) {
@@ -125,7 +113,7 @@ function createEvalModelPort(config) {
         const grounding = context.grounding || {};
         const citation = (grounding.knowledge || []).find(item => (
           typeof item?.url === 'string'
-          && item.url.startsWith('https://docs.clinkbill.com')
+          && item.url.startsWith('https://docs.example.com')
         ));
         const knowledgeText = String(citation?.content || grounding.knowledge?.[0]?.content || '')
           .replace(/\s+/g, ' ')

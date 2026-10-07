@@ -104,6 +104,56 @@ test('anthropic adapter runs and caches a bounded startup canary', async () => {
   }
 });
 
+test('anthropic adapter retries a failed readiness canary and caches recovery', async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        ok: false,
+        status: 503,
+        headers: { get: () => 'application/json' },
+        async json() {
+          return { error: { message: 'temporary provider outage' } };
+        }
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              reply: 'ready after retry',
+              confidence: 1,
+              needs_handoff: false,
+              citation_ids: []
+            })
+          }]
+        };
+      }
+    };
+  };
+
+  try {
+    const port = createPort({
+      baseUrl: 'https://anthropic.internal',
+      model: 'claude-test',
+      apiKey: 'test-key'
+    });
+    await assert.rejects(() => port.ready());
+    const recovered = await port.ready();
+    const cached = await port.ready();
+    assert.equal(calls, 2);
+    assert.equal(recovered, cached);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('anthropic adapter lets the model answer ordinary questions without retrieved knowledge', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({
@@ -174,12 +224,12 @@ test('anthropic adapter mounts llms-full in the system field', async () => {
         ...grounding(),
         system_knowledge_context: {
           status: 'loaded',
-          source_url: 'https://docs.clinkbill.com/llms-full.txt',
-          source_file: 'clink-official-docs.llms-full.txt',
+          source_url: 'https://docs.example.com/llms-full.txt',
+          source_file: 'product-documentation.llms-full.txt',
           bytes: 100,
           chars: 100,
           sha256: 'b'.repeat(64),
-          text: '# Webhooks\nSource: https://docs.clinkbill.com/webhooks\nOfficial webhook documentation.'
+          text: '# Webhooks\nSource: https://docs.example.com/webhooks\nOfficial webhook documentation.'
         }
       }
     });
@@ -278,7 +328,7 @@ test('anthropic adapter returns only the final answer after a read-only knowledg
         type: 'tool_use',
         id: 'toolu-1',
         name: 'load_skill',
-        input: { id: 'clink-integ-skills' }
+        input: { id: 'support-workflows' }
       }]
     },
     {
@@ -349,7 +399,7 @@ test('anthropic adapter forces a fresh search after a stale document id', async 
         name: 'load_knowledge_document',
         input: {
           id: 'stale-document',
-          mount_id: 'clink-official-docs',
+          mount_id: 'product-documentation',
           include_adjacent: false
         }
       }]
@@ -361,7 +411,7 @@ test('anthropic adapter forces a fresh search after a stale document id', async 
         name: 'search_knowledge',
         input: {
           query: 'fraud risk guidance',
-          mount_ids: ['clink-official-docs'],
+          mount_ids: ['product-documentation'],
           limit: 4
         }
       }]
@@ -407,10 +457,11 @@ test('anthropic adapter forces a fresh search after a stale document id', async 
             results: [{
               id: 'docs-risk',
               canonical_id: 'docs-risk',
-              mount_id: 'clink-official-docs',
+              mount_id: 'product-documentation',
               content_excerpt: 'Use risk controls and monitor suspicious payments.',
+              visibility: 'customer',
               citation_allowed: true,
-              url: 'https://docs.clinkbill.com/guides/risk/fraud'
+              url: 'https://docs.example.com/guides/risk/fraud'
             }]
           };
         }
@@ -445,7 +496,7 @@ test('anthropic adapter can cite public evidence returned by read-only search', 
         name: 'search_knowledge',
         input: {
           query: 'invoice history',
-          mount_ids: ['clink-official-docs'],
+          mount_ids: ['product-documentation'],
           limit: 4
         }
       }]
@@ -481,8 +532,8 @@ test('anthropic adapter can cite public evidence returned by read-only search', 
           id: 'webhook',
           title: 'Webhook',
           content: 'Receive event notifications.',
-          source: 'official_clink_docs',
-          url: 'https://docs.clinkbill.com/integration#webhooks'
+          source: 'product_documentation',
+          url: 'https://docs.example.com/integration#webhooks'
         }]
       }),
       message: '发票在哪里看',
@@ -509,11 +560,12 @@ test('anthropic adapter can cite public evidence returned by read-only search', 
             results: [{
               id: 'invoice',
               canonical_id: 'invoice',
-              mount_id: 'clink-official-docs',
+              mount_id: 'product-documentation',
               title: 'Invoice',
               content_excerpt: 'Review invoice history from Billing > Invoices.',
+              visibility: 'customer',
               citation_allowed: true,
-              url: 'https://docs.clinkbill.com/guides/billing/invoice'
+              url: 'https://docs.example.com/guides/billing/invoice'
             }]
           };
         }
@@ -525,7 +577,7 @@ test('anthropic adapter can cite public evidence returned by read-only search', 
     });
 
     assert.deepEqual(answer.citations.map((item) => item.id), ['invoice']);
-    assert.equal(answer.citations[0].url, 'https://docs.clinkbill.com/guides/billing/invoice');
+    assert.equal(answer.citations[0].url, 'https://docs.example.com/guides/billing/invoice');
     assert.deepEqual(bodies[0].tool_choice, {
       type: 'tool',
       name: 'search_knowledge'
@@ -558,7 +610,7 @@ test('anthropic adapter recovers a generic answer through forced read-only searc
         name: 'search_knowledge',
         input: {
           query: 'payout withdrawal',
-          mount_ids: ['clink-official-docs'],
+          mount_ids: ['product-documentation'],
           limit: 4
         }
       }]
@@ -602,9 +654,10 @@ test('anthropic adapter recovers a generic answer through forced read-only searc
               id: 'docs-payout',
               title: 'Payout',
               content_excerpt: 'Withdraw available funds to a verified bank account.',
-              source: 'official_clink_docs',
+              source: 'product_documentation',
+              visibility: 'customer',
               citation_allowed: true,
-              url: 'https://docs.clinkbill.com/cn/finance/payout'
+              url: 'https://docs.example.com/cn/finance/payout'
             }]
           };
         }
@@ -683,8 +736,8 @@ function createPort(anthropic = {}, {
   const port = createAnthropicCompatibleModelPort({
     config: {
       assistant: {
-        product: 'ClinkBill',
-        knowledgeBase: 'ClinkBill',
+        product: 'Customer Support',
+        knowledgeBase: 'Customer Support',
         confidenceThreshold: 0.68
       },
       model: {

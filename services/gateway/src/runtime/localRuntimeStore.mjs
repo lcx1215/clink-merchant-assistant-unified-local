@@ -7,6 +7,7 @@ import {
   identityScopeFromInput
 } from '../security/identityScope.mjs';
 import { attachPortMethods, createPortDescriptor } from './ports.mjs';
+import { interactionEndpointDomain } from './interactionIdentity.mjs';
 
 // This adapter is deliberately process-local. It makes the complete Agent
 // package runnable on a laptop without silently pretending to be DynamoDB.
@@ -359,7 +360,7 @@ function latestModel(answer) {
 
 function collectEvidence(answer) {
   return [...(Array.isArray(answer.evidence) ? answer.evidence : []), ...(Array.isArray(answer.citations) ? answer.citations : [])]
-    .filter(item => item && typeof item === 'object')
+    .filter(item => item && typeof item === 'object' && item.citation_allowed === true)
     .slice(0, 8)
     .map(item => ({
       id: String(item.id || ''),
@@ -368,7 +369,8 @@ function collectEvidence(answer) {
       canonical_id: String(item.canonical_id || ''),
       source: String(item.source || ''),
       title: String(item.title || ''),
-      url: String(item.url || '')
+      url: String(item.url || ''),
+      visibility: 'customer'
     }));
 }
 
@@ -496,15 +498,15 @@ function interactionKey(endpoint, input = {}) {
   const scope = identityScopeFromInput(input);
   return crypto.createHash('sha256').update(JSON.stringify({
     replayKey,
-    endpoint: String(endpoint || ''),
-    scope: [scope.tenant_id, scope.merchant_id, scope.person_id]
+    endpoint: interactionEndpointDomain(endpoint),
+    scope: [scope.tenant_id, scope.account_id, scope.user_id]
   })).digest('hex');
 }
 
 function interactionRequestHash({ endpoint = '', input = {} } = {}) {
   return crypto.createHash('sha256')
     .update(JSON.stringify(stableInteractionValue({
-      endpoint: String(endpoint || ''),
+      endpoint: interactionEndpointDomain(endpoint),
       input
     })))
     .digest('hex');

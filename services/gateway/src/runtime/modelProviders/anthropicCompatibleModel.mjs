@@ -32,13 +32,14 @@ import {
   knowledgeLoopEvidence,
   knowledgeRecoveryInstruction
 } from './knowledgeLoop.mjs';
+import { isSecureEndpoint } from '../../security/secureEndpoint.mjs';
 
 export function createAnthropicCompatibleModelPort({
   config,
   knowledgePort,
   systemKnowledge
 }) {
-  const configured = Boolean(config.anthropic.baseUrl && config.anthropic.model && (
+  const configured = Boolean(isSecureEndpoint(config.anthropic.baseUrl) && config.anthropic.model && (
     config.anthropic.apiKey || isLocalProxyUrl(config.anthropic.baseUrl)
   ));
   const metadata = anthropicProviderMetadata(config, configured);
@@ -63,11 +64,16 @@ export function createAnthropicCompatibleModelPort({
       async ready() {
         if (!configured) throw providerReadinessError('missing_api_key');
         if (!readinessPromise) {
-          readinessPromise = checkAnthropicCompatibleReadiness({
-            config,
-            metadata,
-            systemKnowledge
-          });
+          readinessPromise = Promise.resolve()
+            .then(() => checkAnthropicCompatibleReadiness({
+              config,
+              metadata,
+              systemKnowledge
+            }))
+            .catch((error) => {
+              readinessPromise = null;
+              throw error;
+            });
         }
         return readinessPromise;
       },
@@ -268,7 +274,7 @@ function readinessGrounding() {
     detection: { intent: 'general_support', confidence: 1 },
     response_strategy: { answer_mode: 'open_answer', action_requested: false },
     knowledge: [],
-    billing: { source: 'readiness-canary', customer: { verified: false } }
+    business_context: { source: 'readiness-canary', user_verified: false }
   };
 }
 
@@ -302,7 +308,9 @@ async function callAnthropicCompatible({
       identityScope: query.identity_scope || query.auth_context || {},
       onToolCall: onKnowledgeToolCall
     });
-    const tools = toolSession.enabled ? anthropicKnowledgeTools() : [];
+    const tools = toolSession.enabled
+      ? anthropicKnowledgeTools({ skillsEnabled: config.skills?.enabled !== false })
+      : [];
     const messages = [{
       role: 'user',
       content: buildProviderInput({
@@ -401,9 +409,12 @@ async function callAnthropicCompatible({
 }
 
 async function requestAnthropicOnce({ config, signal, serializedBody }) {
-  const response = await fetch(endpointFor(config), {
+  const endpoint = endpointFor(config);
+  if (!isSecureEndpoint(endpoint)) throw anthropicError('insecure_model_endpoint');
+  const response = await fetch(endpoint, {
     method: 'POST',
     signal,
+    redirect: 'error',
     headers: {
       'content-type': 'application/json',
       'anthropic-version': config.anthropic.version,
@@ -498,12 +509,7 @@ function anthropicError(code) {
 }
 
 function isLocalProxyUrl(value) {
-  try {
-    const url = new URL(value);
-    return ['127.0.0.1', 'localhost', '::1'].includes(url.hostname);
-  } catch {
-    return false;
-  }
+  return isSecureEndpoint(value) && /^http:/iu.test(String(value || '').trim());
 }
 
 function anthropicProviderMetadata(config, configured) {

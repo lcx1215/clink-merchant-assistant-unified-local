@@ -10,8 +10,8 @@ import { createModelProviderPort } from '../src/runtime/modelProviders/index.mjs
 
 const config = {
   assistant: {
-    product: 'ClinkBill',
-    knowledgeBase: 'ClinkBill',
+    product: 'Customer Support',
+    knowledgeBase: 'Customer Support',
     confidenceThreshold: 0.68
   },
   model: {
@@ -88,9 +88,9 @@ test('context cards follow the dashboard locale', () => {
     }
   });
 
-  assert.equal(result.cards[0].id, 'webhook-signature');
-  assert.equal(result.cards[0].label, 'Webhook signature failed');
-  assert.equal(result.cards[0].question, 'How do I troubleshoot a failed webhook signature?');
+  assert.equal(result.cards[0].id, 'explain-current-page');
+  assert.equal(result.cards[0].label, 'Explain this page');
+  assert.equal(result.cards[0].question, 'What does this page show, and what should I know?');
   assert.equal(result.cards[0].action.question, result.cards[0].question);
 });
 
@@ -124,7 +124,7 @@ test('clicking an English context card still uses one model call', async () => {
             answer_mode: 'open_answer'
           },
           source: 'runtime:model:test',
-          knowledge_base: 'ClinkBill'
+          knowledge_base: 'Customer Support'
         };
       }
     }
@@ -226,13 +226,14 @@ test('local knowledge provider synthesizes from bundled evidence without a remot
           id: 'webhook-signature',
           snippet: '使用原始请求体和时间戳计算签名。',
           title: 'Webhook 验签',
-          url: 'https://docs.clinkbill.com/webhooks/signatures'
+          visibility: 'customer',
+          url: 'https://docs.example.com/webhooks/signatures'
         }]
       }
     }
   );
 
-  assert.match(answer.reply, /内置支持资料摘要：使用原始请求体和时间戳计算签名/);
+  assert.match(answer.reply, /根据已配置的客服资料：使用原始请求体和时间戳计算签名/);
   assert.equal(provider.metadata.provider_id, 'local-knowledge');
   assert.equal(provider.metadata.live_external_systems, false);
   assert.equal(answer.tool_results.at(-1).fallback, false);
@@ -302,7 +303,7 @@ test('the model receives only the backend-selected handoff priority and type', (
   }));
 
   assert.deepEqual(providerInput.support_policy, {
-    recommend_company_support: true,
+    recommend_support_team: true,
     priority: 'P1',
     type: 'human_authority_or_judgment_required',
     reason_hint: 'account_specific_state_required'
@@ -342,7 +343,7 @@ test('invalid structured output and execution boundaries use the selected langua
   });
 
   assert.match(invalid.reply, /^The model response did not pass structured validation/);
-  assert.match(executionBoundary.reply, /^This action involves a real system/);
+  assert.match(executionBoundary.reply, /^This action changes a live system or access state/);
 });
 
 function runtime(overrides = {}) {
@@ -360,7 +361,7 @@ function runtime(overrides = {}) {
       }
     },
     tools: {
-      async loadBillingContext() {
+      async loadBusinessContext() {
         return {
           source: 'test',
           customer: {
@@ -371,7 +372,7 @@ function runtime(overrides = {}) {
           subscriptions: []
         };
       },
-      async validateClinkSupportInput() {
+      async validateSupportInput() {
         return [];
       }
     },
@@ -387,7 +388,7 @@ function runtime(overrides = {}) {
             answer_mode: 'open_answer'
           },
           source: 'runtime:model:test',
-          knowledge_base: 'ClinkBill'
+          knowledge_base: 'Customer Support'
         };
       }
     }

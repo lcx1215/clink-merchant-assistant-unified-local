@@ -11,7 +11,8 @@ import {
   KNOWLEDGE_CHUNK_OVERLAP,
   normalizeKnowledgeBundle
 } from './knowledgeChunks.mjs';
-import { normalizePublicClinkDocsUrl } from './publicSources.mjs';
+import { normalizePublicDocumentationUrl } from './publicSources.mjs';
+import { isCustomerVisibleKnowledge } from './knowledgeVisibility.mjs';
 import { canReadIdentityScopedRecord } from '../security/identityScope.mjs';
 import { loadMountedSkillContext } from './skills.mjs';
 
@@ -19,25 +20,10 @@ const bundleCache = new Map();
 const indexCache = new Map();
 const fullContextCache = new Map();
 const KNOWLEDGE_MOUNTS = Object.freeze({
-  'payments-support': {
-    uri: 'knowledge://payments-support',
-    file: 'payments-support.json',
-    role: 'merchant_support_facts'
-  },
-  'clink-official-docs': {
-    uri: 'knowledge://clink-official-docs',
-    file: 'clink-official-docs.json',
-    role: 'official_documentation_and_openapi'
-  },
-  'clink-integ-skills': {
-    uri: 'knowledge://clink-integ-skills',
-    file: 'clink-integ-skills.json',
-    role: 'integration_skill_source_knowledge'
-  },
-  'clink-payment-skills': {
-    uri: 'knowledge://clink-payment-skills',
-    file: 'clink-payment-skills.json',
-    role: 'payment_skill_source_knowledge'
+  'support-knowledge': {
+    uri: 'knowledge://support-knowledge',
+    file: 'support-knowledge.example.json',
+    role: 'customer_support_knowledge'
   }
 });
 const FIELD_WEIGHTS = Object.freeze({
@@ -441,8 +427,11 @@ export async function searchMountedKnowledge({
         summary: sanitizePageContextText(doc.summary || doc.content, 500),
         content_excerpt: sanitizePageContextText(doc.content, 1_200),
         evidence_role: isSkillReference(doc) ? 'implementation_playbook' : 'public_reference',
-        citation_allowed: Boolean(normalizePublicClinkDocsUrl(doc.url)),
-        url: normalizePublicClinkDocsUrl(doc.url) || null
+        citation_allowed: isCustomerVisibleKnowledge(doc)
+          && Boolean(normalizePublicDocumentationUrl(doc.url)),
+        visibility: sanitizeContextString(doc.visibility || doc.audience, 40),
+        customer_visible: doc.customer_visible === true || doc.customerVisible === true,
+        url: normalizePublicDocumentationUrl(doc.url) || null
       });
     }))
   });
@@ -506,7 +495,7 @@ export async function loadMountedSkill({
   skillProfilesPath = ''
 } = {}) {
   const requestedId = sanitizeContextString(id || skill_id || skillId, 120);
-  if (!['clink-integ-skills', 'clink-payment-skills'].includes(requestedId)) {
+  if (!['support-workflows', 'support-guidance'].includes(requestedId)) {
     throw knowledgeToolError('skill_id_invalid');
   }
   const context = await loadMountedSkillContext({
@@ -620,8 +609,9 @@ function selectMountedPaths(paths, requestedMountIds = []) {
   const ids = Array.isArray(requestedMountIds)
     ? requestedMountIds.filter(Boolean).map((item) => sanitizeContextString(item, 120))
     : [];
+  const configuredMountIds = new Set(paths.map(mountIdForPath));
   for (const id of ids) {
-    if (!Object.hasOwn(KNOWLEDGE_MOUNTS, id)) {
+    if (!configuredMountIds.has(id)) {
       throw knowledgeToolError('knowledge_mount_invalid');
     }
   }
@@ -645,11 +635,14 @@ function reassembleKnowledgeDocument(parts = []) {
       reassembleKnowledgeContent(sorted),
       Number.MAX_SAFE_INTEGER
     ),
-    url: normalizePublicClinkDocsUrl(first.url) || null,
-    source_url: first.url && !normalizePublicClinkDocsUrl(first.url)
+    url: normalizePublicDocumentationUrl(first.url) || null,
+    source_url: first.url && !normalizePublicDocumentationUrl(first.url)
       ? sanitizeContextText(first.url, 500)
       : null,
-    citation_allowed: Boolean(normalizePublicClinkDocsUrl(first.url)),
+    citation_allowed: isCustomerVisibleKnowledge(first)
+      && Boolean(normalizePublicDocumentationUrl(first.url)),
+    visibility: sanitizeContextString(first.visibility || first.audience, 40),
+    customer_visible: first.customer_visible === true || first.customerVisible === true,
     source: String(first.source || ''),
     source_kind: String(first.source_kind || ''),
     source_file: sanitizeContextText(first.source_file, 300),
@@ -730,22 +723,11 @@ function mountIdForPath(filePath) {
 }
 
 function knowledgeMountIdForDocument(doc = {}) {
+  if (doc.mount_id || doc.mountId) {
+    return String(doc.mount_id || doc.mountId).replace(/^knowledge:\/\//u, '');
+  }
   const source = String(doc.source || '');
-  if (source === 'official_clink_docs') return 'clink-official-docs';
-  if (source === 'clink_integ_skills') return 'clink-integ-skills';
-  if (source === 'clink_payment_skills') return 'clink-payment-skills';
-  if ([
-    'curated_internal_faq',
-    'curated_merchant_support_faq',
-    'curated_developer_integration_faq',
-    'sourcecode_pay_architecture_snapshot'
-  ].includes(source)) {
-    return 'payments-support';
-  }
-  if (source.endsWith('/payments-support.json') || source === 'payments-support') {
-    return 'payments-support';
-  }
-  return source.replace(/^knowledge\//u, '').replace(/\.json$/u, '') || 'additional-knowledge';
+  return source ? mountIdForPath(source) : 'additional-knowledge';
 }
 
 function emptyFullKnowledgeContext(reason) {
@@ -943,7 +925,7 @@ function preferredAdjacentDocument(candidate, group, candidateScores) {
 
 function evidenceFamily(doc = {}) {
   if (
-    doc.source === 'official_clink_docs'
+    doc.source === 'primary_documentation'
     || ['openapi', 'llms-full', 'seed-markdown'].includes(String(doc.source_kind || ''))
   ) {
     return 'official';
@@ -1173,14 +1155,14 @@ function packKnowledgeContext(candidates, {
 }
 
 function serializedKnowledgeChars(doc = {}) {
-  const publicUrl = normalizePublicClinkDocsUrl(doc.url);
+  const publicUrl = normalizePublicDocumentationUrl(doc.url);
   return JSON.stringify({
     id: String(doc.id || ''),
     title: String(doc.title || ''),
     content: String(doc.content || ''),
-    citation_allowed: Boolean(publicUrl),
+    citation_allowed: isCustomerVisibleKnowledge(doc),
     url: publicUrl || null,
-    evidence_role: ['clink_integ_skills', 'clink_payment_skills'].includes(String(doc.source || ''))
+    evidence_role: ['support_workflows', 'support_guidance'].includes(String(doc.source || ''))
       ? 'implementation_playbook'
       : 'public_reference'
   }).length + 2;
@@ -1220,6 +1202,11 @@ function normalizeKnowledgeDocument(doc = {}, sourcePath = '') {
   }
 
   normalized.source = normalized.source || portableSource(sourcePath);
+  normalized.evidence_role = isSkillReference(normalized)
+    ? 'implementation_playbook'
+    : 'public_reference';
+  normalized.citation_allowed = isCustomerVisibleKnowledge(normalized)
+    && Boolean(normalizePublicDocumentationUrl(normalized.url));
   normalized.canonical_id = normalized.canonical_id || normalized.id;
   normalized.document_id = normalized.document_id || normalized.id || normalized.canonical_id;
   normalized.mount_id = normalized.mount_id || knowledgeMountIdForDocument(normalized);
@@ -1346,9 +1333,9 @@ function sourceAuthorityBonus(doc, {
   apiQuestion
 }) {
   if (apiQuestion && doc.source_kind === 'openapi') return 8;
-  if (doc.source === 'official_clink_docs') return 4;
-  if (doc.source === 'clink_integ_skills') return 2;
-  if (doc.source === 'clink_payment_skills') return 1;
+  if (doc.source === 'primary_documentation') return 4;
+  if (doc.source === 'support_workflows') return 2;
+  if (doc.source === 'support_guidance') return 1;
   return 0;
 }
 
@@ -1424,7 +1411,7 @@ function normalizeSourceName(value) {
 }
 
 function isSkillReference(doc = {}) {
-  return ['clink_integ_skills', 'clink_payment_skills'].includes(String(doc.source || ''))
+  return ['support_workflows', 'support_guidance'].includes(String(doc.source || ''))
     || /skill-reference/i.test(String(doc.source_kind || ''));
 }
 
@@ -1469,15 +1456,23 @@ function recentConversationText(value = {}) {
 }
 
 function identityScopeForDocument(doc = {}) {
-  return doc.identity_scope
+  const scope = doc.identity_scope
     || doc.identityScope
     || doc.auth_context
     || doc.authContext
     || doc.access_scope
     || doc.accessScope
     || doc.metadata?.identity_scope
+    || doc.metadata?.identityScope
     || doc.metadata?.auth_context
-    || {};
+    || doc.metadata?.authContext
+    || doc.metadata?.access_scope
+    || doc.metadata?.accessScope;
+  if (scope === undefined || scope === null) return {};
+  if (typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).length === 0) {
+    return { scoped: true };
+  }
+  return scope;
 }
 
 async function loadKnowledgeSources(paths) {
@@ -1533,13 +1528,13 @@ function extractHttpMethods(query) {
 }
 
 function extractDocUrls(query) {
-  return unique(String(query || '').match(/https:\/\/docs\.clinkbill\.com\/[^\s)'"<>]+/gi) || [])
+  return unique(String(query || '').match(/https:\/\/[^\s)'"<>]+/gi) || [])
     .map((item) => canonicalDocMatchUrl(item.replace(/[.,;:]+$/, '')))
     .filter(Boolean);
 }
 
 function canonicalDocMatchUrl(value) {
-  const normalized = normalizePublicClinkDocsUrl(value);
+  const normalized = normalizePublicDocumentationUrl(value);
   if (!normalized) return '';
   const url = new URL(normalized);
   url.pathname = url.pathname.replace(/^\/(?:cn|en)(?=\/|$)/u, '') || '/';

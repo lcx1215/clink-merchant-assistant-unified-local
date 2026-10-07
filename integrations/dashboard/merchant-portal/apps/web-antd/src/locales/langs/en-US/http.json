@@ -1,7 +1,0 @@
-{
-  "apiRequestFailed": "Operation failed",
-  "operationSuccess": "Operation Successful",
-  "successTip": "Success",
-  "errorTip": "Error",
-  "loginTimeout": "Your session has timed out, please log in again"
-}

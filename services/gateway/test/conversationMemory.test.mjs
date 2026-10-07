@@ -4,11 +4,11 @@ import { hydrateConversationMemory } from '../src/agent/conversationMemory.mjs';
 import { buildProviderInput } from '../src/runtime/modelProviders/common.mjs';
 
 const identityScope = {
-  schema_version: 'assistant.identity_scope.v1',
+  schema_version: 'assistant.identity_scope.v2',
   scoped: true,
   tenant_id: 'tenant-1',
-  merchant_id: 'merchant-1',
-  person_id: 'person-1'
+  account_id: 'account-1',
+  user_id: 'user-1'
 };
 
 test('hydrates every scoped turn without a fixed turn or aggregate text budget', async () => {
@@ -20,7 +20,7 @@ test('hydrates every scoped turn without a fixed turn or aggregate text budget',
     intent: 'webhook_signature',
     page_context: { title: 'Webhooks', product_area: 'Developers' },
     knowledge: [{
-      mount_id: 'clink-official-docs',
+      mount_id: 'product-documentation',
       canonical_id: `webhook-${index}`,
       document_id: `webhook-${index}`,
       title: `Webhook ${index}`
@@ -48,7 +48,7 @@ test('hydrates every scoped turn without a fixed turn or aggregate text budget',
   assert.equal(hydrated.conversation_memory.turns.at(-1).question.startsWith('Question 11'), true);
   assert.equal(hydrated.conversation_memory.text.length > 1_000, true);
   assert.deepEqual(hydrated.conversation_memory.turns.at(-1).knowledge_refs, [{
-    mount_id: 'clink-official-docs',
+    mount_id: 'product-documentation',
     canonical_id: 'webhook-11',
     document_id: 'webhook-11',
     title: 'Webhook 11'
@@ -103,7 +103,7 @@ test('degrades to an empty memory when the conversation store is unavailable', a
 test('sends full hydrated history and prior knowledge references to the model provider', () => {
   const providerInput = JSON.parse(buildProviderInput({
     config: {
-      assistant: { product: 'ClinkBill' },
+      assistant: { product: 'Customer Support' },
       modelGateway: { structuredOutput: false }
     },
     query: {
@@ -118,7 +118,7 @@ test('sends full hydrated history and prior knowledge references to the model pr
           question: 'q'.repeat(240),
           answer: 'a'.repeat(320),
           knowledge_refs: [{
-            mount_id: 'clink-official-docs',
+            mount_id: 'product-documentation',
             canonical_id: `document-${index}`,
             document_id: `document-${index}`,
             title: `Document ${index}`
@@ -150,7 +150,7 @@ test('sends full hydrated history and prior knowledge references to the model pr
   assert.deepEqual(providerInput.persisted_conversation.prior_knowledge_refs.at(-1), {
     turn_index: 23,
     request_id: 'request-23',
-    mount_id: 'clink-official-docs',
+    mount_id: 'product-documentation',
     canonical_id: 'document-23',
     document_id: 'document-23',
     title: 'Document 23'
@@ -177,7 +177,7 @@ test('sends full hydrated history and prior knowledge references to the model pr
 test('final answer focus keeps all Skills mounted while prioritizing current branches and evidence', () => {
   const providerInput = JSON.parse(buildProviderInput({
     config: {
-      assistant: { product: 'ClinkBill' },
+      assistant: { product: 'Customer Support' },
       modelGateway: { structuredOutput: true }
     },
     query: {
@@ -200,7 +200,7 @@ test('final answer focus keeps all Skills mounted while prioritizing current bra
           intent: 'general_support',
           page_context: { title: 'Webhooks' },
           knowledge_refs: [{
-            mount_id: 'clink-official-docs',
+            mount_id: 'product-documentation',
             canonical_id: 'webhook-status',
             document_id: 'webhook-status',
             title: 'Webhook status'
@@ -212,7 +212,7 @@ test('final answer focus keeps all Skills mounted while prioritizing current bra
           intent: 'general_support',
           page_context: { title: 'Refunds' },
           knowledge_refs: [{
-            mount_id: 'clink-official-docs',
+            mount_id: 'product-documentation',
             canonical_id: 'webhook-status',
             document_id: 'webhook-status',
             title: 'Webhook status'
@@ -236,7 +236,7 @@ test('final answer focus keeps all Skills mounted while prioritizing current bra
         risk: 'routine'
       },
       skills: [{
-        id: 'clink-integ-skills',
+        id: 'support-workflows',
         workflow: [{ id: 'understand_integration_request' }],
         branches: [{
           id: 'webhook-api',
@@ -248,7 +248,7 @@ test('final answer focus keeps all Skills mounted while prioritizing current bra
           workflow: [{ id: 'sequence_checkout_dependencies' }]
         }]
       }, {
-        id: 'clink-payment-skills',
+        id: 'support-guidance',
         workflow: [{ id: 'understand_payment_request' }],
         branches: [{
           id: 'payment-refund-async',
@@ -263,19 +263,19 @@ test('final answer focus keeps all Skills mounted while prioritizing current bra
       knowledge: [{
         id: 'skill-webhook-workflow',
         document_id: 'skill-webhook-workflow',
-        mount_id: 'clink-integ-skills',
+        mount_id: 'support-workflows',
         canonical_id: 'skill-webhook-workflow',
         title: 'Webhook workflow',
         content: 'Use the webhook workflow to decide which evidence should be checked.',
-        source: 'clink_integ_skills'
+        source: 'support_workflows'
       }, {
         id: 'webhook-final-state',
         document_id: 'webhook-final-state',
-        mount_id: 'clink-official-docs',
+        mount_id: 'product-documentation',
         canonical_id: 'webhook-final-state',
         title: 'Webhook and final state',
         content: 'Webhook delivery and final payment state are separate evidence layers.',
-        url: 'https://docs.clinkbill.com/webhooks/final-state'
+        url: 'https://docs.example.com/webhooks/final-state'
       }],
       billing: {}
     }
@@ -320,7 +320,7 @@ test('final answer focus keeps all Skills mounted while prioritizing current bra
 test('answer focus keeps simple greetings brief without blocking general model answering', () => {
   const providerInput = JSON.parse(buildProviderInput({
     config: {
-      assistant: { product: 'ClinkBill' },
+      assistant: { product: 'Customer Support' },
       modelGateway: { structuredOutput: false }
     },
     query: {
@@ -358,7 +358,7 @@ test('answer focus keeps simple greetings brief without blocking general model a
 test('answer focus treats multi-status concept questions as detailed answers', () => {
   const providerInput = JSON.parse(buildProviderInput({
     config: {
-      assistant: { product: 'ClinkBill' },
+      assistant: { product: 'Customer Support' },
       modelGateway: { structuredOutput: true }
     },
     query: {

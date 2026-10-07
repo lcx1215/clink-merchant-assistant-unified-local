@@ -27,7 +27,7 @@ const PROBE_IDS = [
   'direct-routes-closed',
   'graceful-shutdown'
 ];
-const gatewayPrefix = '/prod-api/customer-support-agent';
+const apiPrefix = '';
 
 export function assertLoopbackUrl(value, label = 'service') {
   let url;
@@ -76,18 +76,18 @@ export async function runInternalTopologyVerification({
       clientId: 'internal-topology-client-b'
     };
     const resolvedIdentityA = {
-      schema_version: 'assistant.identity_scope.v1',
+      schema_version: 'assistant.identity_scope.v2',
       tenant_id: 'tnt_internal_topology',
-      merchant_id: 'mch_internal_topology',
-      person_id: 'person_internal_topology',
-      roles: ['merchant_admin'],
+      account_id: 'acct_internal_topology',
+      user_id: 'user_internal_topology',
+      roles: ['account_admin'],
       scopes: ['assistant:query'],
       scoped: true,
-      source: 'company_identity_services'
+      source: 'identity_provider'
     };
     const resolvedIdentityB = {
       ...resolvedIdentityA,
-      person_id: 'person_internal_topology_other'
+      user_id: 'user_internal_topology_other'
     };
     const config = loadConfig({
       NODE_ENV: 'production',
@@ -124,7 +124,7 @@ export async function runInternalTopologyVerification({
         runLogs.push(JSON.parse(line));
       },
       runtime,
-      companyIdentityResolver: async ({ authorization, clientId }) => {
+      identityResolver: async ({ authorization, clientId }) => {
         if (
           authorization === identityA.authorization
           && clientId === identityA.clientId
@@ -139,15 +139,6 @@ export async function runInternalTopologyVerification({
         }
         assert.fail('unexpected internal topology identity');
       },
-      companyFeatureAccessResolver: async ({ authorization, clientId }) => {
-        return (
-          authorization === identityA.authorization
-          && clientId === identityA.clientId
-        ) || (
-          authorization === identityB.authorization
-          && clientId === identityB.clientId
-        );
-      }
     });
     await withinDeadline(
       waitForListening(agentServer),
@@ -183,10 +174,10 @@ export async function runInternalTopologyVerification({
 
     const pageContext = {
       title: 'Internal topology verification',
-      product_area: 'developer',
-      url: '/developer/webhooks',
-      visible_section: 'Webhook delivery',
-      visible_text: 'Verify webhook delivery and payment status using local fixtures.'
+      product_area: 'profile',
+      url: '/settings/profile',
+      visible_section: 'Contact preferences',
+      visible_text: 'Verify safe page context and support guidance using local fixtures.'
     };
 
     const missingLoginHeaders = await postJson({
@@ -195,12 +186,12 @@ export async function runInternalTopologyVerification({
         caller: 'internal-topology',
         page_context: pageContext
       },
-      path: `${gatewayPrefix}/v1/assistant/context-cards`
+      path: `${apiPrefix}/v1/assistant/context-cards`
     });
     assert.equal(missingLoginHeaders.response.status, 401);
     assert.equal(
       missingLoginHeaders.json.error?.code,
-      'company_gateway_login_headers_missing'
+      'gateway_login_headers_missing'
     );
 
     const cards = await postGatewaySessionJson({
@@ -212,7 +203,7 @@ export async function runInternalTopologyVerification({
         request_id: `cards-${suffix}`
       },
       identity: identityA,
-      path: `${gatewayPrefix}/v1/assistant/context-cards`
+      path: `${apiPrefix}/v1/assistant/context-cards`
     });
     assert.equal(cards.response.status, 200);
     assert.equal(cards.json.schema_version, 'assistant.context_cards.v1');
@@ -225,12 +216,12 @@ export async function runInternalTopologyVerification({
     const conversationId = `conversation-${suffix}`;
     const spoofedIdentity = {
       tenant_id: 'tenant-attacker',
-      merchant_id: 'merchant-attacker',
-      person_id: 'person-attacker',
+      account_id: 'account-attacker',
+      user_id: 'user-attacker',
       auth_context: {
         tenant_id: 'tenant-attacker',
-        merchant_id: 'merchant-attacker',
-        person_id: 'person-attacker'
+        account_id: 'account-attacker',
+        user_id: 'user-attacker'
       }
     };
     const queryBody = {
@@ -240,7 +231,7 @@ export async function runInternalTopologyVerification({
         id: conversationId,
         session_id: `session-${suffix}`
       },
-      message: 'Webhook 失败时应该先检查什么？',
+      message: 'How can I update my contact preferences?',
       page_context: pageContext,
       request_id: `query-${suffix}`
     };
@@ -248,19 +239,19 @@ export async function runInternalTopologyVerification({
       baseUrl: agentBaseUrl,
       body: queryBody,
       identity: identityA,
-      path: `${gatewayPrefix}/v1/assistant/query`
+      path: `${apiPrefix}/v1/assistant/query`
     });
     assert.equal(query.response.status, 200);
     assert.equal(query.json.schema_version, 'assistant.response.v1');
     assert.equal(typeof query.json.reply, 'string');
     assert.ok(query.json.reply.trim().length > 0);
     assert.equal('confidence' in query.json, false);
-    assert.doesNotMatch(JSON.stringify(query.json), /tenant-attacker|merchant-attacker|person-attacker/);
+    assert.doesNotMatch(JSON.stringify(query.json), /tenant-attacker|account-attacker|user-attacker/);
     const replay = await postGatewaySessionJson({
       baseUrl: agentBaseUrl,
       body: queryBody,
       identity: identityA,
-      path: `${gatewayPrefix}/v1/assistant/query`
+      path: `${apiPrefix}/v1/assistant/query`
     });
     assert.equal(replay.response.status, 200);
     assert.deepEqual(replay.json, query.json);
@@ -274,14 +265,14 @@ export async function runInternalTopologyVerification({
     assert.equal(queryRuns[1].at(-1).io.replay_reads, 1);
     passProbe(probes, 'gateway-query', {
       public_projection: true,
-      company_identity_resolved: true,
+      identity_provider_resolved: true,
       idempotent_replay: true,
       model_calls: modelCalls,
       run_steps: queryRuns.map(run => run.length)
     });
 
     const streamResponse = await loopbackFetch(
-      new URL(`${gatewayPrefix}/v1/assistant/query-stream`, agentBaseUrl),
+      new URL(`${apiPrefix}/v1/assistant/query-stream`, agentBaseUrl),
       {
         body: JSON.stringify({
           caller: 'internal-topology',
@@ -350,7 +341,7 @@ export async function runInternalTopologyVerification({
         request_id: secondRequestId
       },
       identity: identityA,
-      path: `${gatewayPrefix}/v1/assistant/query`
+      path: `${apiPrefix}/v1/assistant/query`
     });
     assert.equal(secondQuery.response.status, 200);
     assert.equal(secondQuery.json.schema_version, 'assistant.response.v1');
@@ -359,7 +350,7 @@ export async function runInternalTopologyVerification({
     const conversationPageOne = await getGatewaySessionJson({
       baseUrl: agentBaseUrl,
       identity: identityA,
-      path: `${gatewayPrefix}/v1/assistant/conversations?limit=1`
+      path: `${apiPrefix}/v1/assistant/conversations?limit=1`
     });
     assert.equal(conversationPageOne.response.status, 200);
     assert.equal(
@@ -378,7 +369,7 @@ export async function runInternalTopologyVerification({
     const conversationPageTwo = await getGatewaySessionJson({
       baseUrl: agentBaseUrl,
       identity: identityA,
-      path: `${gatewayPrefix}/v1/assistant/conversations?limit=1&cursor=${
+      path: `${apiPrefix}/v1/assistant/conversations?limit=1&cursor=${
         encodeURIComponent(conversationPageOne.json.pagination.next_cursor)
       }`
     });
@@ -397,7 +388,7 @@ export async function runInternalTopologyVerification({
     const conversationDetail = await getGatewaySessionJson({
       baseUrl: agentBaseUrl,
       identity: identityA,
-      path: `${gatewayPrefix}/v1/assistant/conversations/${secondConversationId}`
+      path: `${apiPrefix}/v1/assistant/conversations/${secondConversationId}`
     });
     assert.equal(conversationDetail.response.status, 200);
     assert.equal(conversationDetail.json.conversation_id, secondConversationId);
@@ -407,12 +398,12 @@ export async function runInternalTopologyVerification({
     const otherIdentityList = await getGatewaySessionJson({
       baseUrl: agentBaseUrl,
       identity: identityB,
-      path: `${gatewayPrefix}/v1/assistant/conversations`
+      path: `${apiPrefix}/v1/assistant/conversations`
     });
     const otherIdentityDetail = await getGatewaySessionJson({
       baseUrl: agentBaseUrl,
       identity: identityB,
-      path: `${gatewayPrefix}/v1/assistant/conversations/${secondConversationId}`
+      path: `${apiPrefix}/v1/assistant/conversations/${secondConversationId}`
     });
     assert.equal(otherIdentityList.response.status, 200);
     assert.equal(otherIdentityList.json.conversations.length, 0);
@@ -452,15 +443,15 @@ export async function runInternalTopologyVerification({
     assert.match(dynamoRequestEvidence, new RegExp(`stream-${suffix}`));
     assert.doesNotMatch(
       dynamoRequestEvidence,
-      /tenant-attacker|merchant-attacker|person-attacker/
+      /tenant-attacker|account-attacker|user-attacker/
     );
     assert.doesNotMatch(
       dynamoRequestEvidence,
       /internal-topology-identity-a|internal-topology-client/
     );
     assert.match(dynamoRequestEvidence, /tnt_internal_topology/);
-    assert.match(dynamoRequestEvidence, /mch_internal_topology/);
-    assert.match(dynamoRequestEvidence, /person_internal_topology/);
+    assert.match(dynamoRequestEvidence, /acct_internal_topology/);
+    assert.match(dynamoRequestEvidence, /user_internal_topology/);
     passProbe(probes, 'browser-identity-untrusted', {
       browser_identity_spoof_rejected: true,
       real_identity_isolation: true,

@@ -9,8 +9,6 @@ import {
 } from '../agent/knowledge.mjs';
 import { buildContextCardsEnvelope } from '../agent/contextCards.mjs';
 import { createSystemKnowledgeRuntime } from '../agent/systemKnowledge.mjs';
-import { loadBillingContext } from '../integrations/payments.mjs';
-import { validateClinkSupportInput } from '../integrations/clinkValidation.mjs';
 import {
   createModelProviderPort,
   supportedModelProviders
@@ -46,10 +44,7 @@ export function createDefaultRuntime(config, options = {}) {
           'keyword-retrieval',
           'citations',
           'local-documents',
-          'official-clink-docs',
-          'openapi-endpoint-summaries',
-          'clink-integ-skills-guidance',
-          'clink-payment-skills-guidance',
+          'configured-knowledge-documents',
           'mounted-skill-guidance',
           'system-mounted-llms-full',
           'full-reassembled-context',
@@ -92,9 +87,8 @@ export function createDefaultRuntime(config, options = {}) {
             fullKnowledgeEnabled: input.fullKnowledgeEnabled ?? config.fullKnowledge?.enabled,
             paths: input.paths || config.knowledgePaths || [
               config.knowledgePath,
-              config.clinkOfficialDocsPath,
-              config.clinkSkillKnowledgePath,
-              config.clinkPaymentSkillsKnowledgePath
+              config.documentationPath,
+              config.workflowKnowledgePath
             ].filter(Boolean)
           });
         },
@@ -126,24 +120,18 @@ export function createDefaultRuntime(config, options = {}) {
       }
     );
   ports.knowledge = selectBatteryPort('knowledge', localJsonKnowledgePort, batteries);
-  const productionGeneralSupport = config.gatewayAuth?.production === true;
   ports.tools = selectBatteryPort('tools', attachPortMethods(
       createPortDescriptor({
         kind: 'tool',
-        name: productionGeneralSupport
-          ? 'general-support-tools'
-          : 'local-fixture-business-tools',
-        capabilities: productionGeneralSupport
-          ? ['no-account-data', 'clink-integration-validation', 'read-only']
-          : ['billing-context', 'fixture-payments', 'clink-integration-validation', 'read-only']
+        name: 'optional-business-context-tools',
+        capabilities: ['optional-host-data', 'support-input-validation', 'read-only']
       }),
       {
-        async loadBillingContext(input) {
-          if (productionGeneralSupport) return unavailableBillingContext();
-          return loadBillingContext(input, config);
+        async loadBusinessContext() {
+          return unavailableBusinessContext();
         },
-        async validateClinkSupportInput(input) {
-          return validateClinkSupportInput(input);
+        async validateSupportInput() {
+          return [];
         }
       }
     ), batteries);
@@ -214,7 +202,7 @@ export function createDefaultRuntime(config, options = {}) {
         runtime_bundle: runtimeBundle,
         runtime: describeRuntimePorts(ports),
         contract: {
-          public_api: 'HTTP JSON behind company gateway',
+          public_api: 'versioned HTTP JSON API',
           adapter_boundary: 'package-local runtime ports',
           runtime_bundle: runtimeBundle,
           live_external_systems: Boolean(effectiveModelMetadata.live_external_systems),
@@ -244,7 +232,7 @@ export function createDefaultRuntime(config, options = {}) {
           execution_boundary: {
             schema_version: 'assistant.execution_boundary.v1',
             default_execution: 'blocked',
-            message: 'The customer-support Agent answers and routes support requests only; it does not expose CLI, deployment, secret, or operator action endpoints.'
+            message: 'The assistant answers from configured knowledge; it does not perform account changes or privileged actions.'
           }
         }
       };
@@ -255,9 +243,8 @@ export function createDefaultRuntime(config, options = {}) {
 function configuredKnowledgePaths(config) {
   return config.knowledgePaths || [
     config.knowledgePath,
-    config.clinkOfficialDocsPath,
-    config.clinkSkillKnowledgePath,
-    config.clinkPaymentSkillsKnowledgePath
+    config.documentationPath,
+    config.workflowKnowledgePath
   ].filter(Boolean);
 }
 
@@ -292,19 +279,11 @@ function selectBatteryPort(slot, defaultPort, batteries) {
   return port;
 }
 
-function unavailableBillingContext() {
+function unavailableBusinessContext() {
   return {
-    source: 'account-data-not-connected',
-    customer: {
-      id: null,
-      verified: false
-    },
-    subscriptions: [],
-    transactions: [],
-    invoices: [],
-    refund_eligibility: {
-      eligible: 'unknown',
-      reason: 'Account-specific data is not connected in the current release.'
-    }
+    source: 'not-connected',
+    account: null,
+    records: [],
+    note: 'No host business-data adapter is connected.'
   };
 }

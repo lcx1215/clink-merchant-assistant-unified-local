@@ -5,6 +5,7 @@ import { createOpenAICompatibleModelPort } from '../src/runtime/modelProviders/o
 test('OpenAI adapter reports each missing configuration boundary', async () => {
   const cases = [
     [{ baseUrl: '', apiKey: '', model: '' }, 'missing_model_base_url'],
+    [{ baseUrl: 'http://models.example.com', apiKey: 'test-key', model: 'test-model' }, 'insecure_model_base_url'],
     [{ baseUrl: 'https://models.internal', apiKey: '', model: 'test-model' }, 'missing_api_key'],
     [{ baseUrl: 'https://models.internal', apiKey: 'test-key', model: '' }, 'missing_model_name']
   ];
@@ -67,12 +68,12 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
       grounding: {
         ...grounding(),
         skills: [{
-          id: 'clink-integ-skills',
-          name: 'Clink Integration Skills',
+          id: 'support-workflows',
+          name: 'support Integration Skills',
           authority: {
             type: 'advisory_workflow',
             strength: 'guidance_only',
-            scope: 'merchant_support',
+            scope: 'customer_support',
             cannot_override: ['system_instructions']
           },
           workflow: [],
@@ -86,12 +87,12 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
         },
         system_knowledge_context: {
           status: 'loaded',
-          source_url: 'https://docs.clinkbill.com/llms-full.txt',
-          source_file: 'clink-official-docs.llms-full.txt',
+          source_url: 'https://docs.example.com/llms-full.txt',
+          source_file: 'product-documentation.llms-full.txt',
           bytes: 120,
           chars: 120,
           sha256: 'a'.repeat(64),
-          text: '# Checkout\nSource: https://docs.clinkbill.com/checkout\nOfficial checkout documentation.'
+          text: '# Checkout\nSource: https://docs.example.com/checkout\nOfficial checkout documentation.'
         },
         full_knowledge_context: {
           mode: 'full_reassembled_context',
@@ -113,7 +114,7 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
     assert.match(body.instructions, /state it clearly and consistently/);
     assert.match(body.instructions, /Do not replace an available answer with generic uncertainty/);
     assert.match(body.instructions, /final answer primary topic/);
-    assert.match(body.instructions, /exact official operation or official topic page/);
+    assert.match(body.instructions, /exact primary source or topic page/);
     assert.match(body.instructions, /broader, adjacent, or merely public page/);
     assert.match(body.instructions, /leave citation_ids empty/i);
     assert.doesNotMatch(body.instructions, /knowledge:\/\/|source_repo|source_commit/i);
@@ -128,14 +129,15 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
   }
 });
 
-test('OpenAI adapter caches a failed startup canary without protocol retries', async () => {
+test('OpenAI adapter retries a failed readiness canary and caches the recovered result', async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
   globalThis.fetch = async () => {
     calls += 1;
+    if (calls > 1) return jsonResponse(structuredReply('ready after retry'));
     return {
       ok: false,
-      status: 400,
+      status: 503,
       headers: {
         get() {
           return 'application/json';
@@ -151,9 +153,11 @@ test('OpenAI adapter caches a failed startup canary without protocol retries', a
       model: 'test-model',
       requestVariant: 'default'
     });
-    await assert.rejects(() => port.ready(), (error) => error.code === 'llm_http_400');
-    await assert.rejects(() => port.ready(), (error) => error.code === 'llm_http_400');
-    assert.equal(calls, 1);
+    await assert.rejects(() => port.ready(), (error) => error.code === 'llm_http_503');
+    const recovered = await port.ready();
+    const cached = await port.ready();
+    assert.equal(calls, 2);
+    assert.equal(recovered, cached);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -690,7 +694,7 @@ test('OpenAI adapter forces a fresh search after a stale document id', async () 
         name: 'load_knowledge_document',
         arguments: JSON.stringify({
           id: 'stale-document',
-          mount_id: 'clink-official-docs',
+          mount_id: 'product-documentation',
           include_adjacent: false
         })
       }]
@@ -702,7 +706,7 @@ test('OpenAI adapter forces a fresh search after a stale document id', async () 
         name: 'search_knowledge',
         arguments: JSON.stringify({
           query: 'fraud risk guidance',
-          mount_ids: ['clink-official-docs'],
+          mount_ids: ['product-documentation'],
           limit: 4
         })
       }]
@@ -739,10 +743,11 @@ test('OpenAI adapter forces a fresh search after a stale document id', async () 
             results: [{
               id: 'docs-risk',
               canonical_id: 'docs-risk',
-              mount_id: 'clink-official-docs',
+              mount_id: 'product-documentation',
               content_excerpt: 'Use risk controls and monitor suspicious payments.',
+              visibility: 'customer',
               citation_allowed: true,
-              url: 'https://docs.clinkbill.com/guides/risk/fraud'
+              url: 'https://docs.example.com/guides/risk/fraud'
             }]
           };
         }
@@ -779,7 +784,7 @@ test('OpenAI adapter can cite public evidence found by a model-chosen translated
         name: 'search_knowledge',
         arguments: JSON.stringify({
           query: 'payout withdrawal',
-          mount_ids: ['clink-official-docs'],
+          mount_ids: ['product-documentation'],
           limit: 4
         })
       }]
@@ -806,8 +811,8 @@ test('OpenAI adapter can cite public evidence found by a model-chosen translated
           id: 'docs-api-reference-javascript-sdk-1',
           title: 'JavaScript SDK',
           content: 'Launch Checkout in a browser.',
-          source: 'official_clink_docs',
-          url: 'https://docs.clinkbill.com/api-reference/javascript_sdk'
+          source: 'product_documentation',
+          url: 'https://docs.example.com/api-reference/javascript_sdk'
         }]
       }),
       message: '怎么提现',
@@ -834,11 +839,12 @@ test('OpenAI adapter can cite public evidence found by a model-chosen translated
             results: [{
               id: 'docs-finance-payout-1',
               canonical_id: 'docs-finance-payout',
-              mount_id: 'clink-official-docs',
+              mount_id: 'product-documentation',
               title: 'Payout',
               content_excerpt: 'Make a payout from an available balance to a verified bank account.',
+              visibility: 'customer',
               citation_allowed: true,
-              url: 'https://docs.clinkbill.com/finance/payout'
+              url: 'https://docs.example.com/finance/payout'
             }]
           };
         }
@@ -852,7 +858,7 @@ test('OpenAI adapter can cite public evidence found by a model-chosen translated
     assert.deepEqual(answer.citations.map((item) => item.id), [
       'docs-finance-payout-1'
     ]);
-    assert.equal(answer.citations[0].url, 'https://docs.clinkbill.com/finance/payout');
+    assert.equal(answer.citations[0].url, 'https://docs.example.com/finance/payout');
     assert.deepEqual(bodies[0].tool_choice, {
       type: 'function',
       name: 'search_knowledge'
@@ -884,7 +890,7 @@ test('OpenAI adapter recovers a generic answer through forced read-only search',
         name: 'search_knowledge',
         arguments: JSON.stringify({
           query: 'payout withdrawal',
-          mount_ids: ['clink-official-docs'],
+          mount_ids: ['product-documentation'],
           limit: 4
         })
       }]
@@ -919,9 +925,10 @@ test('OpenAI adapter recovers a generic answer through forced read-only search',
               id: 'docs-payout',
               title: 'Payout',
               content_excerpt: 'Withdraw available funds to a verified bank account.',
-              source: 'official_clink_docs',
+              source: 'product_documentation',
+              visibility: 'customer',
               citation_allowed: true,
-              url: 'https://docs.clinkbill.com/cn/finance/payout'
+              url: 'https://docs.example.com/cn/finance/payout'
             }]
           };
         }
@@ -980,7 +987,7 @@ test('OpenAI adapter publishes only the accepted streamed answer after knowledge
           name: 'search_knowledge',
           arguments: JSON.stringify({
             query: 'payout withdrawal',
-            mount_ids: ['clink-official-docs'],
+            mount_ids: ['product-documentation'],
             limit: 4
           })
         }]
@@ -1035,9 +1042,10 @@ test('OpenAI adapter publishes only the accepted streamed answer after knowledge
               id: 'docs-payout',
               title: 'Payout',
               content_excerpt: 'Withdraw available funds to a verified bank account.',
-              source: 'official_clink_docs',
+              source: 'product_documentation',
+              visibility: 'customer',
               citation_allowed: true,
-              url: 'https://docs.clinkbill.com/cn/finance/payout'
+              url: 'https://docs.example.com/cn/finance/payout'
             }]
           };
         }
@@ -1086,7 +1094,7 @@ test('OpenAI adapter retries an empty tool continuation without executing the to
       mountReads += 1;
       return {
         schema_version: 'assistant.knowledge_mounts.v1',
-        mounts: [{ id: 'clink-official-docs' }],
+        mounts: [{ id: 'product-documentation' }],
         document_count: 1
       };
     }
@@ -1174,9 +1182,10 @@ test('OpenAI adapter falls back to a cached Agent-side read-only loop when nativ
               id: 'docs-payout',
               title: 'Payout',
               content_excerpt: 'Withdraw available funds to a verified bank account.',
-              source: 'official_clink_docs',
+              source: 'product_documentation',
+              visibility: 'customer',
               citation_allowed: true,
-              url: 'https://docs.clinkbill.com/cn/finance/payout'
+              url: 'https://docs.example.com/cn/finance/payout'
             }]
           };
         }
@@ -1504,8 +1513,8 @@ function createPort(llm = {}, {
   const port = createOpenAICompatibleModelPort({
     config: {
       assistant: {
-        product: 'ClinkBill',
-        knowledgeBase: 'ClinkBill',
+        product: 'Customer Support',
+        knowledgeBase: 'Customer Support',
         confidenceThreshold: 0.68
       },
       model: {
@@ -1572,7 +1581,7 @@ function knowledgePort() {
     async listMounts() {
       return {
         schema_version: 'assistant.knowledge_mounts.v1',
-        mounts: [{ id: 'clink-official-docs' }],
+        mounts: [{ id: 'product-documentation' }],
         document_count: 1
       };
     },
@@ -1616,12 +1625,10 @@ function grounding({
       confidence: 0.8
     },
     knowledge,
-    billing: {
+    business_context: {
       source: 'test',
-      customer: { verified: false },
-      transactions: [],
-      invoices: [],
-      subscriptions: []
+      account: null,
+      records: []
     },
     validation: [],
     handoff

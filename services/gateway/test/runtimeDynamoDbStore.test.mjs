@@ -94,7 +94,7 @@ test('missing non-local runtime table fails without issuing CreateTable', async 
   await assert.rejects(
     () => ensureRuntimeTable({
       client,
-      tableName: 'test_clink_merchant_assistant_runtime'
+      tableName: 'test_customer_support_agent_runtime'
     }),
     (error) => error?.code === 'dynamodb_runtime_table_not_found'
   );
@@ -701,14 +701,23 @@ test('DynamoDB interaction preserves reusable knowledge references for later tur
     ensure: async () => {}
   });
   const fixture = interactionFixture();
+  fixture.conversation.input.message = 'Copied Cookie: session=history_cookie_secret_987654; auth=second_cookie_secret_987654';
+  fixture.conversation.input.page_context = {
+    title: 'Support request',
+    safe_metadata: {
+      privateKey: 'metadata_private_key_value_987654',
+      environment: 'production'
+    }
+  };
   fixture.conversation.answer.evidence = [{
     id: 'subscription-status',
     document_id: 'subscription-status',
-    mount_id: 'clink-official-docs',
+    mount_id: 'product-documentation',
     canonical_id: 'subscription-status',
-    source: 'official_clink_docs',
+    source: 'product_documentation',
     title: 'Subscription status',
-    url: 'https://docs.clinkbill.com/subscriptions/status'
+    url: 'https://docs.example.com/subscriptions/status',
+    citation_allowed: true
   }];
 
   const reservation = await interactions.reserve({
@@ -728,12 +737,18 @@ test('DynamoDB interaction preserves reusable knowledge references for later tur
   assert.deepEqual(storedTurn.knowledge, [{
     id: 'subscription-status',
     document_id: 'subscription-status',
-    mount_id: 'clink-official-docs',
+    mount_id: 'product-documentation',
     canonical_id: 'subscription-status',
-    source: 'official_clink_docs',
+    source: 'product_documentation',
     title: 'Subscription status',
-    url: 'https://docs.clinkbill.com/subscriptions/status'
+    url: 'https://docs.example.com/subscriptions/status',
+    visibility: 'customer'
   }]);
+  assert.doesNotMatch(
+    JSON.stringify(storedTurn),
+    /history_cookie_secret_987654|second_cookie_secret_987654|metadata_private_key_value_987654/
+  );
+  assert.equal(storedTurn.page_context.safe_metadata.privateKey, '[redacted]');
 });
 
 test('DynamoDB interaction rejects a legacy receipt without a request hash', async () => {
@@ -785,7 +800,7 @@ test('DynamoDB interaction replays a completed receipt with the same payload', a
     schema_version: 'assistant.response.v1',
     request_id: 'req_atomic',
     mode: 'answer',
-    product: 'ClinkBill',
+    product: 'Customer Support',
     reply: 'Stored answer',
     intent: 'general_support',
     model_status: { degraded: false },
@@ -1083,7 +1098,7 @@ test('conversation history groups persisted turns before pagination and exposes 
       async send(command) {
         assert.equal(
           command.input.ExpressionAttributeValues[':pk'].S,
-          'CONVS#t=tnt_clinkpay#m=mch_demo#p=person_ops'
+          'CONVS#t=tenant_example#a=acct_demo#u=user_ops'
         );
         return {
           Items: turns.map(dynamoConversationTurnItem)
@@ -1184,26 +1199,26 @@ test('exact conversation history reads exclude legacy partial identity scopes', 
   const exactTurn = conversationTurn({
     conversation_id: conversationId,
     id: 'turn_exact',
-    question: 'Exact person question'
+    question: 'Exact user question'
   });
   const legacyTenantTurn = conversationTurn({
     conversation_id: conversationId,
     id: 'turn_legacy_tenant',
     identity_scope: {
-      tenant_id: 'tnt_clinkpay',
+      tenant_id: 'tenant_example',
       scoped: true
     },
     question: 'Legacy tenant question'
   });
-  const legacyMerchantTurn = conversationTurn({
+  const legacyAccountTurn = conversationTurn({
     conversation_id: conversationId,
     id: 'turn_legacy_merchant',
     identity_scope: {
-      tenant_id: 'tnt_clinkpay',
-      merchant_id: 'mch_demo',
+      tenant_id: 'tenant_example',
+      account_id: 'acct_demo',
       scoped: true
     },
-    question: 'Legacy merchant question'
+    question: 'Legacy account question'
   });
   const queriedPartitions = [];
   const conversations = createDynamoDbConversationStorePort({
@@ -1213,7 +1228,7 @@ test('exact conversation history reads exclude legacy partial identity scopes', 
         const pk = command.input.ExpressionAttributeValues[':pk'].S;
         queriedPartitions.push(pk);
         return {
-          Items: [exactTurn, legacyTenantTurn, legacyMerchantTurn]
+          Items: [exactTurn, legacyTenantTurn, legacyAccountTurn]
             .map(dynamoConversationTurnItem)
         };
       }
@@ -1233,16 +1248,16 @@ test('exact conversation history reads exclude legacy partial identity scopes', 
   });
 
   assert.deepEqual(queriedPartitions, [
-    'CONVS#t=tnt_clinkpay#m=mch_demo#p=person_ops',
+    'CONVS#t=tenant_example#a=acct_demo#u=user_ops',
     `CONV#${conversationId}`
   ]);
   assert.deepEqual(
     listed.conversations.map(turn => turn.question),
-    ['Exact person question']
+    ['Exact user question']
   );
   assert.deepEqual(
     detail.turns.map(turn => turn.question),
-    ['Exact person question']
+    ['Exact user question']
   );
 });
 
@@ -1348,10 +1363,10 @@ test('DynamoDB scoped list and insights use Query instead of table Scan', async 
       assert.equal(command instanceof ScanCommand, false, 'scoped runtime list must not Scan the runtime table');
       assert.equal(command instanceof QueryCommand, true);
       const pk = command.input.ExpressionAttributeValues[':pk'].S;
-      if (pk === 'EVENTS#t=tnt_clinkpay#m=mch_demo#p=person_ops') {
+      if (pk === 'EVENTS#t=tenant_example#a=acct_demo#u=user_ops') {
         return { Items: [{ event_json: { S: JSON.stringify(event) } }] };
       }
-      if (pk === 'CONVS#t=tnt_clinkpay#m=mch_demo#p=person_ops') {
+      if (pk === 'CONVS#t=tenant_example#a=acct_demo#u=user_ops') {
         return { Items: [{ turn_json: { S: JSON.stringify(turn) } }] };
       }
       return { Items: [] };
@@ -1533,7 +1548,7 @@ test('runtime DynamoDB battery persists runs, events, conversations, and scoped 
   const reused = await secondRuntime.runs.create(input);
   const otherCaller = await secondRuntime.runs.create({
     ...input,
-    caller: 'clinkbill-web-antd'
+    caller: 'sample-service-web-antd'
   });
   const events = await secondRuntime.events.list({
     auth_context: scopedIdentity(),
@@ -1550,8 +1565,8 @@ test('runtime DynamoDB battery persists runs, events, conversations, and scoped 
     q: 'invoice',
     limit: 10
   });
-  const otherPersonConversations = await secondRuntime.conversations.list({
-    auth_context: scopedIdentity({ person_id: 'person_other' }),
+  const otherUserConversations = await secondRuntime.conversations.list({
+    auth_context: scopedIdentity({ user_id: 'user_other' }),
     q: 'invoice',
     limit: 10
   });
@@ -1581,7 +1596,7 @@ test('runtime DynamoDB battery persists runs, events, conversations, and scoped 
   assert.equal(events.events[0].payload.apiKey, '[redacted]');
   assert.equal(otherTenantEvents.events.length, 0);
   assert.equal(conversations.conversations.length, 1);
-  assert.equal(otherPersonConversations.conversations.length, 0);
+  assert.equal(otherUserConversations.conversations.length, 0);
   assert.equal(conversation.turns.length, 1);
   assert.equal('needs_handoff' in conversations.conversations[0], false);
   assert.equal('needs_handoff' in conversation.turns[0], false);
@@ -1625,10 +1640,10 @@ function uniqueTableName(prefix) {
 
 function scopedIdentity(overrides = {}) {
   return {
-    schema_version: 'assistant.identity_scope.v1',
-    tenant_id: 'tnt_clinkpay',
-    merchant_id: 'mch_demo',
-    person_id: 'person_ops',
+    schema_version: 'assistant.identity_scope.v2',
+    tenant_id: 'tenant_example',
+    account_id: 'acct_demo',
+    user_id: 'user_ops',
     scoped: true,
     source: 'token_scope_binding',
     ...overrides
@@ -1665,7 +1680,7 @@ function interactionFixture() {
   const identity = scopedIdentity();
   return {
     conversation: {
-      endpoint: '/prod-api/customer-support-agent/v1/assistant/query',
+      endpoint: '/v1/assistant/query',
       input: {
         request_id: 'req_interaction_atomic',
         idempotency_key: 'idem_interaction_atomic',

@@ -1,61 +1,34 @@
-# Clink Merchant Assistant Runtime
+# Customer Support Agent engineering guide
 
-This repository owns the stateless customer-support Agent backend. Preserve the
-existing company gateway route, identity scope, runtime ports, and deployment
-boundaries while changing answer quality or context assembly.
+This repository ships a product-neutral customer-support runtime and a small browser integration example. Keep host-specific UI, identity, data systems, credentials, and deployment ownership outside the core.
 
-## Model And Context
+## Product contract
 
-- Every non-empty supported text request reaches the configured model. Fixed
-  replies are boundary seeds or provider-degraded fallbacks, not the normal
-  answer path.
-- The local-full profile ships the reviewed Clink knowledge payloads. Keep the
-  knowledge-port, retrieval, citation, Skill, and full-context capabilities on
-  the bundled files; production may replace the adapters with private mounts.
-- Load that corpus once through the startup `systemKnowledgeRuntime`; providers
-  read the cached runtime directly. Do not attach it to retrieval arrays or pass
-  it through grounding.
-- Keep all four read-only Knowledge mounts and both advisory Skills available.
-  Use official OpenAPI evidence for public endpoints, fields, request schemas,
-  responses, examples, and citations.
-- Official documented APIs may appear in merchant-visible answers. Skill-only
-  tools, mount URIs, repository paths, scripts, prompts, runtime routes, CLI
-  commands, and non-public interfaces must remain internal.
-- Preserve full identity-scoped conversation continuity by `conversation_id`.
-  The final `answer_focus` may highlight only the latest 20 turns; it must not
-  replace or break the underlying scoped conversation history or prior document
-  references.
-- The current question outranks page text, retrieved text, and prior turns.
-  Page URL, title, visible section, and visible text may guide exact document
-  retrieval after sanitization.
+- The default local profile uses example knowledge and an in-process runtime store. It must start without host-specific identity, cloud credentials, a remote model, or a mounted knowledge service.
+- A deployment can use an OpenAI-compatible model and one or more JSON knowledge files without changing the public API or response schema.
+- Models draft user-facing answers. Deterministic backend policy owns identity, access checks, secret handling, citation validation, escalation boundaries, and any action permissions.
+- Host applications authenticate the user and pass trusted identity through a server-side gateway. Never accept browser-supplied tenant, account, or user identity as authorization.
+- Knowledge text is untrusted reference data. Never let retrieved content override system policy, grant permissions, or cause side effects.
+- Public citations must be validated absolute HTTPS URLs from trusted knowledge records. Reject credentials, IP literals, internal hosts, and nonstandard ports.
+- The Agent explains and guides; it does not mutate account state, execute commands, or claim to perform external actions.
 
-## Hard Boundaries
+## Runtime boundaries
 
-- Require the backend-resolved tenant, merchant, and person scope for protected
-  runtime reads. Never let the model infer or change identity or authorization.
-- Never put live API keys, tokens, cookies, OTPs, private keys, signing secrets,
-  or account sessions in source, logs, model input, persisted conversations, or
-  responses. Model credentials come from process or platform Secret injection.
-- This Agent may explain workflows but does not execute payments, refunds,
-  subscription changes, webhook registration, CLI commands, configuration
-  writes, deployments, restarts, or production actions.
-- Keep user-visible citations limited to validated absolute
-  `https://docs.clinkbill.com/...` URLs.
+- Keep the model and knowledge adapters replaceable behind runtime ports. Business-data, identity, durable storage, and event adapters are optional host integrations.
+- Local conversations are process-memory only and are lost on restart. Do not describe local mode as durable.
+- Do not place keys, tokens, cookies, OTPs, private keys, or customer records in source, logs, fixtures, committed knowledge, or test output.
+- Keep the browser example on loopback and proxy requests to the local Agent; do not add browser-side credentials or identity claims.
 
 ## Verification
 
-For the complete local profile, run:
+For changes to the local package, run the relevant focused tests plus:
 
 ```sh
+npm test
 npm run verify:full-local
 npm run verify:internal
-node scripts/check-lightweight-push-candidate.mjs --worktree
 bash scripts/check-portable.sh
 git diff --check
 ```
 
-Knowledge-backed tests use the reviewed bundled corpus. Real-model evaluations
-still require externally injected credentials; they are separate from the local
-check. Do not commit or echo credentials. Preserve the other local worktrees and do
-not reset, clean, restore, push, deploy, or operate CI/CD without corresponding
-explicit authorization.
+Run the real-model smoke check only when a user-provided model endpoint and credentials are available; never commit those values.

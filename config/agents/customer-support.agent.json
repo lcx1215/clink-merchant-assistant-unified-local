@@ -1,0 +1,32 @@
+{
+  "id": "customer-support/default",
+  "name": "Customer Support Assistant",
+  "version": 1,
+  "primary_engine": "native-assembled",
+  "inputs": ["message", "quick_question", "page_context", "user"],
+  "outputs": ["reply", "confidence", "confidence_label", "evidence", "actions"],
+  "knowledge_base": "Support Knowledge",
+  "flow": [
+    "read_safe_page_context",
+    "accept_question_or_quick_question",
+    "retrieve_configured_knowledge",
+    "return_answer_with_citations_and_escalation_guidance"
+  ],
+  "safety": {
+    "do_not_collect": [
+      "API keys",
+      "tokens",
+      "cookies",
+      "full financial account numbers",
+      "passwords",
+      "one-time codes"
+    ],
+    "suggest_human_support_when": [
+      "account-specific state cannot be verified",
+      "required knowledge is missing or conflicting",
+      "the user asks for a human",
+      "there is an active security or safety risk",
+      "an action requires explicit authorization"
+    ]
+  }
+}
