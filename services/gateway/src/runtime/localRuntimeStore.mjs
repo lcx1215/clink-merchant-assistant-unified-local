@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
-import { sanitizeContextText } from '../agent/contextAudit.mjs';
+import {
+  sanitizeContextText,
+  sanitizePageContextText
+} from '../agent/contextAudit.mjs';
 import { normalizeAssistantEvents } from '../agent/eventStore.mjs';
 import {
   canReadExactRuntimeScopedRecord,
@@ -166,10 +169,17 @@ function createLocalConversationStorePort(state) {
         );
         const grouped = groupTurns(state.turns.filter(turn => canRead(turn.identity_scope, authContext)));
         const conversations = [...grouped.values()]
+          .filter(turns => !intent || turns.some(turn => turn.intent === intent))
+          .filter(turns => fallback === null || turns.some(turn => turn.fallback === fallback))
+          .filter(turns => !query || turns.some(turn => [
+            turn.question,
+            turn.answer,
+            turn.intent,
+            turn.page_context?.title,
+            turn.page_context?.product_area,
+            turn.page_context?.visible_section
+          ].filter(Boolean).join(' ').toLowerCase().includes(query)))
           .map(conversationHistorySummary)
-          .filter(item => !intent || item.intent === intent)
-          .filter(item => fallback === null || item.fallback === fallback)
-          .filter(item => !query || [item.title, item.summary, item.intent].join(' ').toLowerCase().includes(query))
           .sort(compareConversationHistory);
         const pageStart = conversationPageStart(conversations, cursor);
         const page = conversations.slice(pageStart, pageStart + limit);
@@ -197,15 +207,19 @@ function createLocalConversationStorePort(state) {
         const exact = input.exact_identity_scope === true || input.exactIdentityScope === true;
         const canRead = exact ? canReadExactRuntimeScopedRecord : canReadRuntimeScopedRecord;
         const conversationId = String(input.conversation_id || input.conversationId || '').trim();
+        const turns = state.turns
+          .filter(turn => turn.conversation_id === conversationId)
+          .filter(turn => canRead(turn.identity_scope, authContext))
+          .sort((left, right) => String(left.received_at).localeCompare(String(right.received_at)));
+        const requestedLimit = Number(input.limit);
+        const selectedTurns = Number.isInteger(requestedLimit) && requestedLimit > 0
+          ? turns.slice(-Math.min(requestedLimit, 100))
+          : turns;
         return {
           schema_version: 'assistant.conversation.detail.v1',
           request_id: String(input.request_id || input.requestId || crypto.randomUUID()),
           conversation_id: conversationId,
-          turns: state.turns
-            .filter(turn => turn.conversation_id === conversationId)
-            .filter(turn => canRead(turn.identity_scope, authContext))
-            .sort((left, right) => String(left.received_at).localeCompare(String(right.received_at)))
-            .map(publicConversationTurn),
+          turns: selectedTurns.map(publicConversationTurn),
           source: 'local-memory-conversation-store'
         };
       },
@@ -334,7 +348,11 @@ function normalizeConversationTurn(input = {}) {
     endpoint: String(input.endpoint || '/v1/assistant/query'),
     caller: String(rawInput.caller || ''),
     identity_scope: scope,
-    page_context: rawInput.page_context || {},
+    page_context: {
+      title: sanitizePageContextText(rawInput.page_context?.title, 120),
+      product_area: sanitizePageContextText(rawInput.page_context?.product_area, 80),
+      visible_section: sanitizePageContextText(rawInput.page_context?.visible_section, 120)
+    },
     question: clean(rawInput.message || rawInput.question || '', 4_000),
     answer: clean(answer.reply || '', 4_000),
     intent: String(answer.intent || ''),

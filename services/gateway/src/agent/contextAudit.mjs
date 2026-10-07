@@ -1,3 +1,9 @@
+import { isCustomerVisibleKnowledge } from './knowledgeVisibility.mjs';
+import {
+  isSensitiveCredentialParameterName,
+  normalizePublicDocumentationUrl
+} from './publicSources.mjs';
+
 const SAFE_CONTEXT_FIELDS = [
   'page_context.url',
   'page_context.title',
@@ -17,8 +23,7 @@ const REQUIRED_CONTEXT_FIELDS = [
   'page_context.visible_text'
 ];
 
-const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key|session|\bsid\b)/i;
-const SENSITIVE_URL_QUERY_KEY_RE = /^(?:session(?:[\s_-]?(?:id|token))?|sid|token|access[\s_-]?token|api[\s_-]?key|secret|password|authorization|cookie)$/i;
+const SENSITIVE_KEY_RE = /(?:secret|token|password|passwd|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key|session|\bsid\b|(?:customer|user|contact|recipient|account[\s_-]?holder|applicant|full|first|middle|last|given|family|display)[\s_-]?(?:name|first[\s_-]?name|middle[\s_-]?name|last[\s_-]?name)|^name$|(?:email|e[\s_-]?mail|phone|mobile|telephone|tel|fax|address|ip[\s_-]?address|zip(?:[\s_-]?code)?|postal[\s_-]?code)|(?:mailing|billing|shipping|postal|street|home|work)[\s_-]?address|(?:date[\s_-]?of[\s_-]?birth|birth[\s_-]?date|birthdate|dob|ssn|social[\s_-]?security(?:[\s_-]?number)?|passport(?:[\s_-]?number)?|national[\s_-]?id|government[\s_-]?id|tax[\s_-]?id|drivers?[\s_-]?license)|(?:tenant|account|user|customer|client|contact|case|request|record|order|transaction|profile|subscription)[\s_-]?(?:id|no\.?|number))/i;
 const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk-proj-[a-z0-9_-]{12,}|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
 const SENSITIVE_TEXT_REPLACEMENTS = [
   [
@@ -36,6 +41,7 @@ const SENSITIVE_TEXT_REPLACEMENTS = [
   [/pk_(live|test)_[a-z0-9._-]+/gi, 'pk_$1_[redacted]'],
   [/-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
   [/(^|[^\w-])((?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gim, '$1$2[redacted]'],
+  [/(^|[^\w-])((?:proxy-authorization|authorization)\s*[:=]\s*)basic\s+[a-z0-9+/]+={0,2}/gim, '$1$2[redacted]'],
   [/((?:api[_-]?key|session[\s_-]?(?:id|token)|sid|token|secret|password|otp|authorization|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;&?#]+/gi, '$1[redacted]']
 ];
 const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
@@ -64,6 +70,26 @@ const PRIVATE_DATA_TEXT_REPLACEMENTS = [
   [/-?\d[\d,]*(?:\.\d{1,4})?\s*(?:USD|CNY|RMB|EUR|GBP|HKD|JPY|USDT)\b/gi, '[redacted amount]'],
   [/((?:amount|total|balance|金额|总额|余额)\s*[:：=]\s*)-?\d[\d,]*(?:\.\d{1,4})?/gi, '$1[redacted amount]']
 ];
+const KNOWLEDGE_CUSTOMER_DATA_REPLACEMENTS = [
+  [
+    /((?:["']?(?:customer|user|contact|recipient|account[\s_-]?holder|full|first|middle|last|given|family)[\s_-]?(?:name|first[\s_-]?name|middle[\s_-]?name|last[\s_-]?name|email|phone|mobile|telephone|address|id|number|date[\s_-]?of[\s_-]?birth|birthdate|dob)["']?)\s*[:：=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^,;\r\n}\]]+)/giu,
+    '$1[redacted customer data]'
+  ],
+  [
+    /((?:["']?(?:tenant|account|user|customer|client|contact|case|request|record|order|transaction|profile|subscription)[\s_-]?(?:id|no\.?|number)["']?)\s*[:：=#]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[a-z0-9][a-z0-9_.:-]{3,})/giu,
+    '$1[redacted identifier]'
+  ]
+];
+const MODEL_SAFE_BUSINESS_STATUSES = new Set([
+  'active', 'cancelled', 'canceled', 'closed', 'complete', 'completed', 'failed',
+  'inactive', 'open', 'paid', 'pending', 'processing', 'refunded', 'rejected',
+  'requires_action', 'review', 'succeeded', 'unknown'
+]);
+const MODEL_SAFE_BUSINESS_CATEGORIES = new Set([
+  'account', 'case', 'chargeback', 'delivery', 'dispute', 'invoice', 'order',
+  'payment', 'payout', 'profile', 'refund', 'request', 'return', 'settlement',
+  'shipment', 'subscription', 'transaction', 'verification'
+]);
 
 export function buildContextAudit({
   query = {},
@@ -132,7 +158,39 @@ export function sanitizeKnowledgeText(value, maxLength) {
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
     .trim();
-  return redactKnowledgeSensitiveText(normalized).slice(0, maxLength);
+  const safeSecrets = redactKnowledgeSensitiveText(normalized);
+  return redactKnowledgeCustomerData(safeSecrets).slice(0, maxLength);
+}
+
+export function sanitizeBusinessContextForModel(context = {}) {
+  const records = (Array.isArray(context.records) ? context.records : [])
+    .slice(0, 5)
+    .map((record = {}) => {
+      const safe = {};
+      const category = safeBusinessEnum(
+        record?.category ?? record?.type ?? record?.kind,
+        MODEL_SAFE_BUSINESS_CATEGORIES
+      );
+      const status = safeBusinessEnum(
+        record?.status ?? record?.state,
+        MODEL_SAFE_BUSINESS_STATUSES
+      );
+      if (category) safe.category = category;
+      if (status) safe.status = status;
+      return safe;
+    })
+    .filter((record) => Object.keys(record).length > 0);
+  return {
+    source: sanitizeContextString(context.source, 120) || 'unknown',
+    account_verified: context.account_verified === true,
+    has_account_id: Boolean(context.account_id),
+    records
+  };
+}
+
+function safeBusinessEnum(value, allowed) {
+  const normalized = String(value ?? '').trim().toLowerCase().replace(/[\s-]+/gu, '_');
+  return allowed.has(normalized) ? normalized : '';
 }
 
 export function sanitizeSafeMetadata(metadata = {}) {
@@ -264,20 +322,23 @@ function usedField(field, value, role, options = {}) {
 }
 
 function summarizeEvidence(evidence = []) {
-  return (evidence || []).slice(0, 8).map((item) => ({
-    source: sanitizeContextString(item.source, 160),
-    id: sanitizeContextString(item.id, 160),
+  return (evidence || [])
+    .filter(isCustomerVisibleKnowledge)
+    .slice(0, 8)
+    .map((item) => ({
+    source: sanitizePageContextText(item.source, 160),
+    id: sanitizePageContextText(item.id, 160),
     ...(item.document_id
-      ? { document_id: sanitizeContextString(item.document_id, 300) }
+      ? { document_id: sanitizePageContextText(item.document_id, 300) }
       : {}),
     ...(item.mount_id
-      ? { mount_id: sanitizeContextString(item.mount_id, 120) }
+      ? { mount_id: sanitizePageContextText(item.mount_id, 120) }
       : {}),
     ...(item.canonical_id
-      ? { canonical_id: sanitizeContextString(item.canonical_id, 300) }
+      ? { canonical_id: sanitizePageContextText(item.canonical_id, 300) }
       : {}),
-    title: sanitizeContextString(item.title, 180),
-    url: item.url || null
+    title: sanitizePageContextText(item.title, 180),
+    url: normalizePublicDocumentationUrl(item.url) || null
   }));
 }
 
@@ -379,23 +440,31 @@ function redactSensitiveText(text) {
 }
 
 function redactSensitiveUrlQueryValues(text) {
-  return text.replace(/([?&])([^=?&#\s]+)=([^&#\s]*)/g, (match, separator, rawKey) => {
+  return text.replace(/([?&#])([^=?&#\s]+)=([^&#\s]*)/g, (match, separator, rawKey) => {
     let key;
     try {
       key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
     } catch {
       return `${separator}${rawKey}=[redacted]`;
     }
-    return SENSITIVE_URL_QUERY_KEY_RE.test(key)
+    return isSensitiveCredentialParameterName(key)
       ? `${separator}${rawKey}=[redacted]`
       : match;
   });
 }
 
 function redactKnowledgeSensitiveText(text) {
+  const withSafeQueryValues = redactSensitiveUrlQueryValues(String(text ?? ''));
   return KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS.reduce(
     (output, [pattern, replacement]) => output.replace(pattern, replacement),
-    String(text ?? '')
+    withSafeQueryValues
+  );
+}
+
+function redactKnowledgeCustomerData(text) {
+  return KNOWLEDGE_CUSTOMER_DATA_REPLACEMENTS.reduce(
+    (output, [pattern, replacement]) => output.replace(pattern, replacement),
+    text
   );
 }
 

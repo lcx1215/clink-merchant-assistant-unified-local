@@ -50,6 +50,12 @@ test('customer-visible knowledge filter excludes staff and private records', () 
     { id: 'staff-note', source: 'staff_notes', content: 'Internal only.' },
     { id: 'private', visibility: 'private', content: 'Private content.' },
     { id: 'conflicting-visibility', visibility: 'confidential', customer_visible: true, content: 'Confidential content.' },
+    { id: 'conflicting-audience', visibility: 'customer', audience: 'internal', content: 'Internal audience content.' },
+    { id: 'conflicting-flag', customer_visible: false, customerVisible: true, content: 'Internal flag content.' },
+    { id: 'conflicting-source-kind', source_kind: 'qa_record', sourceKind: 'operator_internal_workflow', content: 'Internal source-kind content.' },
+    { id: 'conflicting-evidence-role', evidence_role: 'public_reference', evidenceRole: 'internal_workflow', content: 'Internal evidence-role content.' },
+    { id: 'conflicting-mount', mount_id: 'public-help', mountId: 'private-operations', content: 'Internal mount content.' },
+    { id: 'internal-source-path', sourcePath: 'knowledge/internal/support_workflows.json', content: 'Internal source path content.' },
     { id: 'unclassified', mount_id: 'internal-operations', content: 'Internal architecture.' },
     { id: 'public', visibility: 'customer', content: 'Public answer.' }
   ]);

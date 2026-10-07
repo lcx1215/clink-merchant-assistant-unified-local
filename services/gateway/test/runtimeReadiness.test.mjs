@@ -11,10 +11,11 @@ import { loadConfig } from '../src/config.mjs';
 
 const repositoryRoot = path.resolve(import.meta.dirname, '../../..');
 
-test('production customer-support-agent without a runtime table stays live but not ready', async () => {
+test('production defaults to process-memory storage without requiring a runtime table', async () => {
   const config = productionConfig({
     DYNAMODB_RUNTIME_TABLE: ''
   });
+  assert.equal(config.runtimeStore.provider, 'memory');
   const server = createGatewayServer({
     config,
     gatewayAuthVerifier: fixtureGatewayAuthVerifier,
@@ -28,21 +29,9 @@ test('production customer-support-agent without a runtime table stays live but n
     assert.equal(live.status, 200);
 
     const health = await fetch(`${baseUrl}/health`);
-    const healthBody = await health.json();
-    assert.equal(health.status, 503);
-    assert.equal(healthBody.error, 'dynamodb_runtime_table_not_configured');
-
-    const query = await fetch(`${baseUrl}/v1/assistant/query`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...sessionHeaders()
-      },
-      body: JSON.stringify({ message: 'Is the runtime ready?' })
-    });
-    const queryBody = await query.json();
-    assert.equal(query.status, 503);
-    assert.equal(queryBody.error, 'dynamodb_runtime_table_not_configured');
+    const readiness = await fetch(`${baseUrl}/readyz`);
+    assert.equal(health.status, 200);
+    assert.equal(readiness.status, 200);
   });
 });
 
@@ -127,6 +116,36 @@ test('knowledge warmup is cached across readiness probes', async () => {
   });
 });
 
+test('knowledge readiness retries after a transient warmup failure', async () => {
+  const runtime = createRuntimeStub();
+  let warmupCalls = 0;
+  runtime.knowledge = {
+    async warmup() {
+      warmupCalls += 1;
+      if (warmupCalls === 1) {
+        const error = new Error('knowledge_source_temporarily_unavailable');
+        error.code = 'knowledge_source_temporarily_unavailable';
+        throw error;
+      }
+      return { ok: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: productionConfig(),
+    identityResolver: fixtureIdentityResolver,
+    runtime,
+    configureRunStore: false
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const first = await fetch(`${baseUrl}/readyz`);
+    const second = await fetch(`${baseUrl}/readyz`);
+    assert.equal(first.status, 503);
+    assert.equal(second.status, 200);
+    assert.equal(warmupCalls, 2);
+  });
+});
+
 test('failed knowledge warmup blocks readiness and prevents Nacos startup', async () => {
   const runtime = createRuntimeStub();
   const warnings = [];
@@ -178,7 +197,7 @@ test('failed knowledge warmup blocks readiness and prevents Nacos startup', asyn
     const readiness = await fetch(`http://127.0.0.1:${address.port}/readyz`);
 
     assert.equal(readiness.status, 503);
-    assert.equal(warmupCalls, 1);
+    assert.equal(warmupCalls, 2);
     assert.equal(nacosStarts, 0);
     assert.equal(warnings.some((item) => (
       item.event === 'gateway_startup_knowledge_readiness_blocked'
@@ -658,6 +677,7 @@ test('production startup resolves host identity through the configured provider 
 test('production customer-support-agent without an explicit DynamoDB region stays live but not ready', async () => {
   const server = createGatewayServer({
     config: productionConfig({
+      ASSISTANT_RUNTIME_STORE: 'dynamodb',
       DYNAMODB_REGION: '',
       AWS_REGION: '',
       AWS_DEFAULT_REGION: ''

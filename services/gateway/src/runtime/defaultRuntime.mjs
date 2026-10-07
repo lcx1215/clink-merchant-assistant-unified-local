@@ -178,7 +178,14 @@ export function createDefaultRuntime(config, options = {}) {
         }
       }
     ), batteries);
-  const runtimeStorePorts = config.localDemo?.enabled
+  const runtimeStoreProvider = String(
+    config.runtimeStore?.provider
+      || (config.localDemo?.enabled || !config.dynamoDb?.runtimeTable ? 'memory' : 'dynamodb')
+  ).trim().toLowerCase();
+  if (!['memory', 'dynamodb'].includes(runtimeStoreProvider)) {
+    throw new Error('runtime_store_provider_not_supported');
+  }
+  const runtimeStorePorts = runtimeStoreProvider === 'memory'
     ? createLocalRuntimeStorePorts(config)
     : createDynamoDbRuntimeStorePorts(config);
   ports.events = selectBatteryPort('events', runtimeStorePorts.events, batteries);

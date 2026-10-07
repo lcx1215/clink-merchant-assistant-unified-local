@@ -58,6 +58,164 @@ test('orchestrator loads conversation once but stale intent does not control the
   assert.equal(answer.intent, 'general_support');
 });
 
+test('model adapters and failure audits receive only customer-visible knowledge', async () => {
+  const privateMarker = 'private-workflow-sentinel-4821';
+  const publicPiiMarker = 'Synthetic Public Knowledge Customer 70946';
+  let modelGrounding;
+  const orchestrator = createOrchestrator(config, runtime({
+    knowledge: {
+      async retrieve() {
+        const documents = [
+          {
+            id: 'public-policy',
+            title: `Customer name: ${publicPiiMarker}`,
+            content: `{"customer_name":"${publicPiiMarker}","status":"open"}`,
+            source: 'product-documentation',
+            evidence_role: 'public_reference',
+            visibility: 'customer',
+            customer_visible: true
+          },
+          {
+            id: 'private-playbook',
+            title: privateMarker,
+            content: privateMarker,
+            source: 'support_workflows',
+            source_kind: 'implementation_playbook',
+            evidence_role: 'internal_workflow',
+            visibility: 'internal'
+          },
+          {
+            id: 'conflicting-private-playbook',
+            title: privateMarker,
+            content: privateMarker,
+            visibility: 'customer',
+            audience: 'internal',
+            customer_visible: true
+          }
+        ];
+        documents.full_knowledge_context = {
+          schema_version: 'assistant.full_knowledge.v1',
+          mode: 'full_reassembled_context',
+          mounts: [
+            { id: 'public-docs', name: 'Public docs', visibility: 'public' },
+            { id: 'private-mount', name: privateMarker, visibility: 'public', audience: 'internal' }
+          ],
+          documents: [
+            { id: 'public-full-doc', title: 'Public full doc', content: 'Public facts.', visibility: 'public' },
+            { id: 'private-full-doc', title: privateMarker, content: privateMarker, visibility: 'customer', audience: 'internal' }
+          ],
+          private_notes: privateMarker
+        };
+        documents.skill_context = { skills: [{ id: privateMarker }] };
+        documents.retrieval_meta = {
+          schema_version: 'assistant.knowledge_retrieval.v2',
+          candidate_count: 20,
+          selected_count: 3,
+          selected_ids: ['public-policy', privateMarker],
+          context_chars: 900,
+          message_grounded: true
+        };
+        return documents;
+      }
+    },
+    tools: {
+      async loadBusinessContext() {
+        return {
+          source: 'test',
+          account_verified: true,
+          account_id: 'account_70943',
+          records: [{
+            category: 'refund',
+            status: 'open',
+            customer_name: 'Synthetic Customer 70943',
+            summary: 'Synthetic Customer Jane Doe order details.'
+          }]
+        };
+      },
+      async validateSupportInput() {
+        return [];
+      }
+    },
+    model: {
+      async generateAnswer(_query, context) {
+        modelGrounding = context.grounding;
+        throw new Error('fixture_model_failure');
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-private-knowledge',
+    message: 'How can I get help?'
+  });
+
+  assert.deepEqual(modelGrounding.knowledge.map(doc => doc.id), ['public-policy']);
+  assert.equal(modelGrounding.knowledge_retrieval.candidate_count, 1);
+  assert.equal('selected_ids' in modelGrounding.knowledge_retrieval, false);
+  assert.deepEqual(modelGrounding.skills, []);
+  assert.deepEqual(modelGrounding.full_knowledge_context.mounts.map(mount => mount.id), ['public-docs']);
+  assert.deepEqual(modelGrounding.full_knowledge_context.documents.map(doc => doc.id), ['public-full-doc']);
+  assert.equal('private_notes' in modelGrounding.full_knowledge_context, false);
+  assert.deepEqual(modelGrounding.skill_context.skills, []);
+  assert.deepEqual(modelGrounding.business_context.records, [{ category: 'refund', status: 'open' }]);
+  assert.doesNotMatch(JSON.stringify(modelGrounding.business_context), /Synthetic Customer 70943|Jane Doe|account_70943/u);
+  assert.doesNotMatch(JSON.stringify(modelGrounding.knowledge), new RegExp(publicPiiMarker));
+  assert.doesNotMatch(JSON.stringify(modelGrounding), new RegExp(privateMarker));
+  assert.match(JSON.stringify(answer.context_audit), /public-policy/);
+  assert.doesNotMatch(JSON.stringify(answer.context_audit), new RegExp(privateMarker));
+});
+
+test('model adapters cannot promote citations without customer-visible source evidence', async () => {
+  const privateUrl = 'https://docs.example.com/internal/playbook';
+  let modelKnowledge;
+  const orchestrator = createOrchestrator(config, runtime({
+    knowledge: {
+      async retrieve() {
+        return [{
+          id: 'private-playbook',
+          title: 'Internal support playbook',
+          content: 'Private escalation details.',
+          visibility: 'customer',
+          audience: 'internal',
+          customer_visible: true,
+          url: privateUrl
+        }];
+      }
+    },
+    model: {
+      async generateAnswer(_query, context) {
+        modelKnowledge = context.grounding.knowledge;
+        return {
+          ...modelAnswer('The support team can help.'),
+          citations: [{
+            id: 'private-playbook',
+            title: 'Internal support playbook',
+            url: privateUrl
+          }],
+          audit_knowledge: [{
+            id: 'private-playbook',
+            title: 'Internal support playbook',
+            visibility: 'customer',
+            audience: 'internal',
+            url: privateUrl
+          }]
+        };
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-private-citation',
+    message: 'How can I get help?'
+  });
+
+  assert.deepEqual(modelKnowledge, []);
+  assert.deepEqual(answer.citations, []);
+  assert.deepEqual(answer.evidence, []);
+  assert.deepEqual(answer.actions, []);
+  assert.doesNotMatch(JSON.stringify(answer.context_audit), /private-playbook|Internal support playbook/u);
+});
+
 test('ordinary business topics and page questions each use one model call', async () => {
   const seen = [];
   const orchestrator = createOrchestrator(config, runtime({
@@ -150,6 +308,15 @@ test('provider-validated tool evidence clears only the recoverable knowledge-mis
             id: 'openapi-create-checkout-session',
             title: 'Create checkout session',
             source: 'product_documentation',
+            url: 'https://docs.example.com/cn/api-reference/endpoint/create-checkout-session'
+          }],
+          audit_knowledge: [{
+            id: 'openapi-create-checkout-session',
+            document_id: 'openapi-create-checkout-session',
+            title: 'Create checkout session',
+            source: 'product_documentation',
+            visibility: 'customer',
+            customer_visible: true,
             url: 'https://docs.example.com/cn/api-reference/endpoint/create-checkout-session'
           }],
           model_output: {

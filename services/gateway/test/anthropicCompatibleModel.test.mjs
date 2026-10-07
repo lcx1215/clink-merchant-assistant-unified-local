@@ -57,6 +57,23 @@ test('anthropic adapter falls back for missing configuration and explains ungrou
   }
 });
 
+test('anthropic adapter rejects provider response bodies above the configured safety ceiling', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('x'.repeat(1_048_577), {
+    headers: { 'content-type': 'application/json' }
+  });
+  try {
+    const answer = await createPort({
+      baseUrl: 'https://anthropic.internal',
+      model: 'claude-test',
+      apiKey: 'test-key'
+    }).generateAnswer(query('oversized-response'));
+    assert.equal(providerResult(answer).reason, 'provider_response_too_large');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('anthropic adapter runs and caches a bounded startup canary', async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

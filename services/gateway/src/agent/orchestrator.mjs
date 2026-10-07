@@ -12,7 +12,12 @@ import {
   buildAssistantAssignment,
   buildAssistantSession
 } from './assignment.mjs';
-import { buildContextAudit } from './contextAudit.mjs';
+import {
+  buildContextAudit,
+  sanitizeBusinessContextForModel,
+  sanitizeKnowledgeText,
+  sanitizePageContextText
+} from './contextAudit.mjs';
 import {
   buildOpenActions,
   confidenceLabel,
@@ -107,10 +112,11 @@ async function answerAssistant(query, config, runtime, stream = {}) {
     let modelAnswer;
     let countedModelRequests = 0;
     const modelStarted = Date.now();
+    const modelGrounding = customerModelGrounding(grounding);
     try {
       modelAnswer = await runtime.model.generateAnswer(effectiveQuery, withOptionalAbortSignal({
         config,
-        grounding,
+        grounding: modelGrounding,
         runContext: workflowIo.current(),
         page_context: effectiveQuery.page_context,
         onReplyDelta: typeof stream.onReplyDelta === 'function'
@@ -153,7 +159,7 @@ async function answerAssistant(query, config, runtime, stream = {}) {
       }
       modelAnswer = degradedModelAnswer({
         config,
-        grounding,
+        grounding: modelGrounding,
         error,
         responseLanguage: effectiveQuery.response_language
       });
@@ -171,6 +177,7 @@ async function answerAssistant(query, config, runtime, stream = {}) {
     workflowIo.advance('grounded');
     workflowIo.advance('generated');
   }
+  answer = filterCustomerAnswerEvidence(answer, grounding);
   answerHandoffDecision = resolveRecoveredKnowledgeHandoff({
     answer,
     decision: answerHandoffDecision,
@@ -192,6 +199,185 @@ async function answerAssistant(query, config, runtime, stream = {}) {
   return {
     ...envelope,
     run_context: workflowIo.current()
+  };
+}
+
+function customerModelGrounding(grounding = {}) {
+  const fullKnowledge = grounding.full_knowledge_context || {};
+  const knowledge = (Array.isArray(grounding.knowledge) ? grounding.knowledge : [])
+    .filter(isCustomerVisibleKnowledge)
+    .map(customerKnowledgeDocument);
+  const mounts = (Array.isArray(fullKnowledge.mounts) ? fullKnowledge.mounts : [])
+    .filter(isCustomerVisibleKnowledge)
+    .map(customerKnowledgeMount);
+  const documents = (Array.isArray(fullKnowledge.documents) ? fullKnowledge.documents : [])
+    .filter(isCustomerVisibleKnowledge)
+    .map(customerKnowledgeDocument);
+  return {
+    ...grounding,
+    knowledge,
+    knowledge_retrieval: customerKnowledgeRetrieval(
+      grounding.knowledge_retrieval,
+      knowledge
+    ),
+    skills: [],
+    skill_context: {
+      schema_version: 'assistant.skill_context.v1',
+      status: 'unavailable',
+      skills: [],
+      available_ids: [],
+      context_chars: 0
+    },
+    business_context: sanitizeBusinessContextForModel(grounding.business_context),
+    full_knowledge_context: {
+      schema_version: 'assistant.full_knowledge.v1',
+      mode: fullKnowledge.mode === 'full_reassembled_context'
+        ? 'full_reassembled_context'
+        : 'unavailable',
+      mounts,
+      documents,
+      document_count: documents.length,
+      context_chars: documents.reduce(
+        (total, document) => total + String(document.content || '').length,
+        0
+      )
+    }
+  };
+}
+
+function customerKnowledgeDocument(document = {}) {
+  const url = normalizePublicDocumentationUrl(document.url) || null;
+  return {
+    id: sanitizePageContextText(document.id || document.canonical_id, 300),
+    document_id: sanitizePageContextText(document.document_id || document.id, 300),
+    canonical_id: sanitizePageContextText(document.canonical_id || document.id, 300),
+    mount_id: sanitizePageContextText(document.mount_id, 160),
+    source: sanitizePageContextText(document.source || document.sourcePath, 160),
+    source_kind: sanitizePageContextText(document.source_kind || document.sourceKind, 120),
+    title: sanitizePageContextText(document.title, 300),
+    heading_path: (Array.isArray(document.heading_path) ? document.heading_path : [])
+      .slice(0, 12)
+      .map((item) => sanitizePageContextText(item, 200)),
+    content: sanitizeKnowledgeText(document.content, 100_000),
+    summary: sanitizeKnowledgeText(document.summary, 2_000),
+    content_excerpt: sanitizeKnowledgeText(document.content_excerpt, 2_000),
+    visibility: 'customer',
+    customer_visible: true,
+    evidence_role: 'public_reference',
+    message_grounded: document.message_grounded === true,
+    strong_message_match: document.strong_message_match === true,
+    exact_api_match: document.exact_api_match === true,
+    citation_allowed: Boolean(url && document.citation_allowed !== false),
+    url
+  };
+}
+
+function customerKnowledgeRetrieval(metadata = {}, documents = []) {
+  const messageGroundedCount = documents.filter((document) => document.message_grounded).length;
+  const strongMessageGroundedCount = documents.filter(
+    (document) => document.strong_message_match
+  ).length;
+  return {
+    schema_version: 'assistant.knowledge_retrieval.v2',
+    candidate_count: documents.length,
+    selected_count: documents.length,
+    context_chars: documents.reduce(
+      (total, document) => total + document.content.length,
+      0
+    ),
+    deduplicated_count: 0,
+    message_grounded_count: messageGroundedCount,
+    message_grounded: messageGroundedCount > 0,
+    strong_message_grounded_count: strongMessageGroundedCount,
+    strong_message_grounded: strongMessageGroundedCount > 0,
+    api_operation_query: metadata.api_operation_query === true,
+    exact_api_operation_found: documents.some((document) => (
+      document.source_kind === 'openapi' && document.exact_api_match
+    )),
+    api_operation_found: documents.some((document) => document.source_kind === 'openapi')
+  };
+}
+
+function customerKnowledgeMount(mount = {}) {
+  return {
+    id: sanitizePageContextText(mount.id, 160),
+    name: sanitizePageContextText(mount.name, 160),
+    uri: sanitizePageContextText(mount.uri, 240),
+    role: sanitizePageContextText(mount.role, 120),
+    version: sanitizePageContextText(mount.version, 80),
+    document_count: Number.isInteger(Number(mount.document_count))
+      ? Math.max(0, Number(mount.document_count))
+      : 0,
+    visibility: 'customer',
+    customer_visible: true
+  };
+}
+
+function filterCustomerAnswerEvidence(answer = {}, grounding = {}) {
+  const allowedKnowledge = [
+    ...(Array.isArray(grounding?.knowledge) ? grounding.knowledge : []),
+    ...(Array.isArray(grounding?.full_knowledge_context?.documents)
+      ? grounding.full_knowledge_context.documents
+      : []),
+    ...(Array.isArray(answer.audit_knowledge) ? answer.audit_knowledge : [])
+  ].filter(isCustomerVisibleKnowledge);
+  const citations = (Array.isArray(answer.citations) ? answer.citations : [])
+    .flatMap((citation) => {
+      if (!citation || typeof citation !== 'object') return [];
+      const citationIds = new Set([
+        citation.id,
+        citation.document_id,
+        citation.canonical_id
+      ].map((value) => String(value || '').trim()).filter(Boolean));
+      const citationUrl = normalizePublicDocumentationUrl(citation.url);
+      const document = allowedKnowledge.find((item) => {
+        const url = normalizePublicDocumentationUrl(item.url);
+        if (!url || (citationUrl && citationUrl !== url)) return false;
+        const ids = [item.id, item.document_id, item.canonical_id]
+          .map((value) => String(value || '').trim())
+          .filter(Boolean);
+        return ids.some((id) => citationIds.has(id)) || citationUrl === url;
+      });
+      if (!document) return [];
+
+      const url = normalizePublicDocumentationUrl(document.url);
+      const safeCitation = {
+        source: sanitizePageContextText(
+          document.source || document.sourcePath || 'configured_knowledge',
+          160
+        ),
+        id: sanitizePageContextText(
+          document.id || document.canonical_id || document.document_id || url,
+          300
+        ),
+        ...(document.document_id
+          ? { document_id: sanitizePageContextText(document.document_id, 300) }
+          : {}),
+        ...(document.mount_id
+          ? { mount_id: sanitizePageContextText(document.mount_id, 160) }
+          : {}),
+        ...(document.canonical_id
+          ? { canonical_id: sanitizePageContextText(document.canonical_id, 300) }
+          : {}),
+        title: sanitizePageContextText(document.title || document.id || url, 300),
+        url,
+        citation_allowed: true,
+        visibility: 'customer'
+      };
+      return [safeCitation];
+    });
+  return {
+    ...answer,
+    citations,
+    audit_knowledge: allowedKnowledge,
+    skill_context: {
+      schema_version: 'assistant.skill_context.v1',
+      status: 'unavailable',
+      skills: [],
+      available_ids: [],
+      context_chars: 0,
+      execution_allowed: false
+    }
   };
 }
 
@@ -484,10 +670,14 @@ function withAssistantEnvelope({ answer, query, config }) {
       ...(citation.mount_id ? { mount_id: citation.mount_id } : {}),
       ...(citation.canonical_id ? { canonical_id: citation.canonical_id } : {}),
       title: citation.title || citation.id || '',
-      url: citation.url || null
+      url: citation.url || null,
+      citation_allowed: true,
+      visibility: 'customer'
     }));
-  const auditEvidence = (Array.isArray(answer.audit_knowledge) && answer.audit_knowledge.length > 0
-    ? answer.audit_knowledge
+  const hasAuditKnowledge = Array.isArray(answer.audit_knowledge)
+    && answer.audit_knowledge.length > 0;
+  const auditEvidence = (hasAuditKnowledge
+    ? answer.audit_knowledge.filter(isCustomerVisibleKnowledge)
     : answer.citations || []).map((citation) => ({
       source: citation.source || 'unknown',
       id: citation.id || citation.title || '',
@@ -495,7 +685,9 @@ function withAssistantEnvelope({ answer, query, config }) {
       ...(citation.mount_id ? { mount_id: citation.mount_id } : {}),
       ...(citation.canonical_id ? { canonical_id: citation.canonical_id } : {}),
       title: citation.title || citation.id || '',
-      url: citation.url || null
+      url: citation.url || null,
+      citation_allowed: true,
+      visibility: 'customer'
     }));
   const session = buildAssistantSession({ query });
   const assignment = buildAssistantAssignment({

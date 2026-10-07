@@ -26,8 +26,6 @@ test('the package manifest points only to assets included in this delivery tree'
   for (const relativePath of Object.values(delivery.contains)) {
     assert.equal(fs.existsSync(path.join(packageRoot, relativePath)), true, relativePath);
   }
-  assert.equal(fs.existsSync(path.join(packageRoot, 'integrations/dashboard')), true);
-  assert.equal(fs.readdirSync(path.join(packageRoot, 'integrations/dashboard')).length, 0);
 });
 
 test('the local profile starts from replaceable knowledge with no external identity or cloud dependency', () => {
@@ -70,6 +68,29 @@ test('the local auto model uses an injected endpoint and stays offline without o
     }),
     error => error.code === 'model_provider_auto_ambiguous'
   );
+});
+
+test('host profiles auto-select a supplied model and knowledge without default cloud storage', () => {
+  const config = loadConfig({
+    NODE_ENV: 'production',
+    AGENT_MODEL_PROVIDER: 'auto',
+    LLM_BASE_URL: 'https://models.example.test/v1',
+    LLM_API_KEY: 'synthetic-test-key',
+    KNOWLEDGE_PATH: '/tmp/support-knowledge.json'
+  });
+
+  assert.equal(config.model.provider, 'openai-compatible');
+  assert.equal(config.knowledge.enabled, true);
+  assert.deepEqual(config.knowledgePaths, ['/tmp/support-knowledge.json']);
+  assert.equal(config.runtimeStore.provider, 'memory');
+  assert.equal(config.dynamoDb.runtimeTable, '');
+  for (const profile of ['test', 'uat']) {
+    const template = read(`deploy/env/${profile}.env`);
+    assert.match(template, /AGENT_MODEL_PROVIDER:=auto/);
+    assert.match(template, /ASSISTANT_KNOWLEDGE_ENABLED:=true/);
+    assert.match(template, /ASSISTANT_KNOWLEDGE_MODE:=retrieval/);
+    assert.match(template, /DYNAMODB_RUNTIME_TABLE:=/);
+  }
 });
 
 test('local profile defaults preserve explicit model selection and Compose forwards endpoints', () => {

@@ -1,11 +1,10 @@
 # Capabilities Contract
 
-The capabilities endpoint is the high-level discovery surface for this package.
-It tells callers what the Agent can do, how to call it, which adapter seams are
-replaceable, and which safety boundaries apply. It does not expose functions,
-secrets, prompt text, keys, cookies, tokens, or live customer data.
+This document describes a proposed high-level capabilities manifest. The
+package does not currently implement a capabilities endpoint. Use `/openapi.json`
+for the API contract and the versioned `/v1/assistant/*` routes for invocation.
 
-## Endpoint
+## Planned endpoint (not implemented)
 
 Canonical:
 
@@ -19,7 +18,8 @@ Internal-agent compatible:
 GET /v1/agent/capabilities
 ```
 
-Both endpoints return the same `agent.capabilities.v1` envelope.
+If a capabilities endpoint is implemented later, these aliases should return the
+same `agent.capabilities.v1` envelope. Do not call either path today.
 
 ## Shape
 

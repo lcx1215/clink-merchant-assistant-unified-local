@@ -61,6 +61,8 @@ export function loadConfig(env = process.env) {
   const configuredDynamoDbRegion = String(
     env.DYNAMODB_REGION || env.AWS_REGION || env.AWS_DEFAULT_REGION || ''
   ).trim();
+  const runtimeTable = env.DYNAMODB_RUNTIME_TABLE || env.ASSISTANT_DYNAMODB_RUNTIME_TABLE || '';
+  const localDemoEnabled = boolean(env.AGENT_LOCAL_DEMO_ENABLED, false);
   const knowledgeEnabled = boolean(env.ASSISTANT_KNOWLEDGE_ENABLED, true);
   const knowledgePath = env.KNOWLEDGE_PATH || path.join(packageRoot, 'knowledge/support-knowledge.example.json');
   const documentationPath = env.ASSISTANT_DOCUMENTATION_PATH || '';
@@ -104,7 +106,7 @@ export function loadConfig(env = process.env) {
       endpoint: env.DYNAMODB_ENDPOINT || env.AWS_DYNAMODB_ENDPOINT || '',
       region: configuredDynamoDbRegion || 'us-east-1',
       regionConfigured: Boolean(configuredDynamoDbRegion),
-      runtimeTable: env.DYNAMODB_RUNTIME_TABLE || env.ASSISTANT_DYNAMODB_RUNTIME_TABLE || '',
+      runtimeTable,
       accessKeyId: env.DYNAMODB_ACCESS_KEY_ID || env.AWS_ACCESS_KEY_ID || '',
       secretAccessKey: env.DYNAMODB_SECRET_ACCESS_KEY || env.AWS_SECRET_ACCESS_KEY || '',
       sessionToken: env.DYNAMODB_SESSION_TOKEN || env.AWS_SESSION_TOKEN || ''
@@ -214,8 +216,14 @@ export function loadConfig(env = process.env) {
     gatewayAuth: {
       production: env.NODE_ENV === 'production'
     },
+    runtimeStore: {
+      provider: String(
+        env.ASSISTANT_RUNTIME_STORE
+          || (localDemoEnabled ? 'memory' : (runtimeTable ? 'dynamodb' : 'memory'))
+      ).trim().toLowerCase()
+    },
     localDemo: {
-      enabled: boolean(env.AGENT_LOCAL_DEMO_ENABLED, false),
+      enabled: localDemoEnabled,
       tenantId: env.AGENT_LOCAL_DEMO_TENANT_ID || 'local-tenant',
       accountId: env.AGENT_LOCAL_DEMO_ACCOUNT_ID || 'local-account',
       userId: env.AGENT_LOCAL_DEMO_USER_ID || 'local-user'
@@ -230,7 +238,7 @@ export function loadConfig(env = process.env) {
         endpoint: env.DYNAMODB_ENDPOINT || env.AWS_DYNAMODB_ENDPOINT || '',
         region: configuredDynamoDbRegion || 'us-east-1',
         regionConfigured: Boolean(configuredDynamoDbRegion),
-        runtimeTable: env.DYNAMODB_RUNTIME_TABLE || env.ASSISTANT_DYNAMODB_RUNTIME_TABLE || '',
+        runtimeTable,
         accessKeyId: env.DYNAMODB_ACCESS_KEY_ID || env.AWS_ACCESS_KEY_ID || '',
         secretAccessKey: env.DYNAMODB_SECRET_ACCESS_KEY || env.AWS_SECRET_ACCESS_KEY || '',
         sessionToken: env.DYNAMODB_SESSION_TOKEN || env.AWS_SESSION_TOKEN || ''

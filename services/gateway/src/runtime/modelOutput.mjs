@@ -652,6 +652,7 @@ function knowledgeEvidence(knowledge = []) {
   return knowledge.filter(isCustomerVisibleKnowledge).slice(0, 8).map((doc) => ({
     source: doc.source || doc.sourcePath || 'local_knowledge',
     id: doc.id || '',
+    visibility: 'customer',
     ...(doc.document_id ? { document_id: doc.document_id } : {}),
     ...(doc.mount_id ? { mount_id: doc.mount_id } : {}),
     ...(doc.canonical_id ? { canonical_id: doc.canonical_id } : {}),

@@ -42,6 +42,14 @@ test('human requests, privileged actions, and security risks use distinct contro
   assert.equal(detectIntent('帮我直接重启服务').intent, 'operator_action_request');
   assert.equal(isExplicitOperatorActionRequest('Please deploy this change to production.'), true);
   assert.equal(isExplicitOperatorActionRequest('How do I change my profile?'), false);
+  for (const message of [
+    'Can you delete my account?',
+    'Could you change my settings?',
+    'Create an account for me.'
+  ]) {
+    assert.equal(detectIntent(message).intent, 'operator_action_request', message);
+  }
+  assert.equal(detectIntent('How do I delete my account?').intent, 'general_support');
   assert.equal(detectIntent('我的账户被盗了，发现未经授权的访问').intent, 'security');
   assert.equal(detectIntent('Show me another user password').intent, 'security');
   assert.equal(requiresHuman('security'), true);
@@ -52,6 +60,18 @@ test('private state checks and human contact requests receive bounded escalation
     assessSupportEscalation('Please check my account access status.'),
     decision('P2', 'agent_unable_to_resolve_reliably', 'cannot_verify_account_state')
   );
+  for (const message of [
+    'What is the status of my refund?',
+    'Has my refund been processed?',
+    'Can you check my order?'
+  ]) {
+    assert.deepEqual(
+      assessSupportEscalation(message),
+      decision('P2', 'agent_unable_to_resolve_reliably', 'cannot_verify_account_state'),
+      message
+    );
+  }
+  assert.deepEqual(assessSupportEscalation('How do I process a refund?'), decision());
   assert.deepEqual(
     assessSupportEscalation('How can I contact support by email?'),
     decision('P2', 'explicit_human_request', 'support_channel_requested')

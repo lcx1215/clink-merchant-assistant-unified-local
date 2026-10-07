@@ -84,6 +84,11 @@ test('Nacos registration rejects invalid ports and server address forms', () => 
       password: 'password'
     }), 'nacos_credentials_tls_required'],
     [registrationConfig({
+      serverAddr: 'http://127.0.0.1:8848',
+      username: 'username',
+      password: 'password'
+    }), 'nacos_credentials_tls_required'],
+    [registrationConfig({
       serverAddr: 'nacos.example.test:8848',
       ssl: false
     }), 'nacos_tls_required'],

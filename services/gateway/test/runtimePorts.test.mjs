@@ -16,11 +16,7 @@ import {
 
 const packageRoot = path.resolve(import.meta.dirname, '../../..');
 const workspaceRoot = packageRoot;
-const legacyStorePattern = new RegExp([
-  'sql',
-  'ite|json',
-  'l|local-memory-(?:event|conversation)|local-jsonl-run'
-].join(''), 'i');
+const legacyStorePattern = /sqlite|jsonl|local-jsonl-run/i;
 const config = loadConfig({
   WORKSPACE_ROOT: workspaceRoot,
   AGENT_PACKAGE_ROOT: packageRoot,
@@ -33,18 +29,15 @@ test('default runtime exposes serializable adapter descriptors', () => {
 
   assert.equal(manifest.schema_version, 'assistant.runtime.v1');
   assert.equal(manifest.runtime_bundle.schema_version, 'assistant.runtime_bundle.v1');
-  assert.equal(manifest.runtime_bundle.status, 'blocked');
-  assert.equal(manifest.runtime_bundle.health.status, 'blocked');
-  assert.deepEqual(
-    manifest.runtime_bundle.health.blocked_slots.sort(),
-    ['conversations', 'events', 'runs']
-  );
+  assert.equal(manifest.runtime_bundle.status, 'ready');
+  assert.equal(manifest.runtime_bundle.health.status, 'ready');
+  assert.deepEqual(manifest.runtime_bundle.health.blocked_slots, []);
   assert.equal(manifest.runtime_bundle.orchestrator_entrypoint, 'createOrchestrator(config, runtime)');
   assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'model' && slot.current_adapter === 'model-gateway'), true);
   assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'knowledge' && slot.current_adapter === 'local-json-knowledge'), true);
-  assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'runs' && slot.current_adapter === 'dynamodb-run-store'), true);
-  assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'events' && slot.current_adapter === 'dynamodb-event-store'), true);
-  assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'conversations' && slot.current_adapter === 'dynamodb-conversation-store'), true);
+  assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'runs' && slot.current_adapter === 'local-memory-run-store'), true);
+  assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'events' && slot.current_adapter === 'local-memory-event-store'), true);
+  assert.equal(manifest.runtime_bundle.battery_slots.some((slot) => slot.slot === 'conversations' && slot.current_adapter === 'local-memory-conversation-store'), true);
   assert.doesNotMatch(
     JSON.stringify(manifest.runtime_bundle),
     legacyStorePattern
@@ -154,7 +147,7 @@ test('runtime bundle accepts model battery swap while preserving response envelo
               source: 'fixture-company-kb',
               id: 'company-doc-1',
               title: 'Company Model Citation',
-              url: '/docs/company-model'
+              url: 'https://docs.example.com/docs/company-model'
             }
           ],
           tool_results: [
@@ -169,10 +162,31 @@ test('runtime bundle accepts model battery swap while preserving response envelo
       }
     }
   );
+  const knowledgeBattery = attachPortMethods(
+    createPortDescriptor({
+      kind: 'knowledge',
+      name: 'fixture-company-kb',
+      version: 'knowledge.fixture.v1',
+      capabilities: ['citations']
+    }),
+    {
+      async retrieve() {
+        return [{
+          id: 'company-doc-1',
+          title: 'Company Model Citation',
+          content: 'Company model gateway documentation.',
+          source: 'fixture-company-kb',
+          visibility: 'customer',
+          url: 'https://docs.example.com/docs/company-model'
+        }];
+      }
+    }
+  );
 
   const runtime = createDefaultRuntime(config, {
     batteries: {
-      model: modelBattery
+      model: modelBattery,
+      knowledge: knowledgeBattery
     }
   });
   const manifest = runtime.describe();
@@ -214,6 +228,7 @@ test('runtime bundle accepts knowledge battery swap behind the same local model 
             id: 'qa-wallet-init',
             title: 'Wallet init QA record',
             content: `Intent ${input.intent}: use wallet init only from a controlled backend operator flow. Keep API keys and wallet secrets in server-side secret storage.`,
+            visibility: 'customer',
             url: 'https://docs.example.com/api-reference/support_cli',
             source: 'fixture-company-qa'
           }
@@ -329,7 +344,7 @@ test('default knowledge battery can include an additional QA knowledge source fr
   assert.equal(docs[0].source, path.basename(extraKnowledgePath));
 });
 
-test('DynamoDB is the only default runtime store and does not leak AWS credentials', () => {
+test('local memory is the default runtime store and explicit DynamoDB configuration does not leak AWS credentials', () => {
   const endpointOnlyConfig = loadConfig({
     WORKSPACE_ROOT: workspaceRoot,
     AGENT_PACKAGE_ROOT: packageRoot,
@@ -340,8 +355,8 @@ test('DynamoDB is the only default runtime store and does not leak AWS credentia
   const endpointOnlyManifest = endpointOnlyRuntime.describe();
   const endpointOnlyRunSlot = endpointOnlyManifest.runtime_bundle.battery_slots.find((slot) => slot.slot === 'runs');
 
-  assert.equal(endpointOnlyRunSlot.current_adapter, 'dynamodb-run-store');
-  assert.equal(endpointOnlyRunSlot.status, 'missing_table');
+  assert.equal(endpointOnlyRunSlot.current_adapter, 'local-memory-run-store');
+  assert.equal(endpointOnlyRunSlot.status, 'ready');
   assert.equal('path' in endpointOnlyConfig.runStore, false);
   assert.doesNotMatch(
     JSON.stringify(endpointOnlyManifest.runtime_bundle),
@@ -352,6 +367,7 @@ test('DynamoDB is the only default runtime store and does not leak AWS credentia
     WORKSPACE_ROOT: workspaceRoot,
     AGENT_PACKAGE_ROOT: packageRoot,
     AGENT_ENGINE: 'local',
+    ASSISTANT_RUNTIME_STORE: 'dynamodb',
     DYNAMODB_ENDPOINT: 'http://127.0.0.1:8000',
     DYNAMODB_RUNTIME_TABLE: 'assistant-runtime-test',
     AWS_ACCESS_KEY_ID: 'test-access-key',
@@ -423,8 +439,9 @@ test('orchestrator accepts a custom runtime without importing Node internals int
           id: 'custom-doc',
           title: 'Custom Adapter Doc',
           content: 'Custom adapter evidence',
+          visibility: 'customer',
           source: 'custom-knowledge-adapter',
-          url: '/docs/custom'
+          url: 'https://docs.example.com/docs/custom'
         }];
       }
     },
@@ -454,7 +471,7 @@ test('orchestrator accepts a custom runtime without importing Node internals int
               source: 'custom-knowledge-adapter',
               id: 'custom-doc',
               title: 'Custom Adapter Doc',
-              url: '/docs/custom'
+              url: 'https://docs.example.com/docs/custom'
             }
           ],
           tool_results: [

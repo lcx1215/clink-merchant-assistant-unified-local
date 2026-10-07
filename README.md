@@ -38,7 +38,7 @@ KNOWLEDGE_PATH=/path/to/support-knowledge.json
 
 Use `documents: [{ "title": "Returns policy", "visibility": "customer", "content": "…", "url": "https://help.example.com/returns" }]`. `content` is required; `id`, `title`, and `url` are optional. Only documents marked `visibility: "customer"`/`"public"` or `customer_visible: true` enter customer-facing model context; citations additionally require a valid public HTTPS URL. Add knowledge files with `KNOWLEDGE_ADDITIONAL_PATHS`; the bundled example is not an organization's policy.
 
-The model drafts an answer; the backend owns identity, authorization, safety decisions, citation validation, and the final response contract. Production identity, durable storage, and business-data tools are optional adapters supplied by the host platform—not prerequisites for local use.
+The model drafts an answer; the backend owns identity, authorization, safety decisions, citation validation, and the final response contract. The default runtime store is process memory, including on self-hosted profiles; opt into DynamoDB explicitly with `ASSISTANT_RUNTIME_STORE=dynamodb`, `DYNAMODB_RUNTIME_TABLE`, and `DYNAMODB_REGION`. Production identity, durable storage, and business-data tools are optional adapters supplied by the host platform—not prerequisites for grounded support answers.
 
 ## API
 

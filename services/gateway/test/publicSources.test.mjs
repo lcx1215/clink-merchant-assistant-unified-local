@@ -20,7 +20,18 @@ test('public citation URLs require credential-free HTTPS on public hostnames', (
     'https://docs.internal/guide',
     'https://docs.test/guide',
     'https://docs.invalid/guide',
-    'https://docs.example.com:8443/guide'
+    'https://docs.example.com:8443/guide',
+    'https://docs.example.com/guide?access_token=synthetic-token',
+    'https://docs.example.com/guide?client_secret=synthetic-client-secret',
+    'https://docs.example.com/guide?refresh_token=synthetic-refresh-token',
+    'https://docs.example.com/guide?id_token=synthetic-id-token',
+    'https://docs.example.com/guide?oauth_token=synthetic-oauth-token',
+    'https://docs.example.com/guide?X-API-Key=synthetic-api-key',
+    'https://docs.example.com/guide?client%5Fsecret=synthetic-encoded-client-secret',
+    'https://docs.example.com/guide?X-Amz-Credential=synthetic-key%2Fscope&X-Amz-Signature=synthetic-signature',
+    'https://docs.example.com/guide#access_token=synthetic-fragment-token',
+    'https://docs.example.com/guide#/section?refresh_token=synthetic-fragment-refresh-token',
+    'https://docs.example.com/guide#/section?signature=synthetic-fragment-signature'
   ]) {
     assert.equal(isPublicDocumentationUrl(value), false, value);
   }

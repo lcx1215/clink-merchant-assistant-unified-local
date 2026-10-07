@@ -3,6 +3,7 @@ import {
   hasScopedIdentity,
   normalizeIdentityScope
 } from '../security/identityScope.mjs';
+import { normalizePublicDocumentationUrl } from './publicSources.mjs';
 
 const SECRET_BOUNDARY = 'Do not request, reveal, log, export, or store passwords, API keys, session tokens, cookies, one-time codes, private keys, or sensitive raw payloads.';
 
@@ -222,15 +223,23 @@ function summarizeKnowledgeSources(knowledge = []) {
   const bySource = new Map();
   const urls = new Set();
   for (const doc of knowledge) {
-    const source = doc.source || 'local_knowledge';
+    const source = safeKnowledgeSource(doc.source || 'local_knowledge');
     bySource.set(source, (bySource.get(source) || 0) + 1);
-    if (doc.url) urls.add(doc.url);
+    const url = normalizePublicDocumentationUrl(doc.url);
+    if (url) urls.add(url);
   }
   return {
     active_sources: [...bySource.keys()],
     retrieved_counts: Object.fromEntries(bySource),
     retrieved_urls: [...urls].slice(0, 8)
   };
+}
+
+function safeKnowledgeSource(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9_-]{0,79}$/u.test(normalized)
+    ? normalized
+    : 'configured_knowledge';
 }
 
 function safePageAnchor(pageContext = {}) {

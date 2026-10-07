@@ -4,7 +4,12 @@ import path from 'node:path';
 import { createOrchestrator } from '../src/agent/orchestrator.mjs';
 import { normalizeAssistantQuery } from '../src/agent/assistantFlow.mjs';
 import { buildContextCardsEnvelope } from '../src/agent/contextCards.mjs';
-import { buildContextAudit } from '../src/agent/contextAudit.mjs';
+import {
+  buildContextAudit,
+  sanitizeContextText,
+  sanitizeKnowledgeText,
+  sanitizePageContextText
+} from '../src/agent/contextAudit.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { buildProviderInput } from '../src/runtime/modelProviders/common.mjs';
 
@@ -17,6 +22,23 @@ const config = loadConfig({
   ASSISTANT_KNOWLEDGE_ENABLED: 'true',
   ASSISTANT_KNOWLEDGE_MODE: 'retrieval',
   KNOWLEDGE_PATH: path.join(packageRoot, 'knowledge/support-knowledge.example.json')
+});
+
+test('runtime text sanitization removes complete Basic and Proxy-Authorization values', () => {
+  const marker = 'dXNlcjpwYXNzLXNlbnNpdGl2ZQ==';
+  const text = [
+    `Authorization: Basic ${marker}`,
+    `PROXY-AUTHORIZATION: Basic ${marker}`
+  ].join('\n');
+
+  for (const sanitized of [
+    sanitizeContextText(text, 1_000),
+    sanitizePageContextText(text, 1_000)
+  ]) {
+    assert.match(sanitized, /Authorization: \[redacted\]/i);
+    assert.match(sanitized, /Proxy-Authorization: \[redacted\]/i);
+    assert.doesNotMatch(sanitized, new RegExp(marker));
+  }
 });
 
 test('assistant response includes context audit without echoing full visible text', async () => {
@@ -111,6 +133,7 @@ test('empty context offers a generic support question and follows the request la
 });
 
 test('assistant query normalization redacts sensitive safe metadata before provider use', () => {
+  const piiMarker = 'Synthetic Customer Name 70931';
   const query = normalizeAssistantQuery({
     page_context: {
       title: 'Developers / API Keys',
@@ -120,7 +143,12 @@ test('assistant query normalization redacts sensitive safe metadata before provi
         environment: 'sandbox',
         apiKey: 'server_secret_hidden',
         token: 'Bearer abc.def',
-        role: 'Developer'
+        role: 'Developer',
+        customer_name: piiMarker,
+        name: 'Synthetic Generic Name 70938',
+        mailing_address: '1 Synthetic Main Street',
+        customer_id: 'customer_70931',
+        status: 'open'
       }
     },
     message: 'API key 怎么配置？'
@@ -130,7 +158,12 @@ test('assistant query normalization redacts sensitive safe metadata before provi
   assert.equal(query.page_context.safe_metadata.role, 'Developer');
   assert.equal(query.page_context.safe_metadata.apiKey, '[redacted]');
   assert.equal(query.page_context.safe_metadata.token, '[redacted]');
-  assert.doesNotMatch(JSON.stringify(query), /server_secret_hidden|Bearer abc/);
+  assert.equal(query.page_context.safe_metadata.customer_name, '[redacted]');
+  assert.equal(query.page_context.safe_metadata.name, '[redacted]');
+  assert.equal(query.page_context.safe_metadata.mailing_address, '[redacted]');
+  assert.equal(query.page_context.safe_metadata.customer_id, '[redacted]');
+  assert.equal(query.page_context.safe_metadata.status, 'open');
+  assert.doesNotMatch(JSON.stringify(query), /server_secret_hidden|Bearer abc|Synthetic Customer Name 70931|Synthetic Generic Name 70938|Synthetic Main Street|customer_70931/);
 });
 
 test('assistant query normalization redacts session metadata and URL query values', () => {
@@ -167,6 +200,53 @@ test('assistant query normalization redacts session metadata and URL query value
   for (const key of ['session', 'session_id', 'session_token', 'sid']) {
     assert.equal(query.page_context.safe_metadata[key], '[redacted]');
   }
+});
+
+test('assistant query normalization uses shared OAuth credential URL-key redaction', () => {
+  const markers = [
+    'synthetic-client-secret-70932',
+    'synthetic-refresh-token-70933',
+    'synthetic-id-token-70934',
+    'synthetic-oauth-token-70935',
+    'synthetic-api-key-70936'
+  ];
+  const query = normalizeAssistantQuery({
+    page_context: {
+      url: `https://docs.example.com/help?client_secret=${markers[0]}&refresh_token=${markers[1]}&id_token=${markers[2]}&oauth_token=${markers[3]}&X-API-Key=${markers[4]}#client_secret=${markers[0]}`
+    },
+    message: 'Where can I find the public help page?'
+  });
+
+  assert.match(query.page_context.url, /client_secret=\[redacted\].*refresh_token=\[redacted\].*id_token=\[redacted\].*oauth_token=\[redacted\].*X-API-Key=\[redacted\]/u);
+  assert.doesNotMatch(JSON.stringify(query), new RegExp(markers.join('|'), 'u'));
+});
+
+test('knowledge text redacts OAuth and provider credential values in embedded URLs', () => {
+  const markers = [
+    'synthetic-knowledge-client-secret-70939',
+    'synthetic-knowledge-refresh-token-70940',
+    'synthetic-knowledge-provider-key-70941'
+  ];
+  const sanitized = sanitizeKnowledgeText(
+    `Use https://docs.example.com/help?client_secret=${markers[0]}&refresh_token=${markers[1]}&X-API-Key=${markers[2]}.`,
+    2_000
+  );
+
+  assert.match(sanitized, /client_secret=\[redacted\].*refresh_token=\[redacted\].*X-API-Key=\[redacted\]/u);
+  assert.doesNotMatch(sanitized, new RegExp(markers.join('|'), 'u'));
+});
+
+test('knowledge text redacts explicitly labeled customer record fields', () => {
+  const markers = ['Synthetic Customer Name 70944', 'customer70944@example.com', 'order_70944'];
+  const sanitized = sanitizeKnowledgeText(
+    `{"customer_name":"${markers[0]}","customer_email":"${markers[1]}","order_id":"${markers[2]}"}`,
+    2_000
+  );
+
+  assert.match(sanitized, /customer_name.*\[redacted customer data\]/u);
+  assert.match(sanitized, /customer_email.*\[redacted customer data\]/u);
+  assert.match(sanitized, /order_id.*\[redacted identifier\]/u);
+  assert.doesNotMatch(sanitized, new RegExp(markers.join('|'), 'u'));
 });
 
 test('assistant query normalization redacts free-text password and token disclosures', () => {

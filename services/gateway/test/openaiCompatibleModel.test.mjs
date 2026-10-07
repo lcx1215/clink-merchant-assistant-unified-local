@@ -17,6 +17,28 @@ test('OpenAI adapter reports each missing configuration boundary', async () => {
   }
 });
 
+test('OpenAI adapter bounds JSON and streamed provider response bodies', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const [suffix, contentType] of [
+      ['json', 'application/json'],
+      ['stream', 'text/event-stream']
+    ]) {
+      globalThis.fetch = async () => new Response('x'.repeat(1_048_577), {
+        headers: { 'content-type': contentType }
+      });
+      const answer = await createPort({
+        baseUrl: 'https://models.internal',
+        apiKey: 'test-key',
+        model: 'test-model'
+      }).generateAnswer(query(`oversized-${suffix}`));
+      assert.equal(providerResult(answer).reason, 'provider_response_too_large');
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('OpenAI adapter runs one cached startup canary with separated instructions', async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -46,6 +68,51 @@ test('OpenAI adapter runs one cached startup canary with separated instructions'
     assert.equal(calls[0].body.input[0].role, 'user');
     assert.equal(calls[0].body.max_output_tokens, 200);
     assert.doesNotMatch(JSON.stringify(calls[0].body), /test-key/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('OpenAI provider payload redacts structured business-record PII and preserves safe status', async () => {
+  const originalFetch = globalThis.fetch;
+  let body;
+  globalThis.fetch = async (_url, options = {}) => {
+    body = JSON.parse(options.body);
+    return jsonResponse(structuredReply('support answer'));
+  };
+
+  try {
+    const port = createPort({
+      baseUrl: 'https://models.internal',
+      apiKey: 'test-key',
+      model: 'test-model'
+    }, {
+      grounding: grounding({
+        businessContext: {
+          source: 'test',
+          records: [{
+            customer_name: 'Synthetic Customer 70937',
+            name: 'Synthetic Generic Name 70942',
+            mailing_address: '70937 Synthetic Main Street',
+            phone: '+1 212-555-0137',
+            email: 'customer70937@example.com',
+            date_of_birth: '1980-01-01',
+            customer_id: 'customer_70937',
+            category: 'refund',
+            summary: 'Synthetic Customer Jane Doe order details and address',
+            status: 'open'
+          }]
+        }
+      })
+    });
+    await port.generateAnswer(query('business-pii-sanitization'));
+
+    const input = JSON.parse(body.input[0].content[0].text);
+    assert.deepEqual(input.business_context.records[0], {
+      category: 'refund',
+      status: 'open'
+    });
+    assert.doesNotMatch(JSON.stringify(body), /Synthetic Customer 70937|Synthetic Generic Name 70942|Synthetic Customer Jane Doe|70937 Synthetic Main Street|212-555-0137|customer70937@example.com|customer_70937/u);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -1614,6 +1681,11 @@ function grounding({
     content: 'Verify the configured callback.',
     source: 'test'
   }],
+  businessContext = {
+    source: 'test',
+    account: null,
+    records: []
+  },
   intent = 'docs_qa',
   handoff = false
 } = {}) {
@@ -1626,11 +1698,7 @@ function grounding({
       confidence: 0.8
     },
     knowledge,
-    business_context: {
-      source: 'test',
-      account: null,
-      records: []
-    },
+    business_context: businessContext,
     validation: [],
     handoff
   };

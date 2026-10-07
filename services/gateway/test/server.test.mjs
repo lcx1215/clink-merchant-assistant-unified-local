@@ -317,14 +317,14 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
 
   await withListeningServer(server, async (baseUrl) => {
     const port = new URL(baseUrl).port;
-    const requestWithHeaders = (path, headers, body = '') => new Promise((resolve, reject) => {
+    const requestWithHeaders = (path, headers, body = '', contentType = 'application/json') => new Promise((resolve, reject) => {
       const request = http.request({
         hostname: '127.0.0.1',
         port,
         path,
         method: body ? 'POST' : 'GET',
         headers: {
-          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(body ? { 'content-type': contentType } : {}),
           ...headers
         }
       }, response => {
@@ -367,6 +367,10 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
     const missingOriginPost = await requestWithHeaders('/v1/assistant/query', {
       host: localHost
     }, JSON.stringify({ message: 'missing origin' }));
+    const crossOriginSimplePost = await requestWithHeaders('/v1/assistant/query', {
+      host: localHost,
+      origin: 'http://localhost:5173'
+    }, JSON.stringify({ message: 'must not reach the model' }), 'text/plain');
 
     assert.equal(hostileHost.status, 403);
     assert.equal(hostileOrigin.status, 403);
@@ -375,6 +379,11 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
     assert.equal(hostileSuffixOrigin.status, 403);
     assert.equal(loopbackOrigin.status, 200);
     assert.equal(missingOriginPost.status, 403);
+    assert.equal(crossOriginSimplePost.status, 415);
+    assert.deepEqual(await crossOriginSimplePost.json(), {
+      ok: false,
+      error: { code: 'application_json_required' }
+    });
     assert.deepEqual(await hostileHost.json(), {
       ok: false,
       error: { code: 'local_demo_origin_rejected' }
@@ -1010,6 +1019,34 @@ test('assistant API query discards browser identity while preserving ordinary bu
               url: 'https://docs.example.com/go-live'
             }
           ],
+          evidence: [{
+            id: 'go-live-guide',
+            source: 'product-documentation',
+            title: 'Go-live guide',
+            citation_allowed: true,
+            url: 'https://docs.example.com/go-live'
+          }],
+          actions: [
+            {
+              type: 'open_url',
+              label: 'Go-live guide',
+              url: 'https://docs.example.com/go-live'
+            },
+            {
+              type: 'delete_account',
+              label: 'Delete account',
+              url: 'https://docs.example.com/delete'
+            }
+          ],
+          session: {
+            schema_version: 'assistant.session.v1',
+            id: 'public-session-id',
+            status: 'active',
+            request_id: input.request_id,
+            conversation_id: 'public-conversation-id',
+            tenant_id: 'must-not-leak',
+            identity_scope: { tenant_id: 'must-not-leak' }
+          },
           tool_results: [{ tool: 'llm.openai-compatible', status: 'ok' }],
           context_audit: { hidden: true },
           source: 'runtime:model:openai-compatible'
@@ -1079,8 +1116,28 @@ test('assistant API query discards browser identity while preserving ordinary bu
     assert.equal(body.confidence, undefined);
     assert.equal(body.tool_results, undefined);
     assert.equal(body.context_audit, undefined);
-    assert.equal(body.needs_handoff, undefined);
+    assert.equal(body.needs_handoff, false);
     assert.equal(body.handoff, undefined);
+    assert.deepEqual(body.evidence, [{
+      id: 'go-live-guide',
+      title: 'Go-live guide',
+      source: 'knowledge',
+      url: 'https://docs.example.com/go-live',
+      citation_allowed: true,
+      visibility: 'customer'
+    }]);
+    assert.deepEqual(body.actions, [{
+      type: 'open_url',
+      label: 'Go-live guide',
+      url: 'https://docs.example.com/go-live'
+    }]);
+    assert.deepEqual(body.session, {
+      schema_version: 'assistant.session.v1',
+      id: 'public-session-id',
+      status: 'active',
+      request_id: 'req_standard_query',
+      conversation_id: 'public-conversation-id'
+    });
     assert.deepEqual(body.sources, [
       {
         id: 'go-live-guide',
@@ -2075,7 +2132,7 @@ test('assistant API query-stream emits SSE public projection', async () => {
     assert.equal(done.schema_version, 'assistant.query_stream_done.v1');
     assert.equal(done.answer.reply, '流式回答完成。');
     assert.equal(done.answer.confidence, undefined);
-    assert.equal(done.answer.needs_handoff, undefined);
+    assert.equal(done.answer.needs_handoff, true);
     assert.deepEqual(done.answer.handoff, { recommended: true });
   });
 });

@@ -703,7 +703,9 @@ test('DynamoDB interaction preserves reusable knowledge references for later tur
   const fixture = interactionFixture();
   fixture.conversation.input.message = 'Copied Cookie: session=history_cookie_secret_987654; auth=second_cookie_secret_987654';
   fixture.conversation.input.page_context = {
-    title: 'Support request',
+    title: 'Cookie: session=local_page_secret_12345',
+    entity_id: 'cus_live_89421',
+    visible_text: 'This content must not persist.',
     safe_metadata: {
       privateKey: 'metadata_private_key_value_987654',
       environment: 'production'
@@ -746,8 +748,11 @@ test('DynamoDB interaction preserves reusable knowledge references for later tur
   }]);
   assert.doesNotMatch(
     JSON.stringify(storedTurn),
-    /history_cookie_secret_987654|second_cookie_secret_987654|metadata_private_key_value_987654/
+    /history_cookie_secret_987654|second_cookie_secret_987654|metadata_private_key_value_987654|local_page_secret_12345|89421|This content must not persist/
   );
+  assert.equal(storedTurn.page_context.title, 'Cookie: [redacted]');
+  assert.equal(storedTurn.page_context.entity_id, '[redacted identifier]');
+  assert.equal('visible_text' in storedTurn.page_context, false);
   assert.equal(storedTurn.page_context.safe_metadata.privateKey, '[redacted]');
 });
 
@@ -1340,6 +1345,44 @@ test('DynamoDB conversation detail follows paginated Query results', async () =>
   assert.equal(detail.turns.length, 250);
   assert.equal(detail.turns[0].question, 'Question 000');
   assert.equal(detail.turns.at(-1).question, 'Question 249');
+});
+
+test('DynamoDB conversation memory reads only the latest bounded turns', async () => {
+  const conversationId = 'conversation_bounded_memory';
+  const turns = Array.from({ length: 30 }, (_, index) => conversationTurn({
+    conversation_id: conversationId,
+    id: `turn_${String(index).padStart(3, '0')}`,
+    received_at: `2026-07-09T12:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+    question: `Question ${String(index).padStart(3, '0')}`
+  }));
+  const queryInputs = [];
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        queryInputs.push(command.input);
+        return {
+          Items: turns.slice(-20).reverse().map(dynamoConversationTurnItem),
+          LastEvaluatedKey: { pk: { S: `CONV#${conversationId}` }, sk: { S: 'older-turns' } }
+        };
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  const detail = await conversations.get({
+    conversation_id: conversationId,
+    auth_context: scopedIdentity(),
+    exact_identity_scope: true,
+    limit: 20
+  });
+
+  assert.equal(queryInputs.length, 1);
+  assert.equal(queryInputs[0].Limit, 20);
+  assert.equal(queryInputs[0].ScanIndexForward, false);
+  assert.equal(detail.turns.length, 20);
+  assert.equal(detail.turns[0].question, 'Question 010');
+  assert.equal(detail.turns.at(-1).question, 'Question 029');
 });
 
 test('DynamoDB scoped list and insights use Query instead of table Scan', async () => {

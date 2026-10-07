@@ -11,8 +11,8 @@ const identityScope = {
   user_id: 'user-1'
 };
 
-test('hydrates every scoped turn without a fixed turn or aggregate text budget', async () => {
-  const turns = Array.from({ length: 12 }, (_, index) => ({
+test('hydrates only the latest bounded scoped turns and caps aggregate model context', async () => {
+  const turns = Array.from({ length: 30 }, (_, index) => ({
     request_id: `request-${index}`,
     received_at: `2026-07-28T12:${String(index).padStart(2, '0')}:00.000Z`,
     question: `Question ${index} ${'q'.repeat(120)}`,
@@ -35,6 +35,7 @@ test('hydrates every scoped turn without a fixed turn or aggregate text budget',
       async get(input) {
         assert.equal(input.conversation_id, 'session-1');
         assert.deepEqual(input.auth_context, identityScope);
+        assert.equal(input.limit, 20);
         return { turns };
       }
     }
@@ -43,18 +44,19 @@ test('hydrates every scoped turn without a fixed turn or aggregate text budget',
   const hydrated = await hydrateConversationMemory(query, runtime);
 
   assert.equal(hydrated.conversation_memory.status, 'loaded');
-  assert.equal(hydrated.conversation_memory.turns.length, 12);
-  assert.equal(hydrated.conversation_memory.turns[0].question.startsWith('Question 0'), true);
-  assert.equal(hydrated.conversation_memory.turns.at(-1).question.startsWith('Question 11'), true);
-  assert.equal(hydrated.conversation_memory.text.length > 1_000, true);
+  assert.equal(hydrated.conversation_memory.turns.length, 20);
+  assert.equal(hydrated.conversation_memory.turns[0].question.startsWith('Question 10'), true);
+  assert.equal(hydrated.conversation_memory.turns.at(-1).question.startsWith('Question 29'), true);
+  assert.equal(hydrated.conversation_memory.text.length <= 12_000, true);
+  assert.equal(hydrated.conversation_memory.text.includes('Question 0'), false);
   assert.deepEqual(hydrated.conversation_memory.turns.at(-1).knowledge_refs, [{
     mount_id: 'product-documentation',
-    canonical_id: 'webhook-11',
-    document_id: 'webhook-11',
-    title: 'Webhook 11'
+    canonical_id: 'webhook-29',
+    document_id: 'webhook-29',
+    title: 'Webhook 29'
   }]);
   assert.equal(hydrated.conversation.last_intent, undefined);
-  assert.match(hydrated.conversation.last_answer_summary, /^Answer 11/);
+  assert.match(hydrated.conversation.last_answer_summary, /^Answer 29/);
   assert.equal(hydrated.conversation_memory.text.includes('主题:webhook_signature'), false);
 });
 

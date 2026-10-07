@@ -7,6 +7,73 @@ import { knowledgeToolLoopContract } from './knowledgeTools.mjs';
 import { buildProviderRoutingHint } from '../../agent/assignment.mjs';
 import { allowsUngroundedAnswer } from '../../agent/intents.mjs';
 import { normalizePublicDocumentationUrl } from '../../agent/publicSources.mjs';
+
+export const MAX_PROVIDER_RESPONSE_BYTES = 1_048_576;
+
+export async function* boundedProviderResponseChunks(
+  response,
+  maxBytes = MAX_PROVIDER_RESPONSE_BYTES
+) {
+  const declaredLength = Number(response?.headers?.get?.('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw providerResponseTooLarge();
+  }
+  const body = response?.body;
+  if (body && typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        totalBytes += chunk.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw providerResponseTooLarge();
+        }
+        yield chunk;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  if (body && typeof body[Symbol.asyncIterator] === 'function') {
+    let totalBytes = 0;
+    for await (const value of body) {
+      const chunk = value instanceof Uint8Array ? value : Buffer.from(String(value));
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxBytes) throw providerResponseTooLarge();
+      yield chunk;
+    }
+    return;
+  }
+  let text = '';
+  if (typeof response?.text === 'function') {
+    text = await response.text();
+  } else if (typeof response?.json === 'function') {
+    text = JSON.stringify(await response.json());
+  }
+  const chunk = Buffer.from(String(text || ''));
+  if (chunk.byteLength > maxBytes) throw providerResponseTooLarge();
+  if (chunk.byteLength) yield chunk;
+}
+
+export async function readBoundedProviderText(response, maxBytes = MAX_PROVIDER_RESPONSE_BYTES) {
+  const chunks = [];
+  let totalBytes = 0;
+  for await (const chunk of boundedProviderResponseChunks(response, maxBytes)) {
+    totalBytes += chunk.byteLength;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, totalBytes).toString('utf8');
+}
+
+function providerResponseTooLarge() {
+  const error = new Error('provider_response_too_large');
+  error.code = 'provider_response_too_large';
+  return error;
+}
 import { isCustomerVisibleKnowledge } from '../../agent/knowledgeVisibility.mjs';
 import {
   buildContextAudit,
@@ -14,7 +81,8 @@ import {
   sanitizeContextText,
   sanitizePageContextText,
   sanitizeContextString,
-  sanitizeSafeMetadata
+  sanitizeSafeMetadata,
+  sanitizeBusinessContextForModel
 } from '../../agent/contextAudit.mjs';
 import {
   identityScopeGranularity,
@@ -878,27 +946,35 @@ function summarizeKnowledgeSourcesForModel(knowledge = []) {
   const urls = [];
   const topDocuments = [];
   for (const doc of knowledge) {
-    const source = doc.source || 'local_knowledge';
+    const source = safeKnowledgeSource(doc.source || 'local_knowledge');
+    const url = normalizePublicDocumentationUrl(doc.url);
     counts[source] = (counts[source] || 0) + 1;
-    if (doc.url && !urls.includes(doc.url)) urls.push(doc.url);
+    if (url && !urls.includes(url)) urls.push(url);
     topDocuments.push({
       id: sanitizeContextString(doc.id, 300),
       document_id: sanitizeContextString(doc.document_id || doc.id, 300),
       mount_id: sanitizeContextString(doc.mount_id, 120),
       canonical_id: sanitizeContextString(doc.canonical_id || doc.id, 300),
-      source: sanitizeContextString(doc.source, 160),
-      source_kind: sanitizeContextString(doc.source_kind, 160),
+      source,
+      source_kind: safeKnowledgeSource(doc.source_kind || 'customer_reference'),
       title: sanitizePageContextText(doc.title, 240),
       citation_allowed: isCustomerVisibleKnowledge(doc),
       url: normalizePublicDocumentationUrl(doc.url) || null
     });
   }
   return {
-    active_sources: [...new Set(knowledge.map((doc) => doc.source || 'configured-knowledge'))],
+    active_sources: [...new Set(knowledge.map((doc) => safeKnowledgeSource(doc.source || 'configured_knowledge')))],
     retrieved_counts: counts,
     top_documents: topDocuments.slice(0, 6),
     retrieved_urls: urls.slice(0, 8)
   };
+}
+
+function safeKnowledgeSource(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9_-]{0,79}$/u.test(normalized)
+    ? normalized
+    : 'configured_knowledge';
 }
 
 function safePageContext(pageContext = {}) {
@@ -930,7 +1006,7 @@ function safePersistedConversation(memory = {}) {
     status: memory.status || 'missing',
     compact_history: sanitizePageContextText(
       memory.text,
-      Number.MAX_SAFE_INTEGER
+      12_000
     ),
     prior_knowledge_refs: []
   };
@@ -1015,18 +1091,12 @@ function knowledgeEvidence(knowledge = []) {
     .map((doc) => ({
       source: doc.source || doc.sourcePath || 'local_knowledge',
       id: doc.id || '',
+      visibility: 'customer',
       title: doc.title || doc.id || '',
       url: normalizePublicDocumentationUrl(doc.url) || null
     }));
 }
 
 function safeBusinessContext(context = {}) {
-  return {
-    source: sanitizeContextString(context.source, 120) || 'unknown',
-    account_verified: Boolean(context.account_verified),
-    has_account_id: Boolean(context.account_id),
-    records: (Array.isArray(context.records) ? context.records : [])
-      .slice(0, 5)
-      .map((record) => sanitizeSafeMetadata(record))
-  };
+  return sanitizeBusinessContextForModel(context);
 }

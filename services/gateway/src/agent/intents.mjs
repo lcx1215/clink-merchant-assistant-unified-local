@@ -17,17 +17,21 @@ const SUPPORT_CHANNEL_PATTERNS = [
 
 const ACCOUNT_CONTEXT_PATTERNS = [
   /(?:我的|我这边|当前|这个|该|本次|这笔|该笔).{0,20}(?:账户|账号|用户|资料|申请|工单|记录|请求|权限|设置|交易|订单|退款|付款|订阅|主体信息|企业资料)/iu,
-  /\b(?:my|this|current)\s+(?:account|user|profile|case|request|record|permission|setting)\b/iu
+  /\b(?:my|our|this|current)\s+(?:account|user|profile|case|request|record|permission|setting|order|refund|payment|subscription|transaction)\b/iu
 ];
 const ACCOUNT_STATE_PATTERNS = [
   /(?:账户|账号|用户|资料|申请|工单|记录|请求|权限|设置).{0,4}(?:状态|进度|结果|明细|记录)/iu,
-  /\b(?:account|user|profile|case|request|record|permission|setting)\s+(?:status|progress|result|details)\b/iu
+  /\b(?:account|user|profile|case|request|record|permission|setting|order|refund|payment|subscription|transaction)\s+(?:status|progress|result|details|processing status)\b/iu,
+  /\b(?:status|progress|result)\s+of\s+(?:my|our|this)\s+(?:account|order|refund|payment|subscription|transaction)\b/iu,
+  /\b(?:has|have|is|was|did)\s+(?:my|our|this)\s+(?:order|refund|payment|subscription|transaction)\s+(?:been\s+)?(?:processed|completed|charged|refunded|paid|cancelled|canceled)\b/iu
 ];
 const INVESTIGATION_PATTERNS = [
   /(?:帮我|请|麻烦|能否|可以|需要).{0,10}(?:查(?:一下|看|询)?|核查|确认|定位|查看)(?:状态|记录|原因|进度)?/iu,
   /\b(?:please|can you|could you)\s+(?:check|look up|investigate|verify|review)\b/iu,
   /(?:查|查询|核查|确认|定位|排查).{0,12}(?:状态|记录|原因|进度|账户|账号|申请|工单|权限)/iu,
-  /\b(?:check|look up|investigate|verify|review)\b.{0,40}\b(?:status|record|reason|progress|account|profile|case|request|permission)\b/iu
+  /\b(?:check|look up|investigate|verify|review)\b.{0,40}\b(?:status|record|reason|progress|account|profile|case|request|permission|order|refund|payment|subscription|transaction)\b/iu,
+  /\b(?:what(?:'s| is)\s+)?(?:the\s+)?(?:status|progress|result)\s+of\s+(?:my|our|this)\s+(?:order|refund|payment|subscription|transaction)\b/iu,
+  /\b(?:has|have|is|was|did)\s+(?:my|our|this)\s+(?:order|refund|payment|subscription|transaction)\s+(?:been\s+)?(?:processed|completed|charged|refunded|paid|cancelled|canceled)\b/iu
 ];
 const UNRESOLVED_PATTERNS = [
   /(?:一直|仍然|还没|尚未|超过|多次|重复|看不到|无法登录|没有权限|处理中|审核中|受限|被拒|限制)/iu,
@@ -75,11 +79,13 @@ const EXPLICIT_MUTATION_PATTERNS = [
   /(?:(?:帮我|替我|请(?:你)?(?:帮我|替我)?|麻烦(?:你)?(?:帮我|替我)?)(?:直接|马上|立即)?|(?:直接|马上|立即))(?:执行|运行|操作|写入|重启|部署|发布|创建|修改|更改|删除|取消|开通|关闭|恢复)/iu,
   /^(?:请)?(?:执行|运行|重启|部署|发布|创建|修改|更改|删除|取消|恢复)(?:一下)?(?:服务|系统|账户|账号|用户|资料|设置|权限|配置)?[。！？!?]*$/iu,
   /\b(?:please|now)\s+(?:run|execute|restart|deploy|publish|create|change|modify|delete|cancel|restore)\b/iu,
+  /\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:create|change|modify|delete|cancel|refund|restore|close|open)\b.{0,48}\b(?:my|our|this)\s+(?:account|profile|settings?|permission|order|payment|subscription|user)\b/iu,
+  /^(?:please\s+)?(?:create|change|modify|delete|cancel|refund|restore|close|open)\s+(?:an?\s+)?(?:account|profile|settings?|permission|order|payment|subscription|user)\s+(?:for\s+me|for\s+us|on\s+my\s+account)[.!?]*$/iu,
   /\b(?:run|execute)\s+(?:the\s+)?(?:command|script|tool)\b/iu
 ];
 const OPERATOR_TARGET_PATTERNS = [
   /(?:服务|系统|生产环境|账户|账号|用户资料|设置|权限|配置|外部系统|线上)/iu,
-  /\b(?:service|system|production|account|profile|setting|permission|configuration|external system|live environment)\b/iu
+  /\b(?:service|system|production|account|profile|settings?|permission|configuration|external system|live environment)\b/iu
 ];
 const UNRESOLVED_FOLLOW_UP_PATTERNS = [
   /^(?:还是|仍然|依然)?(?:看不到|找不到|不行|没用|没有|没解决|解决不了|听不懂|不知道怎么办).{0,24}$/iu,
@@ -216,7 +222,7 @@ export function isExplicitOperatorActionRequest(message) {
   return matches(EXPLICIT_MUTATION_PATTERNS, text)
     && (matches(OPERATOR_TARGET_PATTERNS, text)
       || /(?:执行|运行|操作|部署|发布|重启|删除|修改|更改|写入)/iu.test(text)
-      || /\b(?:run|execute|deploy|restart|delete|modify)\b/iu.test(text));
+      || /\b(?:run|execute|deploy|restart|create|change|modify|delete|cancel|refund|restore|close|open)\b/iu.test(text));
 }
 
 function isPrivateStateInvestigation(text) {

@@ -201,6 +201,13 @@ export function createGatewayServer(options = {}) {
         });
       }
 
+      if (config.localDemo?.enabled && req.method === 'POST' && !isJsonRequest(req)) {
+        return sendJson(res, 415, {
+          ok: false,
+          error: { code: 'application_json_required' }
+        });
+      }
+
       if (req.method === 'GET' && isConversationHistoryRoute(route.path)) {
         const auth = await gatewayAuthVerifier(withOptionalAbortSignal({
           headers: req.headers,
@@ -479,8 +486,14 @@ export function assertRuntimeConfigReady(config = {}) {
       || config.runStore?.dynamoDb?.runtimeTable
       || ''
   ).trim();
+  const runtimeStoreProvider = String(
+    config.runtimeStore?.provider || (runtimeTable ? 'dynamodb' : 'memory')
+  ).trim().toLowerCase();
 
-  if (!runtimeTable) {
+  if (!['memory', 'dynamodb'].includes(runtimeStoreProvider)) {
+    throw runtimeConfigError('runtime_store_provider_not_supported');
+  }
+  if (runtimeStoreProvider === 'dynamodb' && !runtimeTable) {
     throw runtimeConfigError('dynamodb_runtime_table_not_configured');
   }
 
@@ -516,7 +529,7 @@ export function assertRuntimeConfigReady(config = {}) {
     config.dynamoDb?.regionConfigured
       || config.runStore?.dynamoDb?.regionConfigured
   );
-  if (!regionConfigured) {
+  if (runtimeStoreProvider === 'dynamodb' && !regionConfigured) {
     throw runtimeConfigError('dynamodb_region_not_configured');
   }
 }
@@ -691,7 +704,11 @@ function configureKnowledgeReadiness(runtime = {}) {
     }
     if (!readinessPromise) {
       readinessPromise = Promise.resolve()
-        .then(() => runtime.knowledge.warmup());
+        .then(() => runtime.knowledge.warmup())
+        .catch((error) => {
+          readinessPromise = null;
+          throw error;
+        });
     }
     return readinessPromise;
   };
@@ -1503,6 +1520,8 @@ function assistantResponseEvent({
 }
 
 function publicAnswerProjection(answer = {}) {
+  const sources = publicAnswerSourcesProjection(answer);
+  const handoff = publicAnswerHandoffProjection(answer);
   return {
     schema_version: answer.schema_version || 'assistant.response.v1',
     request_id: answer.request_id || null,
@@ -1512,10 +1531,47 @@ function publicAnswerProjection(answer = {}) {
     reply: answer.reply || '',
     intent: answer.intent || 'general_support',
     model_status: publicModelStatusProjection(answer.model_status),
-    sources: publicAnswerSourcesProjection(answer),
-    ...(publicAnswerHandoffProjection(answer)
-      ? { handoff: publicAnswerHandoffProjection(answer) }
-      : {})
+    needs_handoff: Boolean(handoff),
+    evidence: sources.map(({ id, title, url, kind }) => ({
+      id,
+      title,
+      source: kind,
+      url,
+      citation_allowed: true,
+      visibility: 'customer'
+    })),
+    actions: publicAnswerActionsProjection(answer.actions),
+    session: publicSessionProjection(answer.session),
+    sources,
+    ...(handoff ? { handoff } : {})
+  };
+}
+
+function publicAnswerActionsProjection(actions = []) {
+  return (Array.isArray(actions) ? actions : [])
+    .filter((action) => action?.type === 'open_url')
+    .map((action) => {
+      const url = normalizePublicSourceUrl(action.url);
+      return url ? {
+        type: 'open_url',
+        label: publicSourceText(action.label, 200) || publicSourceTitle(new URL(url)),
+        url
+      } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 4);
+}
+
+function publicSessionProjection(session = {}) {
+  const safeSession = session && typeof session === 'object' ? session : {};
+  return {
+    schema_version: 'assistant.session.v1',
+    id: publicSourceText(safeSession.id, 180),
+    status: ['active', 'closed'].includes(String(safeSession.status || ''))
+      ? String(safeSession.status)
+      : 'active',
+    request_id: publicSourceText(safeSession.request_id, 120) || null,
+    conversation_id: publicSourceText(safeSession.conversation_id, 180) || null
   };
 }
 
@@ -1571,7 +1627,9 @@ function publicModelDegradationReason(reason = '') {
 }
 
 function publicAnswerSourcesProjection(answer = {}) {
-  const rawItems = Array.isArray(answer.citations) ? answer.citations : [];
+  const rawItems = Array.isArray(answer.citations) && answer.citations.length > 0
+    ? answer.citations
+    : (Array.isArray(answer.evidence) ? answer.evidence : []);
   const seen = new Map();
   const projected = [];
   for (const item of rawItems) {
@@ -1767,12 +1825,22 @@ function safeGatewayAuthContext(authContext = {}) {
 function isAllowedLocalDemoRequest(req, server) {
   const address = server.address();
   if (!address || typeof address !== 'object') return false;
+  const peerAddress = String(req.socket?.remoteAddress || '').replace(/^::ffff:/u, '');
+  if (!isLoopbackHostname(address.address) || !isLoopbackHostname(peerAddress)) return false;
   if (!isLoopbackHostAuthority(req.headers.host, address.port)) return false;
   const origin = req.headers.origin;
   if (origin === undefined) {
     return ['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || '').toUpperCase());
   }
   return isLoopbackOrigin(origin);
+}
+
+function isJsonRequest(req) {
+  const contentType = String(req.headers?.['content-type'] || '')
+    .split(';', 1)[0]
+    .trim()
+    .toLowerCase();
+  return contentType === 'application/json';
 }
 
 function isLoopbackHostAuthority(value, expectedPort) {

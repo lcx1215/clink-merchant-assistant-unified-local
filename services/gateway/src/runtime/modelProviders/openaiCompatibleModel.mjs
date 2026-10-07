@@ -8,10 +8,12 @@ import {
   buildProviderFailureAnswer,
   buildProviderInput,
   buildProviderInstructions,
+  boundedProviderResponseChunks,
   logProviderRequest,
   modelBatteryMetadata,
   providerRequestDiagnostics,
   providerToolResult,
+  readBoundedProviderText,
   resolveSystemKnowledge,
   safeErrorCode
 } from './common.mjs';
@@ -700,7 +702,7 @@ async function readProviderPayload(response, { onReplyDelta } = {}) {
   if (contentType.includes('text/event-stream') || contentType.includes('text/plain')) {
     return readStreamingProviderPayload(response, { onReplyDelta });
   }
-  return response.json();
+  return JSON.parse(await readBoundedProviderText(response));
 }
 
 async function readStreamingProviderPayload(response, { onReplyDelta } = {}) {
@@ -718,7 +720,7 @@ async function readStreamingProviderPayload(response, { onReplyDelta } = {}) {
   if (response.body) {
     const decoder = new TextDecoder();
     let buffer = '';
-    for await (const chunk of responseBodyChunks(response.body)) {
+    for await (const chunk of boundedProviderResponseChunks(response)) {
       buffer += decoder.decode(chunk, { stream: true });
       buffer = await consumeCompleteSseBlocks(buffer, state, replyExtractor);
     }
@@ -727,30 +729,11 @@ async function readStreamingProviderPayload(response, { onReplyDelta } = {}) {
     return streamingPayload(state, buffer);
   }
 
-  const text = await response.text();
+  const text = await readBoundedProviderText(response);
   for (const block of String(text || '').split(/\r?\n\r?\n+/)) {
     await consumeProviderEventBlock(block, state, replyExtractor);
   }
   return streamingPayload(state, text);
-}
-
-async function* responseBodyChunks(body) {
-  if (typeof body?.[Symbol.asyncIterator] === 'function') {
-    yield* body;
-    return;
-  }
-
-  const reader = body?.getReader?.();
-  if (!reader) return;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      yield value;
-    }
-  } finally {
-    reader.releaseLock?.();
-  }
 }
 
 async function consumeCompleteSseBlocks(buffer, state, replyExtractor) {

@@ -431,7 +431,7 @@ export async function searchMountedKnowledge({
         citation_allowed: isCustomerVisibleKnowledge(doc)
           && Boolean(normalizePublicDocumentationUrl(doc.url)),
         visibility: sanitizeContextString(doc.visibility || doc.audience, 40),
-        customer_visible: doc.customer_visible === true || doc.customerVisible === true,
+        customer_visible: isCustomerVisibleKnowledge(doc),
         url: normalizePublicDocumentationUrl(doc.url) || null
       });
     }))
@@ -656,7 +656,7 @@ function reassembleKnowledgeDocument(parts = []) {
       && Boolean(normalizePublicDocumentationUrl(first.url)),
     evidence_role: first.evidence_role,
     visibility: sanitizeContextString(first.visibility || first.audience, 40),
-    customer_visible: first.customer_visible === true || first.customerVisible === true,
+    customer_visible: sorted.length > 0 && sorted.every(isCustomerVisibleKnowledge),
     source: String(first.source || ''),
     source_kind: String(first.source_kind || ''),
     source_file: sanitizeContextText(first.source_file, 300),
@@ -700,13 +700,19 @@ function knowledgeMountDescriptors(dataSets = []) {
   return dataSets.map(({ sourcePath, data }) => {
     const id = mountIdForPath(sourcePath);
     const definition = KNOWLEDGE_MOUNTS[id];
+    const documents = (Array.isArray(data.documents) ? data.documents : [])
+      .map((document) => normalizeKnowledgeDocument(document, sourcePath));
+    const customerVisible = documents.length > 0
+      && documents.every(isCustomerVisibleKnowledge);
     return {
       id,
       uri: definition?.uri || `knowledge://${id}`,
       role: definition?.role || 'additional_knowledge',
       version: Number(data.version) || 1,
       knowledge_schema_version: String(data.knowledge_schema_version || ''),
-      document_count: Array.isArray(data.documents) ? data.documents.length : 0,
+      document_count: customerVisible ? documents.length : 0,
+      visibility: customerVisible ? 'customer' : 'internal',
+      customer_visible: customerVisible,
       provenance: safeMountProvenance(data.source)
     };
   }).filter((mount) => mount.id);

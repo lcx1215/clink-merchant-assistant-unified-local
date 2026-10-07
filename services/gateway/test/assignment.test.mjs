@@ -93,7 +93,8 @@ test('provider hints summarize arbitrary configured sources without granting aut
       knowledge: [
         { source: 'primary_documentation', url: 'https://docs.example.com/reference' },
         { source: 'support_workflows', url: 'https://example.com/guidance/workflows' },
-        { source: 'support_guidance', url: 'https://example.com/guidance/safety' }
+        { source: 'support_guidance', url: 'https://example.com/guidance/safety' },
+        { source: 'private source https://intranet.example', url: 'https://private.example/internal?token=synthetic-secret' }
       ]
     }
   });
@@ -103,6 +104,8 @@ test('provider hints summarize arbitrary configured sources without granting aut
   assert.equal(hint.knowledge_sources.retrieved_counts.support_workflows, 1);
   assert.equal(hint.knowledge_sources.retrieved_counts.support_guidance, 1);
   assert.equal(hint.knowledge_sources.retrieved_urls.length, 3);
+  assert.equal(hint.knowledge_sources.retrieved_counts.configured_knowledge, 1);
+  assert.doesNotMatch(JSON.stringify(hint.knowledge_sources), /private\.example|synthetic-secret|private source/);
   assert.match(hint.response_boundary, /No queue, ticket, or human session is created/);
   assert.match(hint.safety_boundary, /Do not request, reveal/);
 });

@@ -101,3 +101,77 @@ test('local conversation store paginates the complete filtered collection', asyn
   assert.equal(second.pagination.has_more, false);
   assert.equal(second.pagination.next_cursor, null);
 });
+
+test('local conversation search matches a middle turn, not only the latest summary', async () => {
+  const conversations = createLocalRuntimeStorePorts().conversations;
+  const scope = {
+    tenant_id: 'local-tenant',
+    account_id: 'local-account',
+    user_id: 'local-user',
+    scoped: true
+  };
+  for (const [index, question] of [
+    'first question',
+    'needle from the middle turn',
+    'latest unrelated question'
+  ].entries()) {
+    await conversations.recordTurn({
+      received_at: `2026-09-12T00:0${index}:00.000Z`,
+      input: {
+        request_id: `request-middle-search-${index}`,
+        conversation_id: 'conversation-middle-search',
+        message: question,
+        identity_scope: scope
+      },
+      answer: {
+        request_id: `request-middle-search-${index}`,
+        reply: `answer ${index}`,
+        intent: 'general_support'
+      }
+    });
+  }
+
+  const result = await conversations.list({ auth_context: scope, q: 'needle from the middle' });
+  assert.equal(result.conversations.length, 1);
+  assert.equal(result.conversations[0].conversation_id, 'conversation-middle-search');
+});
+
+test('local conversation persistence retains only sanitized page context fields', async () => {
+  const conversations = createLocalRuntimeStorePorts().conversations;
+  const scope = {
+    tenant_id: 'local-tenant',
+    account_id: 'local-account',
+    user_id: 'local-user',
+    scoped: true
+  };
+  await conversations.recordTurn({
+    input: {
+      request_id: 'request-safe-page-context',
+      conversation_id: 'conversation-safe-page-context',
+      message: 'How can I get support?',
+      identity_scope: scope,
+      page_context: {
+        title: 'Cookie: session=local_page_secret_12345',
+        product_area: 'Support',
+        visible_section: 'Billing',
+        entity_id: 'cus_live_89421',
+        visible_text: 'Do not persist this page text',
+        safe_metadata: { token: 'page_token_secret_12345' }
+      }
+    },
+    answer: { request_id: 'request-safe-page-context', reply: 'Support can help.' }
+  });
+
+  const detail = await conversations.get({
+    conversation_id: 'conversation-safe-page-context',
+    auth_context: scope,
+    exact_identity_scope: true
+  });
+  const stored = detail.turns[0].page_context;
+  assert.equal(stored.title, 'Cookie: [redacted]');
+  assert.equal(stored.product_area, 'Support');
+  assert.equal(stored.visible_section, 'Billing');
+  assert.equal('entity_id' in stored, false);
+  assert.equal('visible_text' in stored, false);
+  assert.doesNotMatch(JSON.stringify(stored), /local_page_secret_12345|89421|page_token_secret_12345/);
+});

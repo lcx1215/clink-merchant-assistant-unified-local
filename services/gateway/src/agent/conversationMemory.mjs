@@ -3,6 +3,9 @@ import {
   sanitizePageContextText
 } from './contextAudit.mjs';
 
+const MAX_MEMORY_TURNS = 20;
+const MAX_MEMORY_CHARS = 12_000;
+
 export async function hydrateConversationMemory(query = {}, runtime = {}) {
   const read = conversationMemoryReadRequest(query);
   if (!read || typeof runtime?.conversations?.get !== 'function') {
@@ -33,7 +36,8 @@ export function conversationMemoryReadRequest(query = {}) {
   return {
     conversation_id: conversationId,
     auth_context: identityScope,
-    exact_identity_scope: true
+    exact_identity_scope: true,
+    limit: MAX_MEMORY_TURNS
   };
 }
 
@@ -43,6 +47,7 @@ export function applyConversationMemoryResult(query = {}, result = null, {
 } = {}) {
   const turns = status === 'loaded'
     ? (Array.isArray(result?.turns) ? result.turns : [])
+        .slice(-MAX_MEMORY_TURNS)
         .map(normalizeTurn)
     : [];
   return withConversationMemory(query, {
@@ -82,10 +87,10 @@ function normalizeTurn(turn = {}) {
   return {
     received_at: sanitizeContextText(turn.received_at, 40),
     request_id: sanitizeContextText(turn.request_id, 120),
-    question: sanitizeContextText(turn.question, Number.MAX_SAFE_INTEGER),
+    question: sanitizeContextText(turn.question, 4_000),
     answer: sanitizeContextText(
       turn.answer || turn.answer_preview,
-      Number.MAX_SAFE_INTEGER
+      4_000
     ),
     intent: sanitizeContextText(turn.intent, 80),
     page_context: {
@@ -103,7 +108,7 @@ function compactTurns(turns = []) {
     return [prefix, `用户:${turn.question}`, `助手:${turn.answer}`]
       .filter(Boolean)
       .join(' | ');
-  }).join('\n');
+  }).join('\n').slice(-MAX_MEMORY_CHARS);
 }
 
 function normalizeKnowledgeRefs(knowledge = []) {

@@ -8,6 +8,7 @@ import {
   buildProviderFailureAnswer,
   buildProviderInput,
   buildProviderInstructions,
+  readBoundedProviderText,
   logProviderRequest,
   modelBatteryMetadata,
   providerRequestDiagnostics,
@@ -425,7 +426,7 @@ async function requestAnthropicOnce({ config, signal, serializedBody }) {
   if (!response.ok) {
     throw anthropicError(`anthropic_http_${response.status}`);
   }
-  return response.json();
+  return JSON.parse(await readBoundedProviderText(response));
 }
 
 function endpointFor(config) {

@@ -7,7 +7,10 @@ import {
   ScanCommand,
   TransactWriteItemsCommand
 } from '@aws-sdk/client-dynamodb';
-import { sanitizeContextText } from '../agent/contextAudit.mjs';
+import {
+  sanitizeContextText,
+  sanitizePageContextText
+} from '../agent/contextAudit.mjs';
 import { normalizeAssistantEvents } from '../agent/eventStore.mjs';
 import { compactRunIoSummary } from '../agent/runContext.mjs';
 import {
@@ -739,6 +742,10 @@ async function getDynamoDbConversation({ state, input = {} }) {
   const canReadTurn = exactIdentityScope
     ? canReadExactRuntimeScopedRecord
     : canReadRuntimeScopedRecord;
+  const requestedLimit = Number(input.limit);
+  const memoryLimit = Number.isInteger(requestedLimit) && requestedLimit > 0
+    ? Math.min(requestedLimit, 100)
+    : null;
   if (!conversationId) {
     return {
       schema_version: 'assistant.conversation.detail.v1',
@@ -759,18 +766,19 @@ async function getDynamoDbConversation({ state, input = {} }) {
         ':pk': s(`CONV#${conversationId}`),
         ':turn': s('TURN#')
       },
-      Limit: 200,
-      ScanIndexForward: true,
+      Limit: memoryLimit || 200,
+      ScanIndexForward: memoryLimit === null,
       ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
     }));
     items.push(...(result.Items || []));
     ExclusiveStartKey = result.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
+  } while (memoryLimit === null && ExclusiveStartKey);
 
-  const turns = items
+  const scopedTurns = items
     .map(item => parseJsonAttr(item.turn_json))
     .filter(Boolean)
     .filter(turn => canReadTurn(turn.identity_scope, authContext));
+  const turns = memoryLimit === null ? scopedTurns : scopedTurns.reverse();
 
   return {
     schema_version: 'assistant.conversation.detail.v1',
@@ -1390,11 +1398,11 @@ function decodeConversationCursor(value = '') {
 
 function sanitizePageContext(pageContext = {}) {
   return {
-    title: sanitizeRuntimeString(pageContext.title || pageContext.name || '', 120),
-    product_area: sanitizeRuntimeString(pageContext.product_area || pageContext.area || '', 80),
-    entity_type: sanitizeRuntimeString(pageContext.entity_type || '', 80),
-    entity_id: sanitizeRuntimeString(pageContext.entity_id || pageContext.account_id || pageContext.customer_id || '', 120),
-    visible_section: sanitizeRuntimeString(pageContext.visible_section || pageContext.section || '', 120),
+    title: sanitizePageContextText(pageContext.title || pageContext.name || '', 120),
+    product_area: sanitizePageContextText(pageContext.product_area || pageContext.area || '', 80),
+    entity_type: sanitizePageContextText(pageContext.entity_type || '', 80),
+    entity_id: sanitizePageContextText(pageContext.entity_id || pageContext.account_id || pageContext.customer_id || '', 120),
+    visible_section: sanitizePageContextText(pageContext.visible_section || pageContext.section || '', 120),
     scroll_percent: clampNumber(pageContext.scroll_percent ?? pageContext.scrollPercent, 0, 100, 0),
     safe_metadata: sanitizeRuntimeValue(pageContext.safe_metadata || pageContext.safeMetadata || {}, 2)
   };
