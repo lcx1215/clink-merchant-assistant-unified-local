@@ -1,6 +1,6 @@
 {
   "name": "customer-support-agent",
-  "version": "2.2.4-SNAPSHOT",
+  "version": "2.2.2",
   "private": true,
   "type": "module",
   "description": "Product-neutral customer-support Agent with local verification assets.",

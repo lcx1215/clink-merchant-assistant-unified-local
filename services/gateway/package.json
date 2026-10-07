@@ -1,6 +1,6 @@
 {
   "name": "customer-support-agent-gateway",
-  "version": "2.2.4-SNAPSHOT",
+  "version": "2.2.2",
   "private": true,
   "type": "module",
   "description": "Package-local native assembled gateway for the customer-support agent package.",
