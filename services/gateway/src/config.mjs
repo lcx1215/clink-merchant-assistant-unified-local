@@ -56,7 +56,7 @@ function llmConfig(env) {
 export function loadConfig(env = process.env) {
   const packageRoot = env.AGENT_PACKAGE_ROOT || defaultPackageRoot;
   const workspaceRoot = env.WORKSPACE_ROOT || env.SANDBOX_ROOT || defaultWorkspaceRoot;
-  const modelProvider = env.AGENT_MODEL_PROVIDER || env.LLM_PROVIDER || 'local-rule';
+  const modelProvider = resolveModelProvider(env);
   const llm = llmConfig(env);
   const configuredDynamoDbRegion = String(
     env.DYNAMODB_REGION || env.AWS_REGION || env.AWS_DEFAULT_REGION || ''
@@ -240,6 +240,24 @@ export function loadConfig(env = process.env) {
       allowPrivilegedActions: false
     }
   };
+}
+
+function resolveModelProvider(env = {}) {
+  const configured = String(
+    env.AGENT_MODEL_PROVIDER || env.LLM_PROVIDER || 'local-rule'
+  ).trim().toLowerCase();
+  if (configured !== 'auto') return configured;
+
+  const hasOpenAIEndpoint = Boolean(String(env.LLM_BASE_URL || '').trim());
+  const hasAnthropicEndpoint = Boolean(String(env.ANTHROPIC_BASE_URL || '').trim());
+  if (hasOpenAIEndpoint && hasAnthropicEndpoint) {
+    const error = new Error('model_provider_auto_ambiguous');
+    error.code = 'model_provider_auto_ambiguous';
+    throw error;
+  }
+  if (hasOpenAIEndpoint) return 'openai-compatible';
+  if (hasAnthropicEndpoint) return 'anthropic-compatible';
+  return 'local-knowledge';
 }
 
 function normalizeKnowledgeMode(value) {

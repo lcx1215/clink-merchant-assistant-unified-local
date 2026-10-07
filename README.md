@@ -22,6 +22,8 @@ node integrations/web-widget/serve.mjs
 
 Open <http://127.0.0.1:5173>. The demo and Agent bind to loopback; local conversations live in process memory and reset when the Agent restarts.
 
+The local profile stays offline without a model endpoint. Add `LLM_BASE_URL` or `ANTHROPIC_BASE_URL` to auto-select that adapter; set `AGENT_MODEL_PROVIDER` explicitly if both are configured.
+
 ## Connect your stack
 
 The minimum production inputs are an OpenAI-compatible model endpoint, its secret key, and a knowledge JSON file:

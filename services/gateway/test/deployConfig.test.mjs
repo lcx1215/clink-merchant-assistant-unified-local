@@ -51,6 +51,26 @@ test('the local profile starts from replaceable knowledge with no external ident
   assert.equal(read('deploy/env/local-full.env').includes('AGENT_LOCAL_DEMO_ENABLED=true'), true);
 });
 
+test('the local auto model uses an injected endpoint and stays offline without one', () => {
+  assert.equal(loadConfig({ AGENT_MODEL_PROVIDER: 'auto' }).model.provider, 'local-knowledge');
+  assert.equal(loadConfig({
+    AGENT_MODEL_PROVIDER: 'auto',
+    LLM_BASE_URL: 'https://models.example.test/v1'
+  }).model.provider, 'openai-compatible');
+  assert.equal(loadConfig({
+    AGENT_MODEL_PROVIDER: 'auto',
+    ANTHROPIC_BASE_URL: 'https://models.example.test'
+  }).model.provider, 'anthropic-compatible');
+  assert.throws(
+    () => loadConfig({
+      AGENT_MODEL_PROVIDER: 'auto',
+      LLM_BASE_URL: 'https://openai-compatible.example.test/v1',
+      ANTHROPIC_BASE_URL: 'https://anthropic-compatible.example.test'
+    }),
+    error => error.code === 'model_provider_auto_ambiguous'
+  );
+});
+
 test('production requirements are injected by the host and never bundled as credentials', () => {
   const delivery = readJson('production-manifest.json');
   const envExample = read('.env.example');
