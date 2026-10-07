@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '../src/config.mjs';
@@ -69,6 +70,22 @@ test('the local auto model uses an injected endpoint and stays offline without o
     }),
     error => error.code === 'model_provider_auto_ambiguous'
   );
+});
+
+test('local profile defaults preserve explicit model selection and Compose forwards endpoints', () => {
+  const selectedProvider = execFileSync('/bin/sh', [
+    '-c', '. "$1"; printf "%s" "$AGENT_MODEL_PROVIDER"',
+    'sh',
+    path.join(packageRoot, 'deploy/env/local-full.env')
+  ], {
+    encoding: 'utf8',
+    env: { AGENT_MODEL_PROVIDER: 'openai-compatible' }
+  });
+  assert.equal(selectedProvider, 'openai-compatible');
+
+  const compose = read('docker-compose.yml');
+  assert.match(compose, /^\s+LLM_BASE_URL: \$\{LLM_BASE_URL:-\}$/m);
+  assert.match(compose, /^\s+ANTHROPIC_BASE_URL: \$\{ANTHROPIC_BASE_URL:-\}$/m);
 });
 
 test('production requirements are injected by the host and never bundled as credentials', () => {
