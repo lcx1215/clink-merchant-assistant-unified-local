@@ -12,6 +12,7 @@ import {
   TransactWriteItemsCommand
 } from '@aws-sdk/client-dynamodb';
 import { randomUUID } from 'node:crypto';
+import { isSecureEndpoint } from '../security/secureEndpoint.mjs';
 
 const RUNTIME_HEALTHCHECK_PK = '__healthcheck__#runtime';
 const RUNTIME_HEALTHCHECK_PUT_SK = 'probe#put';
@@ -21,6 +22,12 @@ const RUNTIME_HEALTHCHECK_TRANSACTION_BASE_DELAY_MS = 15;
 
 export function normalizeDynamoDbConfig(input = {}, env = process.env) {
   const endpoint = text(input.endpoint || env.DYNAMODB_ENDPOINT || env.AWS_DYNAMODB_ENDPOINT || '');
+  if (endpoint) {
+    const validationUrl = endpoint.includes('://') ? endpoint : `http://${endpoint}`;
+    if (!isSecureEndpoint(validationUrl)) {
+      throw dynamoStoreError('dynamodb_endpoint_invalid');
+    }
+  }
   const region = text(input.region || env.DYNAMODB_REGION || env.AWS_REGION || env.AWS_DEFAULT_REGION || 'us-east-1');
   const runtimeTable = text(
     input.runtimeTable ||

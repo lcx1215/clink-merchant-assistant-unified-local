@@ -410,10 +410,11 @@ export async function searchMountedKnowledge({
     skillsEnabled: false,
     fullKnowledgeEnabled: false
   });
+  const customerVisibleDocuments = documents.filter(isCustomerVisibleKnowledge);
   return Object.freeze({
     schema_version: 'assistant.knowledge_search.v1',
     query: sanitizeContextText(query || message, 2_000),
-    results: Object.freeze(documents.map((doc) => {
+    results: Object.freeze(customerVisibleDocuments.map((doc) => {
       const documentId = sanitizeContextString(doc.id, 300);
       const canonicalId = sanitizeContextString(doc.canonical_id || doc.id, 300);
       return Object.freeze({
@@ -426,7 +427,7 @@ export async function searchMountedKnowledge({
         title: sanitizePageContextText(doc.title, 300),
         summary: sanitizePageContextText(doc.summary || doc.content, 500),
         content_excerpt: sanitizePageContextText(doc.content, 1_200),
-        evidence_role: isSkillReference(doc) ? 'implementation_playbook' : 'public_reference',
+        evidence_role: doc.evidence_role,
         citation_allowed: isCustomerVisibleKnowledge(doc)
           && Boolean(normalizePublicDocumentationUrl(doc.url)),
         visibility: sanitizeContextString(doc.visibility || doc.audience, 40),
@@ -463,12 +464,14 @@ export async function loadMountedKnowledgeDocument({
     requestedId
   );
   const index = groups.findIndex((doc) => (
-    doc.id === canonicalId || doc.canonical_id === canonicalId
+    (doc.id === canonicalId || doc.canonical_id === canonicalId)
+      && isCustomerVisibleKnowledge(doc)
   ));
   if (index < 0) throw knowledgeToolError('knowledge_document_not_found');
   const adjacent = include_adjacent || includeAdjacent
-    ? groups.slice(Math.max(0, index - 1), index + 2).filter((_, itemIndex) => (
+    ? groups.slice(Math.max(0, index - 1), index + 2).filter((doc, itemIndex) => (
         itemIndex + Math.max(0, index - 1) !== index
+          && isCustomerVisibleKnowledge(doc)
       ))
     : [];
   return Object.freeze({
@@ -481,6 +484,11 @@ export async function loadMountedKnowledgeDocument({
       title: doc.title,
       heading_path: doc.heading_path,
       content: sanitizeKnowledgeText(doc.content, Number.MAX_SAFE_INTEGER),
+      evidence_role: doc.evidence_role,
+      visibility: doc.visibility,
+      customer_visible: doc.customer_visible,
+      source: doc.source,
+      source_kind: doc.source_kind,
       citation_allowed: doc.citation_allowed,
       url: doc.url
     })))
@@ -641,6 +649,7 @@ function reassembleKnowledgeDocument(parts = []) {
       : null,
     citation_allowed: isCustomerVisibleKnowledge(first)
       && Boolean(normalizePublicDocumentationUrl(first.url)),
+    evidence_role: first.evidence_role,
     visibility: sanitizeContextString(first.visibility || first.audience, 40),
     customer_visible: first.customer_visible === true || first.customerVisible === true,
     source: String(first.source || ''),
@@ -1202,9 +1211,13 @@ function normalizeKnowledgeDocument(doc = {}, sourcePath = '') {
   }
 
   normalized.source = normalized.source || portableSource(sourcePath);
-  normalized.evidence_role = isSkillReference(normalized)
-    ? 'implementation_playbook'
-    : 'public_reference';
+  const declaredEvidenceRole = String(
+    normalized.evidence_role ?? normalized.evidenceRole ?? ''
+  ).trim();
+  normalized.evidence_role = declaredEvidenceRole || (
+    isSkillReference(normalized) ? 'implementation_playbook' : 'public_reference'
+  );
+  delete normalized.evidenceRole;
   normalized.citation_allowed = isCustomerVisibleKnowledge(normalized)
     && Boolean(normalizePublicDocumentationUrl(normalized.url));
   normalized.canonical_id = normalized.canonical_id || normalized.id;

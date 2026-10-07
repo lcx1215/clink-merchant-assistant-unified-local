@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { redactSecrets } from './redact-secrets.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const root = path.resolve(args.root || args._[0] || process.cwd());
@@ -159,14 +160,6 @@ function summarizeContent(content) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 320);
-}
-
-function redactSecrets(value) {
-  return String(value || '')
-    .replace(/(api[_-]?key|secret|token|password|authorization|cookie)\s*[:=]\s*['"`]?[^'"`\s,;]+/giu, '$1=[redacted]')
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{12,}/g, 'Bearer [redacted]')
-    .replace(/sk-[A-Za-z0-9_-]{12,}/g, 'sk-[redacted]')
-    .replace(/(?:AKIA|ASIA)[A-Z0-9]{16}/g, '[redacted-aws-key]');
 }
 
 function looksSensitivePath(filePath) {

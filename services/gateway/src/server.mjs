@@ -1769,7 +1769,10 @@ function isAllowedLocalDemoRequest(req, server) {
   if (!address || typeof address !== 'object') return false;
   if (!isLoopbackHostAuthority(req.headers.host, address.port)) return false;
   const origin = req.headers.origin;
-  return origin === undefined || isLoopbackOrigin(origin);
+  if (origin === undefined) {
+    return ['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || '').toUpperCase());
+  }
+  return isLoopbackOrigin(origin);
 }
 
 function isLoopbackHostAuthority(value, expectedPort) {

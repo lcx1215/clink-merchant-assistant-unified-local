@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import { normalizeGatewayBaseUrl } from './gateway-url.mjs';
 
-const baseUrl = normalizeBaseUrl(
+const baseUrl = normalizeGatewayBaseUrl(
   process.env.ASSISTANT_GATEWAY_BASE_URL || 'http://127.0.0.1:19950'
 );
 const timeoutMs = Number(process.env.ASSISTANT_GATEWAY_SMOKE_TIMEOUT_MS || 80) * 1000;
@@ -45,17 +46,18 @@ console.log([
   'authenticated_identity_query=200',
   'missing_identity_headers=401',
   'public_projection=true',
-  `base_url=${baseUrl}`
+  `base_url=${baseUrl.origin}`
 ].join(' '));
 
 async function postJson(path, headers, body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${baseUrl}${path}`, {
+    const response = await fetch(new URL(path, baseUrl), {
       method: 'POST',
       headers,
       body,
+      redirect: 'error',
       signal: controller.signal
     });
     const text = await response.text();
@@ -88,10 +90,6 @@ function assertPublicProjection(body) {
   if (/(openai-compatible|fallback|context_audit|tool_results|confidence|tenant_spoof|account_spoof|user_spoof)/i.test(serialized)) {
     throw new Error('Assistant response leaked internal fields');
   }
-}
-
-function normalizeBaseUrl(value) {
-  return String(value || '').replace(/\/+$/, '');
 }
 
 function requiredEnv(name) {

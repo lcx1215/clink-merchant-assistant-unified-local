@@ -335,10 +335,19 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
         origin: 'http://localhost:5173'
       }
     });
+    const missingOriginPost = await fetch(`${baseUrl}/v1/assistant/query`, {
+      method: 'POST',
+      headers: {
+        host: new URL(baseUrl).host,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ message: 'missing origin' })
+    });
 
     assert.equal(hostileHost.status, 403);
     assert.equal(hostileOrigin.status, 403);
     assert.equal(loopbackOrigin.status, 200);
+    assert.equal(missingOriginPost.status, 403);
     assert.deepEqual(await hostileHost.json(), {
       ok: false,
       error: { code: 'local_demo_origin_rejected' }

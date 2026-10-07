@@ -83,6 +83,14 @@ test('Nacos registration rejects invalid ports and server address forms', () => 
       username: 'username',
       password: 'password'
     }), 'nacos_credentials_tls_required'],
+    [registrationConfig({
+      serverAddr: 'nacos.example.test:8848',
+      ssl: false
+    }), 'nacos_tls_required'],
+    [registrationConfig({
+      serverAddr: 'http://nacos.example.test:8848',
+      ssl: false
+    }), 'nacos_tls_required'],
     [registrationConfig({ serverAddr: 'http://host:8848/private' }), 'nacos_server_addr_path_invalid'],
     [registrationConfig({ serverAddr: 'http://host-a:8848,https://host-b:8848' }), 'nacos_server_addr_protocol_mismatch']
   ];
@@ -801,7 +809,7 @@ function registrationConfig(overrides = {}) {
   return {
     enabled: true,
     serverAddr: 'test-nacos.internal:8848',
-    ssl: false,
+    ssl: true,
     namespace: 'test',
     username: '',
     password: '',

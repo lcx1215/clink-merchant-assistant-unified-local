@@ -1,5 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
+import { isLoopbackHostname } from '../security/secureEndpoint.mjs';
 
 const NACOS_INSTANCE_API = '/nacos/v1/ns/instance';
 const NACOS_BEAT_API = '/nacos/v1/ns/instance/beat';
@@ -372,6 +373,20 @@ function validateConfig(config) {
   if (config.username && !address.ssl) {
     throw discoveryError('nacos_credentials_tls_required', 'config_invalid');
   }
+  if (!address.ssl && !isLoopbackNacosServerList(address.serverList)) {
+    throw discoveryError('nacos_tls_required', 'config_invalid');
+  }
+}
+
+function isLoopbackNacosServerList(serverList) {
+  return String(serverList || '').split(',').every((server) => {
+    try {
+      const url = new URL(`http://${server}`);
+      return isLoopbackHostname(url.hostname);
+    } catch {
+      return false;
+    }
+  });
 }
 
 function normalizeServerAddress(value, fallbackSsl = false) {

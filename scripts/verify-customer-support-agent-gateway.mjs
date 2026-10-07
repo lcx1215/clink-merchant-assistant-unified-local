@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
+import { normalizeGatewayBaseUrl } from './gateway-url.mjs';
+
 const STREAM_PATH = '/v1/assistant/query-stream';
 const MAX_STREAM_BYTES = 65_536;
-
 const options = parseArgs(process.argv.slice(2));
 const report = await verifyGatewayStream(options).catch((error) => ({
   schema_version: 'assistant.gateway_stream_verification.v1',
@@ -22,7 +23,7 @@ console.log(JSON.stringify(report, null, 2));
 process.exitCode = report.status === 'ok' ? 0 : 1;
 
 async function verifyGatewayStream({ baseUrl, timeoutMs }) {
-  const base = normalizeBaseUrl(baseUrl);
+  const base = normalizeGatewayBaseUrl(baseUrl);
   const authorization = requiredEnv('CUSTOMER_SUPPORT_AGENT_GATEWAY_AUTHORIZATION');
   const clientId = requiredEnv('CUSTOMER_SUPPORT_AGENT_GATEWAY_CLIENT_ID');
   const controller = new AbortController();
@@ -48,6 +49,7 @@ async function verifyGatewayStream({ baseUrl, timeoutMs }) {
           visible_text: 'Non-secret gateway streaming verification.'
         }
       }),
+      redirect: 'error',
       signal: controller.signal
     });
 
@@ -278,20 +280,6 @@ function parseArgs(args) {
   return { baseUrl, timeoutMs };
 }
 
-function normalizeBaseUrl(value) {
-  const url = new URL(String(value || ''));
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error('--base must use http or https');
-  }
-  if (url.username || url.password) {
-    throw new Error('--base must not contain credentials');
-  }
-  url.pathname = '/';
-  url.search = '';
-  url.hash = '';
-  return url;
-}
-
 function requiredEnv(name) {
   const value = String(process.env[name] || '').trim();
   if (!value || /[\r\n]/.test(value)) {
@@ -322,7 +310,7 @@ function emptyStreamReport() {
 
 function safeBaseOrigin(value) {
   try {
-    return normalizeBaseUrl(value).origin;
+    return normalizeGatewayBaseUrl(value).origin;
   } catch {
     return '';
   }

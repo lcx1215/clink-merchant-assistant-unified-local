@@ -133,6 +133,35 @@ test('assistant query normalization redacts sensitive safe metadata before provi
   assert.doesNotMatch(JSON.stringify(query), /server_secret_hidden|Bearer abc/);
 });
 
+test('assistant query normalization redacts free-text password and token disclosures', () => {
+  const query = normalizeAssistantQuery({
+    message: 'My password is "Synthetic-Only-Secret-9081" and access token: demo-token-value.',
+    page_context: {
+      visible_text: '我的密码是中文测试口令-9081。请勿分享。'
+    }
+  });
+  const providerInput = JSON.parse(buildProviderInput({
+    config,
+    query,
+    grounding: {
+      detection: { intent: 'assistant_help', confidence: 0.9 },
+      knowledge: [],
+      billing: {},
+      handoff: false
+    }
+  }));
+  const serialized = JSON.stringify({ query, providerInput });
+
+  assert.doesNotMatch(serialized, /Synthetic-Only-Secret-9081|demo-token-value|中文测试口令-9081/u);
+  assert.doesNotMatch(providerInput.user_question, /Synthetic-Only-Secret-9081|demo-token-value/u);
+  assert.match(query.message, /password is \[redacted\]/iu);
+  assert.match(query.page_context.visible_text, /我的密码是\[redacted\]/u);
+  assert.equal(
+    normalizeAssistantQuery({ message: 'How do I reset my password?' }).message,
+    'How do I reset my password?'
+  );
+});
+
 test('assistant query normalization redacts sensitive visible context before provider use', () => {
   const query = normalizeAssistantQuery({
     page_context: {

@@ -20,6 +20,14 @@ const REQUIRED_CONTEXT_FIELDS = [
 const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key)/i;
 const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
 const SENSITIVE_TEXT_REPLACEMENTS = [
+  [
+    /((?:(?:my|your|the|account|login)\s+)?(?:password|passcode|passphrase|access[\s_-]?token|api[\s_-]?key|secret[\s_-]?key|one[\s_-]?time[\s_-]?code|otp)\s+(?:is|was|equals?|[:=])\s*)(?!(?:sk|pk)_(?:live|test)_|server_secret_)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+    '$1[redacted]'
+  ],
+  [
+    /(((?:我的|您的|账户|账号|登录)?(?:密码|口令|验证码|一次性密码|访问令牌|密钥))\s*(?:是|为|[:=])\s*)(?!(?:sk|pk)_(?:live|test)_|server_secret_)(?:"[^"]*"|'[^']*'|[^\s,;，；。]+)/gi,
+    '$1[redacted]'
+  ],
   [/bearer\s+[a-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
   [/server_secret_(?!\[redacted\])[a-z0-9._-]+/gi, 'server_secret_[redacted]'],
   [/sk_(live|test)_[a-z0-9._-]+/gi, 'sk_$1_[redacted]'],

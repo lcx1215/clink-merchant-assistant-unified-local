@@ -45,8 +45,19 @@ test('DynamoDB configuration recognizes loopback endpoints and explicit credenti
     'http://user:password@localhost:8000',
     'https://dynamodb.example'
   ]) {
-    assert.equal(normalizeDynamoDbConfig({ endpoint }, {}).local, false);
+    if (endpoint.startsWith('https:')) {
+      assert.equal(normalizeDynamoDbConfig({ endpoint }, {}).local, false);
+    } else {
+      assert.throws(
+        () => normalizeDynamoDbConfig({ endpoint }, {}),
+        error => error.code === 'dynamodb_endpoint_invalid'
+      );
+    }
   }
+  assert.throws(
+    () => normalizeDynamoDbConfig({ endpoint: 'http://dynamodb.example' }, {}),
+    error => error.code === 'dynamodb_endpoint_invalid'
+  );
 
   const client = createDynamoDbClient({
     endpoint: 'http://127.0.0.1:8000',

@@ -24,6 +24,7 @@ Optional adapters for identity, persistence, service discovery, business data, a
 ## Network and secrets
 
 - Keep API keys and provider credentials out of source, browser code, logs, and knowledge files.
+- Use HTTPS for remote Nacos and DynamoDB endpoints; plain HTTP is accepted only for loopback development endpoints.
 - Restrict the Agent listener to the trusted gateway and health probes.
 - Validate TLS, request size, timeouts, rate limits, identity scope, and citation policy at the deployment boundary.
 - Never treat the demo identity or bundled example knowledge as production configuration.

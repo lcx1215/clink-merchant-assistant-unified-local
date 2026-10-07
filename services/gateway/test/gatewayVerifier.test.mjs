@@ -91,6 +91,42 @@ test('gateway verifier rejects degraded model output', async () => {
   });
 });
 
+test('gateway verifier refuses remote cleartext HTTP before sending credentials', async () => {
+  const result = await runVerifier('http://gateway.example.test');
+
+  assert.equal(result.code, 1);
+  assert.match(result.stdout, /HTTPS, except loopback HTTP/u);
+  assert.doesNotMatch(result.stdout, /verifier-fixture-token|verifier-fixture-client/u);
+});
+
+test('gateway verifier refuses redirects before credentials reach a second origin', async () => {
+  let redirectedRequests = 0;
+  const destination = http.createServer((request, response) => {
+    redirectedRequests += 1;
+    response.writeHead(200).end();
+  });
+  await listen(destination);
+  const redirector = http.createServer((request, response) => {
+    response.writeHead(302, {
+      location: serverOrigin(destination) + '/capture'
+    }).end();
+  });
+  await listen(redirector);
+
+  try {
+    const result = await runVerifier(serverOrigin(redirector));
+    const report = JSON.parse(result.stdout);
+
+    assert.equal(result.code, 1);
+    assert.equal(report.status, 'failed');
+    assert.equal(redirectedRequests, 0);
+    assert.doesNotMatch(result.stdout, /verifier-fixture-token|verifier-fixture-client/u);
+  } finally {
+    await close(redirector);
+    await close(destination);
+  }
+});
+
 function createMockGateway({ mode, requests = [] }) {
   return http.createServer(async (req, res) => {
     requests.push({ url: req.url, headers: req.headers });
@@ -183,4 +219,21 @@ async function withListeningServer(server, callback) {
       server.close((error) => error ? reject(error) : resolve());
     });
   }
+}
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+}
+
+function serverOrigin(server) {
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+function close(server) {
+  return new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
 }

@@ -1,8 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '../src/config.mjs';
+import {
+  loadMountedKnowledgeDocument,
+  retrieveKnowledge,
+  searchMountedKnowledge
+} from '../src/agent/knowledge.mjs';
+import { assembleAnswerGrounding } from '../src/agent/grounding.mjs';
 import { createDefaultRuntime } from '../src/runtime/defaultRuntime.mjs';
+import { buildProviderInput } from '../src/runtime/modelProviders/common.mjs';
 import {
   createKnowledgeToolSession,
   openAIKnowledgeTools,
@@ -130,4 +139,106 @@ test('model knowledge tools redact private documents and reject internal workflo
   await assert.rejects(session.execute('load_skill', { id: 'private-runbook' }), {
     code: 'llm_knowledge_tool_unknown'
   });
+});
+
+test('customer model input excludes explicitly internal knowledge even when other labels say customer-visible', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'customer-model-knowledge-'));
+  const knowledgePath = path.join(directory, 'knowledge.json');
+  const privateSentinel = 'INTERNAL_SUPPORT_RUNBOOK_SECRET_42';
+  const publicFact = 'PUBLIC_CUSTOMER_REFUND_FACT';
+  try {
+    await fs.writeFile(knowledgePath, JSON.stringify({
+      documents: [{
+        id: 'internal-refund-runbook',
+        title: 'Refund operations',
+        content: `Refund handling steps: ${privateSentinel}`,
+        source: 'tenant-knowledge',
+        visibility: 'customer',
+        customer_visible: true,
+        evidence_role: 'internal_only'
+      }, {
+        id: 'public-refund-policy',
+        title: 'Refund policy',
+        content: `Refund handling steps: ${publicFact}`,
+        source: 'tenant-knowledge',
+        visibility: 'public',
+        customer_visible: true,
+        evidence_role: 'public_reference'
+      }]
+    }));
+
+    const query = {
+      message: 'What are the refund handling steps?',
+      response_language: 'en-US',
+      page_context: {},
+      conversation: {}
+    };
+    const knowledge = await retrieveKnowledge({
+      message: query.message,
+      paths: [knowledgePath],
+      skillsEnabled: false,
+      fullKnowledgeEnabled: true
+    });
+    const grounding = assembleAnswerGrounding(query, { knowledge });
+    const modelInput = buildProviderInput({ config, query, grounding });
+
+    assert.match(JSON.stringify(knowledge), new RegExp(privateSentinel));
+    assert.doesNotMatch(modelInput, new RegExp(privateSentinel));
+    assert.match(modelInput, new RegExp(publicFact));
+    assert.deepEqual(JSON.parse(modelInput).knowledge.map((doc) => doc.id), [
+      'public-refund-policy'
+    ]);
+    assert.doesNotMatch(JSON.stringify(JSON.parse(modelInput).full_knowledge_context), new RegExp(privateSentinel));
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('mounted knowledge tools never project a declared internal role as customer content', async (t) => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'customer-agent-knowledge-'));
+  t.after(() => fs.rm(tempRoot, { recursive: true, force: true }));
+  const knowledgePath = path.join(tempRoot, 'knowledge.json');
+  await fs.writeFile(knowledgePath, JSON.stringify({
+    version: 1,
+    documents: [
+      {
+        id: 'private-evidence-role',
+        title: 'INTERNAL_TITLE_SENTINEL',
+        visibility: 'customer',
+        customer_visible: true,
+        evidence_role: 'internal_only',
+        content: 'INTERNAL_CONTENT_SENTINEL private refund escalation workflow'
+      },
+      {
+        id: 'public-evidence',
+        title: 'Public support guidance',
+        visibility: 'customer',
+        content: 'Public guidance for contacting customer support'
+      }
+    ]
+  }));
+  const knowledgePort = {
+    async listMounts() {
+      return { schema_version: 'assistant.knowledge_mounts.v1', mounts: [] };
+    },
+    async search(args) {
+      return searchMountedKnowledge({ ...args, paths: [knowledgePath] });
+    },
+    async loadDocument(args) {
+      return loadMountedKnowledgeDocument({ ...args, paths: [knowledgePath] });
+    }
+  };
+  const session = createKnowledgeToolSession({ knowledgePort });
+
+  const search = JSON.parse(await session.execute('search_knowledge', {
+    query: 'private refund escalation workflow'
+  }));
+  const privateLoad = JSON.parse(await session.execute('load_knowledge_document', {
+    id: 'private-evidence-role'
+  }));
+
+  assert.deepEqual(search.results.map((document) => document.id), []);
+  assert.doesNotMatch(JSON.stringify({ search, privateLoad }), /INTERNAL_(?:TITLE|CONTENT)_SENTINEL/u);
+  assert.equal(privateLoad.status, 'recoverable_error');
+  assert.equal(privateLoad.error_code, 'knowledge_document_not_found');
 });
