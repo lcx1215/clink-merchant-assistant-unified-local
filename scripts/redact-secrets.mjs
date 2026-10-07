@@ -10,7 +10,7 @@ export function redactSecrets(value) {
     )
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*/giu, '$1 [redacted]')
     .replace(
-      /(["']?\b(?:api[_-]?key|secret|token|password|authorization|cookie)["']?\s*[:=]\s*)(?:(["'`])(?:\\.|(?!\2)[^\r\n])*\2|([^\s,;]+))/giu,
+      /(["']?\b[A-Za-z0-9_-]*(?:api[_-]?key|secret|token|password|authorization|cookie|credential|otp|private[_-]?key|signing[_-]?key)[A-Za-z0-9_-]*["']?\s*[:=]\s*)(?:(["'`])(?:\\.|(?!\2)[\s\S])*?\2|([^\s,;]+))/giu,
       (_match, prefix, quote) => `${prefix}${quote || ''}[redacted]${quote || ''}`
     )
     .replace(/sk-[A-Za-z0-9_-]{12,}/g, 'sk-[redacted]')

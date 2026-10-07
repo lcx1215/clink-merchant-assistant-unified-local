@@ -135,9 +135,10 @@ test('assistant query normalization redacts sensitive safe metadata before provi
 
 test('assistant query normalization redacts session metadata and URL query values', () => {
   const sessionMarker = 'synthetic-session-marker-90210';
+  const encodedSessionMarker = 'synthetic-encoded-session-marker-90211';
   const query = normalizeAssistantQuery({
     page_context: {
-      url: `https://account.example.com/support?session_id=${sessionMarker}&keep=visible`,
+      url: `https://account.example.com/support?session_id=${sessionMarker}&%73ession_token=${encodedSessionMarker}&keep=visible`,
       safe_metadata: {
         environment: 'sandbox',
         session: sessionMarker,
@@ -160,8 +161,8 @@ test('assistant query normalization redacts session metadata and URL query value
   }));
   const serialized = JSON.stringify({ query, providerInput });
 
-  assert.doesNotMatch(serialized, new RegExp(sessionMarker, 'u'));
-  assert.match(query.page_context.url, /session_id=\[redacted\]&keep=visible/u);
+  assert.doesNotMatch(serialized, new RegExp(`${sessionMarker}|${encodedSessionMarker}`, 'u'));
+  assert.match(query.page_context.url, /session_id=\[redacted\]&%73ession_token=\[redacted\]&keep=visible/u);
   assert.equal(query.page_context.safe_metadata.environment, 'sandbox');
   for (const key of ['session', 'session_id', 'session_token', 'sid']) {
     assert.equal(query.page_context.safe_metadata[key], '[redacted]');
@@ -170,7 +171,7 @@ test('assistant query normalization redacts session metadata and URL query value
 
 test('assistant query normalization redacts free-text password and token disclosures', () => {
   const query = normalizeAssistantQuery({
-    message: 'My password is "Synthetic-Only-Secret-9081" and access token: demo-token-value.',
+    message: 'My password is "Synthetic-Only-Secret-9081", access token: demo-token-value, session token: synthetic-session-token-9082, token=synthetic-bare-token-9083, session_id: synthetic-session-id-9084.',
     page_context: {
       visible_text: '我的密码是中文测试口令-9081。请勿分享。'
     }
@@ -187,14 +188,53 @@ test('assistant query normalization redacts free-text password and token disclos
   }));
   const serialized = JSON.stringify({ query, providerInput });
 
-  assert.doesNotMatch(serialized, /Synthetic-Only-Secret-9081|demo-token-value|中文测试口令-9081/u);
-  assert.doesNotMatch(providerInput.user_question, /Synthetic-Only-Secret-9081|demo-token-value/u);
+  assert.doesNotMatch(serialized, /Synthetic-Only-Secret-9081|demo-token-value|synthetic-session-token-9082|synthetic-bare-token-9083|synthetic-session-id-9084|中文测试口令-9081/u);
+  assert.doesNotMatch(providerInput.user_question, /Synthetic-Only-Secret-9081|demo-token-value|synthetic-session-token-9082|synthetic-bare-token-9083|synthetic-session-id-9084/u);
   assert.match(query.message, /password is \[redacted\]/iu);
   assert.match(query.page_context.visible_text, /我的密码是\[redacted\]/u);
   assert.equal(
     normalizeAssistantQuery({ message: 'How do I reset my password?' }).message,
     'How do I reset my password?'
   );
+});
+
+test('assistant query normalization redacts sk-proj credentials and omits conversation identifiers from provider input', () => {
+  const projectKeyMarker = 'sk-proj-SYNTHETICONLY123456789';
+  const sessionIdMarker = 'synthetic-session-id-provider-90212';
+  const conversationIdMarker = 'synthetic-conversation-id-provider-90213';
+  const query = normalizeAssistantQuery({
+    message: `Please help configure the SDK; project key: ${projectKeyMarker}`,
+    conversation: {
+      session_id: sessionIdMarker,
+      conversation_id: conversationIdMarker,
+      last_intent: 'general_support'
+    }
+  });
+  const providerInput = JSON.parse(buildProviderInput({
+    config,
+    query: {
+      ...query,
+      conversation_memory: {
+        status: 'loaded',
+        conversation_id: conversationIdMarker,
+        text: 'Previous support question.'
+      }
+    },
+    grounding: {
+      detection: { intent: 'assistant_help', confidence: 0.9 },
+      knowledge: [],
+      billing: {},
+      handoff: false
+    }
+  }));
+  const serialized = JSON.stringify(providerInput);
+
+  assert.doesNotMatch(serialized, /SYNTHETICONLY123456789|synthetic-session-id-provider-90212|synthetic-conversation-id-provider-90213/u);
+  assert.equal(query.conversation.session_id, sessionIdMarker);
+  assert.equal(query.conversation.conversation_id, conversationIdMarker);
+  assert.equal(providerInput.conversation_context.session_id, undefined);
+  assert.equal(providerInput.conversation_context.conversation_id, undefined);
+  assert.equal(providerInput.persisted_conversation.conversation_id, undefined);
 });
 
 test('assistant query normalization redacts sensitive visible context before provider use', () => {

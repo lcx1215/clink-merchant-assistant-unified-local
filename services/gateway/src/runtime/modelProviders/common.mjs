@@ -917,8 +917,6 @@ function safePageContext(pageContext = {}) {
 
 function safeConversationContext(conversation = {}) {
   return {
-    session_id: sanitizeContextText(conversation.session_id || conversation.sessionId, 120),
-    conversation_id: sanitizeContextText(conversation.conversation_id || conversation.conversationId || conversation.id, 120),
     last_intent: sanitizeContextText(conversation.last_intent || conversation.lastIntent, 80),
     unresolved_issue: sanitizePageContextText(conversation.unresolved_issue || conversation.unresolvedIssue, 240),
     last_answer_summary: sanitizePageContextText(conversation.last_answer_summary || conversation.lastAnswerSummary, 500),
@@ -930,7 +928,6 @@ function safeConversationContext(conversation = {}) {
 function safePersistedConversation(memory = {}) {
   return {
     status: memory.status || 'missing',
-    conversation_id: sanitizeContextText(memory.conversation_id, 180),
     compact_history: sanitizePageContextText(
       memory.text,
       Number.MAX_SAFE_INTEGER
@@ -1012,12 +1009,15 @@ function knowledgeEvidenceRole(doc = {}) {
 }
 
 function knowledgeEvidence(knowledge = []) {
-  return (Array.isArray(knowledge) ? knowledge : []).slice(0, 8).map((doc) => ({
-    source: doc.source || doc.sourcePath || 'local_knowledge',
-    id: doc.id || '',
-    title: doc.title || doc.id || '',
-    url: normalizePublicDocumentationUrl(doc.url) || null
-  }));
+  return (Array.isArray(knowledge) ? knowledge : [])
+    .filter(isCustomerVisibleKnowledge)
+    .slice(0, 8)
+    .map((doc) => ({
+      source: doc.source || doc.sourcePath || 'local_knowledge',
+      id: doc.id || '',
+      title: doc.title || doc.id || '',
+      url: normalizePublicDocumentationUrl(doc.url) || null
+    }));
 }
 
 function safeBusinessContext(context = {}) {

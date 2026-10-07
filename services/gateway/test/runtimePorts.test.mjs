@@ -662,7 +662,8 @@ test('openai-compatible runtime calls responses endpoint and returns model answe
     assert.equal(providerInput.model_battery_contract.shared_builders.input, 'buildProviderInput');
     assert.equal(providerInput.model_battery_contract.model_is_not_authority_for.includes('identity_scope'), true);
     assert.equal(providerInput.model_battery_contract.backend_guards.includes('customer_visible_answer_polishing'), true);
-    assert.equal(providerInput.conversation_context.session_id, 'sess_provider_context');
+    assert.equal('session_id' in providerInput.conversation_context, false);
+    assert.doesNotMatch(JSON.stringify(providerInput), /sess_provider_context/u);
     assert.equal(providerInput.conversation_context.last_intent, 'webhook_signature');
     assert.equal(providerInput.conversation_context.unresolved_issue, 'Webhook 验签失败 server_secret_[redacted]');
     assert.equal(providerInput.user_question.length <= 20_000, true);

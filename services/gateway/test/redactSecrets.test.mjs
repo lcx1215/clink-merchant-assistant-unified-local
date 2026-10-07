@@ -29,3 +29,21 @@ test('frontend context redaction removes quoted whitespace passwords and embedde
   assert.match(redacted, /password = "\[redacted\]"/u);
   assert.match(redacted, /\[redacted private key\]/u);
 });
+
+test('frontend context redaction covers compound keys and multiline template values', () => {
+  const input = [
+    'client_secret: "synthetic-client-secret-value"',
+    'refresh_token = synthetic-refresh-token-value',
+    'accessToken: `synthetic-access-token-value`',
+    'AWS_SECRET_ACCESS_KEY = "synthetic-aws-secret-value"',
+    'const credential = `template header\nsynthetic-multiline-secret-value\nend`'
+  ].join('\n');
+  const redacted = redactSecrets(input);
+
+  assert.doesNotMatch(redacted, /synthetic-client-secret-value|synthetic-refresh-token-value|synthetic-access-token-value|synthetic-aws-secret-value|synthetic-multiline-secret-value/u);
+  assert.match(redacted, /client_secret: "\[redacted\]"/u);
+  assert.match(redacted, /refresh_token = \[redacted\]/u);
+  assert.match(redacted, /accessToken: `\[redacted\]`/u);
+  assert.match(redacted, /AWS_SECRET_ACCESS_KEY = "\[redacted\]"/u);
+  assert.match(redacted, /credential = `\[redacted\]`/u);
+});

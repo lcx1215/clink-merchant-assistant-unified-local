@@ -649,7 +649,7 @@ function customerVisibleKnowledgeUrl(doc = {}) {
 }
 
 function knowledgeEvidence(knowledge = []) {
-  return knowledge.slice(0, 8).map((doc) => ({
+  return knowledge.filter(isCustomerVisibleKnowledge).slice(0, 8).map((doc) => ({
     source: doc.source || doc.sourcePath || 'local_knowledge',
     id: doc.id || '',
     ...(doc.document_id ? { document_id: doc.document_id } : {}),

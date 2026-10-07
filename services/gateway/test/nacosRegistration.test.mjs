@@ -106,6 +106,27 @@ test('Nacos registration rejects invalid ports and server address forms', () => 
   }
 });
 
+test('credentialed remote HTTP Nacos config is rejected before constructing a transport', () => {
+  let clientFactoryCalls = 0;
+  const registrar = createNacosRegistrar(registrationConfig({
+    serverAddr: 'http://nacos.example.test:8848',
+    username: 'synthetic-nacos-user',
+    password: 'synthetic-nacos-password',
+    ssl: false
+  }), {
+    clientFactory: () => {
+      clientFactoryCalls += 1;
+      return assert.fail('credentialed remote HTTP config must not create a Nacos client');
+    }
+  });
+
+  assert.throws(
+    () => registrar.start(),
+    error => error.code === 'nacos_credentials_tls_required'
+  );
+  assert.equal(clientFactoryCalls, 0);
+});
+
 test('Nacos HTTPS URLs keep an explicit port instead of falling back to 8848', async () => {
   let clientOptions;
   const registrar = createNacosRegistrar(registrationConfig({

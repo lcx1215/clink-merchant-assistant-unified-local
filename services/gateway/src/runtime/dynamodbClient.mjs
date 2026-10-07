@@ -12,7 +12,7 @@ import {
   TransactWriteItemsCommand
 } from '@aws-sdk/client-dynamodb';
 import { randomUUID } from 'node:crypto';
-import { isSecureEndpoint } from '../security/secureEndpoint.mjs';
+import { isLoopbackHostname, isSecureEndpoint } from '../security/secureEndpoint.mjs';
 
 const RUNTIME_HEALTHCHECK_PK = '__healthcheck__#runtime';
 const RUNTIME_HEALTHCHECK_PUT_SK = 'probe#put';
@@ -402,7 +402,7 @@ function isLocalDynamoEndpoint(value = '') {
     return ['http:', 'https:'].includes(url.protocol)
       && !url.username
       && !url.password
-      && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname.toLowerCase());
+      && isLoopbackHostname(url.hostname);
   } catch {
     return false;
   }

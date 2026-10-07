@@ -4,6 +4,62 @@ import {
   buildRemoteAnswerFromModelOutput,
   parseStructuredModelOutput
 } from '../src/runtime/modelOutput.mjs';
+import { buildProviderFailureAnswer } from '../src/runtime/modelProviders/common.mjs';
+import { buildContextAudit } from '../src/agent/contextAudit.mjs';
+
+test('normal and degraded answer audits expose only customer-visible knowledge metadata', () => {
+  const config = {
+    assistant: { knowledgeBase: 'Customer Support', confidenceThreshold: 0.68 },
+    modelGateway: { structuredOutput: true },
+    model: { remoteConfidence: 0.78 }
+  };
+  const internalSentinel = 'INTERNAL_AUDIT_METADATA_MUST_NOT_LEAK';
+  const grounding = {
+    detection: { intent: 'general_support', confidence: 0.9 },
+    response_language: 'en-US',
+    handoff: false,
+    knowledge_retrieval: {},
+    knowledge: [
+      {
+        id: 'public-support-article',
+        title: 'Public support article',
+        content: 'Customer-visible support information.',
+        visibility: 'public',
+        customer_visible: true,
+        source: 'public_docs',
+        url: 'https://docs.example.com/support'
+      },
+      {
+        id: 'internal-runbook',
+        title: internalSentinel,
+        content: internalSentinel,
+        visibility: 'internal',
+        source: 'private_ops',
+        url: 'https://private.example.invalid/runbook'
+      }
+    ]
+  };
+  const normal = buildRemoteAnswerFromModelOutput({
+    config,
+    grounding,
+    rawText: JSON.stringify({ reply: 'Here is the public support article.', citation_ids: [] }),
+    latencyMs: 1,
+    providerResult: { tool: 'llm.openaiCompatible', status: 'ok' },
+    source: 'runtime:model:test'
+  });
+  const degraded = buildProviderFailureAnswer({
+    config,
+    grounding,
+    result: { tool: 'llm.openaiCompatible', status: 'error', reason: 'synthetic_failure' }
+  });
+  const normalAudit = buildContextAudit({ evidence: normal.audit_knowledge });
+  const degradedAudit = buildContextAudit({ evidence: degraded.audit_knowledge });
+
+  for (const audit of [normalAudit, degradedAudit]) {
+    assert.deepEqual(audit.provenance.knowledge.map((item) => item.id), ['public-support-article']);
+    assert.doesNotMatch(JSON.stringify(audit), /INTERNAL_AUDIT_METADATA_MUST_NOT_LEAK|private_ops|private\.example\.invalid/u);
+  }
+});
 
 test('parses structured model answer JSON', () => {
   const parsed = parseStructuredModelOutput(JSON.stringify({

@@ -100,7 +100,7 @@ test('degrades to an empty memory when the conversation store is unavailable', a
   assert.equal(hydrated.conversation_memory.text, '');
 });
 
-test('sends full hydrated history and prior knowledge references to the model provider', () => {
+test('sends hydrated history without forwarding the persisted conversation identifier', () => {
   const providerInput = JSON.parse(buildProviderInput({
     config: {
       assistant: { product: 'Customer Support' },
@@ -145,7 +145,7 @@ test('sends full hydrated history and prior knowledge references to the model pr
 
   assert.equal(providerInput.persisted_conversation.compact_history.length, 4_000);
   assert.equal('turns' in providerInput.persisted_conversation, false);
-  assert.equal(providerInput.persisted_conversation.conversation_id, 'session-1');
+  assert.equal('conversation_id' in providerInput.persisted_conversation, false);
   assert.deepEqual(providerInput.persisted_conversation.prior_knowledge_refs, []);
   assert.deepEqual(providerInput.intent_profile, {
     schema_version: 'assistant.intent_profile.v1',

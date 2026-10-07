@@ -174,6 +174,21 @@ test('DynamoDB scan and batch deletion follow pagination and 25-item limits', as
   assert.equal(deleted, 2);
 });
 
+test('DynamoDB 127/8 loopback aliases use fixed local credentials without network access', async () => {
+  const endpoint = 'http://127.0.0.2:8000';
+  const normalized = normalizeDynamoDbConfig({ endpoint }, {});
+  const client = createDynamoDbClient({ endpoint });
+
+  try {
+    assert.equal(normalized.local, true);
+    const credentials = await client.config.credentials();
+    assert.equal(credentials.accessKeyId, 'local');
+    assert.equal(credentials.secretAccessKey, 'local');
+  } finally {
+    client.destroy();
+  }
+});
+
 test('conditional and store errors expose stable local error contracts', () => {
   for (const error of [
     { name: 'ConditionalCheckFailedException' },

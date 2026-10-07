@@ -18,14 +18,11 @@ const REQUIRED_CONTEXT_FIELDS = [
 ];
 
 const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key|session|\bsid\b)/i;
-const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
+const SENSITIVE_URL_QUERY_KEY_RE = /^(?:session(?:[\s_-]?(?:id|token))?|sid|token|access[\s_-]?token|api[\s_-]?key|secret|password|authorization|cookie)$/i;
+const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk-proj-[a-z0-9_-]{12,}|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
 const SENSITIVE_TEXT_REPLACEMENTS = [
   [
-    /([?&](?:session(?:[_-]?(?:id|token))?|sid)=)[^&#\s;]*/gi,
-    '$1[redacted]'
-  ],
-  [
-    /((?:(?:my|your|the|account|login)\s+)?(?:password|passcode|passphrase|access[\s_-]?token|api[\s_-]?key|secret[\s_-]?key|one[\s_-]?time[\s_-]?code|otp)\s+(?:is|was|equals?|[:=])\s*)(?!(?:sk|pk)_(?:live|test)_|server_secret_)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+    /((?:(?:my|your|the|account|login)\s+)?(?:password|passcode|passphrase|access[\s_-]?token|session[\s_-]?(?:id|token)|sid|token|api[\s_-]?key|secret[\s_-]?key|one[\s_-]?time[\s_-]?code|otp)\s+(?:is|was|equals?|[:=])\s*)(?!(?:sk|pk)_(?:live|test)_|server_secret_)(?:"[^"]*"|'[^']*'|[^\s,;，；。&?#]+)/gi,
     '$1[redacted]'
   ],
   [
@@ -34,15 +31,17 @@ const SENSITIVE_TEXT_REPLACEMENTS = [
   ],
   [/bearer\s+[a-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
   [/server_secret_(?!\[redacted\])[a-z0-9._-]+/gi, 'server_secret_[redacted]'],
+  [/sk-proj-[a-z0-9_-]{12,}/gi, 'sk-proj-[redacted]'],
   [/sk_(live|test)_[a-z0-9._-]+/gi, 'sk_$1_[redacted]'],
   [/pk_(live|test)_[a-z0-9._-]+/gi, 'pk_$1_[redacted]'],
   [/-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
   [/(^|[^\w-])((?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gim, '$1$2[redacted]'],
-  [/((?:api[_-]?key|token|secret|password|otp|authorization|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]']
+  [/((?:api[_-]?key|session[\s_-]?(?:id|token)|sid|token|secret|password|otp|authorization|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;&?#]+/gi, '$1[redacted]']
 ];
 const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
   [/bearer\s+[a-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
   [/server_secret_(?!\[redacted\])[a-z0-9._-]+/gi, 'server_secret_[redacted]'],
+  [/sk-proj-[a-z0-9_-]{12,}/gi, 'sk-proj-[redacted]'],
   [/\b(?:sk|pk)_(?:live|test)_[a-z0-9._-]+\b/gi, '[redacted]'],
   [/-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
   [
@@ -372,10 +371,25 @@ function sanitizeMetadataValue({ key, value }) {
 }
 
 function redactSensitiveText(text) {
+  const withSafeQueryValues = redactSensitiveUrlQueryValues(String(text ?? ''));
   return SENSITIVE_TEXT_REPLACEMENTS.reduce(
     (output, [pattern, replacement]) => output.replace(pattern, replacement),
-    String(text ?? '')
+    withSafeQueryValues
   );
+}
+
+function redactSensitiveUrlQueryValues(text) {
+  return text.replace(/([?&])([^=?&#\s]+)=([^&#\s]*)/g, (match, separator, rawKey) => {
+    let key;
+    try {
+      key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+    } catch {
+      return `${separator}${rawKey}=[redacted]`;
+    }
+    return SENSITIVE_URL_QUERY_KEY_RE.test(key)
+      ? `${separator}${rawKey}=[redacted]`
+      : match;
+  });
 }
 
 function redactKnowledgeSensitiveText(text) {

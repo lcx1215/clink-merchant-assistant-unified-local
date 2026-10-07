@@ -317,35 +317,62 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
 
   await withListeningServer(server, async (baseUrl) => {
     const port = new URL(baseUrl).port;
-    const hostileHost = await fetch(`${baseUrl}/v1/assistant/conversations`, {
-      headers: {
-        host: `rebind.attacker.test:${port}`,
-        origin: 'http://rebind.attacker.test'
-      }
+    const requestWithHeaders = (path, headers, body = '') => new Promise((resolve, reject) => {
+      const request = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path,
+        method: body ? 'POST' : 'GET',
+        headers: {
+          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...headers
+        }
+      }, response => {
+        let responseBody = '';
+        response.setEncoding('utf8');
+        response.on('data', chunk => { responseBody += chunk; });
+        response.on('end', () => resolve({
+          status: response.statusCode,
+          json: () => Promise.resolve(JSON.parse(responseBody))
+        }));
+      });
+      request.on('error', reject);
+      request.end(body);
     });
-    const hostileOrigin = await fetch(`${baseUrl}/v1/assistant/conversations`, {
-      headers: {
-        host: new URL(baseUrl).host,
-        origin: 'http://attacker.test'
-      }
+    const localHost = new URL(baseUrl).host;
+    const hostileHost = await requestWithHeaders('/v1/assistant/conversations', {
+      host: `rebind.attacker.test:${port}`,
+      origin: 'http://rebind.attacker.test'
     });
-    const loopbackOrigin = await fetch(`${baseUrl}/v1/assistant/conversations`, {
-      headers: {
-        host: new URL(baseUrl).host,
-        origin: 'http://localhost:5173'
-      }
+    const hostileOrigin = await requestWithHeaders('/v1/assistant/conversations', {
+      host: localHost,
+      origin: 'http://attacker.test'
     });
-    const missingOriginPost = await fetch(`${baseUrl}/v1/assistant/query`, {
-      method: 'POST',
-      headers: {
-        host: new URL(baseUrl).host,
-        'content-type': 'application/json'
-      },
-      body: JSON.stringify({ message: 'missing origin' })
+    const hostileSuffixHost = await requestWithHeaders('/v1/assistant/conversations', {
+      host: `localhost.attacker.test:${port}`,
+      origin: `http://localhost:${port}`
     });
+    const wrongPortHost = await requestWithHeaders('/v1/assistant/conversations', {
+      host: `127.0.0.1:${Number(port) + 1}`,
+      origin: `http://localhost:${port}`
+    });
+    const hostileSuffixOrigin = await requestWithHeaders('/v1/assistant/conversations', {
+      host: localHost,
+      origin: 'http://localhost.attacker.test'
+    });
+    const loopbackOrigin = await requestWithHeaders('/v1/assistant/conversations', {
+      host: localHost,
+      origin: 'http://localhost:5173'
+    });
+    const missingOriginPost = await requestWithHeaders('/v1/assistant/query', {
+      host: localHost
+    }, JSON.stringify({ message: 'missing origin' }));
 
     assert.equal(hostileHost.status, 403);
     assert.equal(hostileOrigin.status, 403);
+    assert.equal(hostileSuffixHost.status, 403);
+    assert.equal(wrongPortHost.status, 403);
+    assert.equal(hostileSuffixOrigin.status, 403);
     assert.equal(loopbackOrigin.status, 200);
     assert.equal(missingOriginPost.status, 403);
     assert.deepEqual(await hostileHost.json(), {
