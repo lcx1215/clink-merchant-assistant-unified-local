@@ -5,7 +5,10 @@ import { buildContextCardsEnvelope } from '../src/agent/contextCards.mjs';
 import { localizedText } from '../src/agent/language.mjs';
 import { createOrchestrator } from '../src/agent/orchestrator.mjs';
 import { buildRemoteAnswerFromModelOutput } from '../src/runtime/modelOutput.mjs';
-import { buildProviderInput } from '../src/runtime/modelProviders/common.mjs';
+import {
+  buildProviderInput,
+  buildProviderInstructions
+} from '../src/runtime/modelProviders/common.mjs';
 import { createModelProviderPort } from '../src/runtime/modelProviders/index.mjs';
 
 const config = {
@@ -308,6 +311,73 @@ test('the model receives only the backend-selected handoff priority and type', (
     type: 'human_authority_or_judgment_required',
     reason_hint: 'account_specific_state_required'
   });
+});
+
+test('customer-facing model projection excludes private and unclassified knowledge and workflows', () => {
+  const query = normalizeAssistantQuery({ message: 'What does the support article say?' });
+  const privateSentinel = 'PRIVATE_WORKFLOW_SECRET_91';
+  const publicDocument = {
+    id: 'public-article',
+    title: 'Public support article',
+    content: 'PUBLIC_CUSTOMER_FACT',
+    visibility: 'public',
+    customer_visible: true,
+    url: 'https://docs.example.test/article'
+  };
+  const privateDocument = {
+    id: 'private-runbook',
+    title: privateSentinel,
+    content: privateSentinel,
+    visibility: 'internal'
+  };
+  const grounding = {
+    response_language: query.response_language,
+    detection: { intent: 'general_support', confidence: 0.9 },
+    intent_profile: {},
+    response_strategy: {},
+    knowledge: [publicDocument, privateDocument, {
+      id: 'unclassified-doc',
+      content: 'UNCLASSIFIED_PRIVATE_CONTENT'
+    }],
+    knowledge_retrieval: {},
+    skills: [{
+      id: 'private-support-workflow',
+      description: privateSentinel,
+      workflow: [{ id: 'internal-step', instruction: privateSentinel }]
+    }],
+    skill_context: {
+      status: 'mounted',
+      available_ids: ['private-support-workflow'],
+      skills: [{ id: 'private-support-workflow' }]
+    },
+    full_knowledge_context: {
+      mode: 'full_reassembled_context',
+      mounts: [{ id: 'private-mount', visibility: 'internal' }],
+      documents: [publicDocument, privateDocument]
+    },
+    business_context: {},
+    handoff: false
+  };
+  const privateSystemKnowledge = {
+    status: 'loaded',
+    visibility: 'internal',
+    text: privateSentinel
+  };
+  const input = JSON.parse(buildProviderInput({
+    config,
+    query,
+    grounding,
+    systemKnowledgeContext: privateSystemKnowledge
+  }));
+  const instructions = buildProviderInstructions(config, grounding, privateSystemKnowledge);
+  const modelContext = JSON.stringify({ input, instructions });
+
+  assert.equal(input.system_knowledge.status, 'unavailable');
+  assert.deepEqual(input.knowledge.map((doc) => doc.id), ['public-article']);
+  assert.deepEqual(input.full_knowledge_context.documents.map((doc) => doc.id), ['public-article']);
+  assert.deepEqual(input.skill_context.available_ids, []);
+  assert.doesNotMatch(modelContext, /PRIVATE_WORKFLOW_SECRET_91|UNCLASSIFIED_PRIVATE_CONTENT|private-support-workflow|private-mount|load_skill/);
+  assert.match(modelContext, /PUBLIC_CUSTOMER_FACT/);
 });
 
 test('invalid structured output and execution boundaries use the selected language', () => {

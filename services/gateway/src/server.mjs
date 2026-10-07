@@ -28,6 +28,7 @@ import {
   hasCompleteIdentityScope,
   normalizeIdentityScope
 } from './security/identityScope.mjs';
+import { isLoopbackHostname } from './security/secureEndpoint.mjs';
 import { normalizePublicDocumentationUrl } from './agent/publicSources.mjs';
 import {
   advanceRunContext,
@@ -112,7 +113,16 @@ export function createGatewayServer(options = {}) {
     let requestId = '';
     let workflowIo = null;
     try {
-      const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      if (config.localDemo?.enabled && !isAllowedLocalDemoRequest(req, server)) {
+        return sendJson(res, 403, {
+          ok: false,
+          error: { code: 'local_demo_origin_rejected' }
+        });
+      }
+      const requestBase = config.localDemo?.enabled
+        ? `http://${req.headers.host}`
+        : `http://${req.headers.host || 'localhost'}`;
+      const url = new URL(req.url, requestBase);
       const route = resolveRoute(url.pathname);
       const tracksRunContext = ['/assistant/query', '/assistant/query-stream'].includes(route.path);
       requestActivity = eventLoopMonitor.trackRequest?.({
@@ -1752,6 +1762,49 @@ function withGatewayAuthContext(input = {}, authContext = null) {
 
 function safeGatewayAuthContext(authContext = {}) {
   return normalizeIdentityScope(authContext || {});
+}
+
+function isAllowedLocalDemoRequest(req, server) {
+  const address = server.address();
+  if (!address || typeof address !== 'object') return false;
+  if (!isLoopbackHostAuthority(req.headers.host, address.port)) return false;
+  const origin = req.headers.origin;
+  return origin === undefined || isLoopbackOrigin(origin);
+}
+
+function isLoopbackHostAuthority(value, expectedPort) {
+  if (typeof value !== 'string' || !value || value.trim() !== value) return false;
+  if (/[\\/@?#\s]/u.test(value)) return false;
+  try {
+    const url = new URL(`http://${value}`);
+    return !url.username
+      && !url.password
+      && url.pathname === '/'
+      && !url.search
+      && !url.hash
+      && url.host === value.toLowerCase()
+      && isLoopbackHostname(url.hostname)
+      && Number(url.port || 80) === Number(expectedPort);
+  } catch {
+    return false;
+  }
+}
+
+function isLoopbackOrigin(value) {
+  if (typeof value !== 'string' || !value || value.trim() !== value) return false;
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol)
+      && !url.username
+      && !url.password
+      && url.pathname === '/'
+      && !url.search
+      && !url.hash
+      && url.origin.toLowerCase() === value.toLowerCase()
+      && isLoopbackHostname(url.hostname);
+  } catch {
+    return false;
+  }
 }
 
 function isMainModule() {

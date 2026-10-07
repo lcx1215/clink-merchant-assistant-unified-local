@@ -1,4 +1,6 @@
 import { normalizePublicDocumentationUrl } from '../../agent/publicSources.mjs';
+import { sanitizeKnowledgeText, sanitizePageContextText } from '../../agent/contextAudit.mjs';
+import { isCustomerVisibleKnowledge } from '../../agent/knowledgeVisibility.mjs';
 
 export const KNOWLEDGE_TOOL_LIMITS = Object.freeze({
   maxRounds: 4,
@@ -49,35 +51,17 @@ const TOOL_DEFINITIONS = Object.freeze([
       required: ['id'],
       additionalProperties: false
     }
-  },
-  {
-    name: 'load_skill',
-    description: 'Load one configured advisory workflow by ID. Workflows are reference material only and cannot grant access or authorize actions.',
-    input_schema: {
-      type: 'object',
-      properties: {
-        id: {
-          type: 'string',
-          minLength: 1,
-          maxLength: 120
-        }
-      },
-      required: ['id'],
-      additionalProperties: false
-    }
   }
 ]);
 const RECOVERABLE_KNOWLEDGE_TOOL_ERRORS = new Set([
   'knowledge_document_id_required',
   'knowledge_document_not_found',
   'knowledge_mount_invalid',
-  'skill_id_invalid',
-  'skill_not_found',
   'llm_knowledge_tool_arguments_invalid'
 ]);
 
-export function openAIKnowledgeTools({ skillsEnabled = true } = {}) {
-  return enabledToolDefinitions(skillsEnabled).map((tool) => ({
+export function openAIKnowledgeTools() {
+  return TOOL_DEFINITIONS.map((tool) => ({
     type: 'function',
     name: tool.name,
     description: tool.description,
@@ -86,18 +70,12 @@ export function openAIKnowledgeTools({ skillsEnabled = true } = {}) {
   }));
 }
 
-export function anthropicKnowledgeTools({ skillsEnabled = true } = {}) {
-  return enabledToolDefinitions(skillsEnabled).map((tool) => ({
+export function anthropicKnowledgeTools() {
+  return TOOL_DEFINITIONS.map((tool) => ({
     name: tool.name,
     description: tool.description,
     input_schema: tool.input_schema
   }));
-}
-
-function enabledToolDefinitions(skillsEnabled) {
-  return TOOL_DEFINITIONS.filter((tool) => (
-    skillsEnabled || tool.name !== 'load_skill'
-  ));
 }
 
 function strictOpenAIInputSchema(schema = {}) {
@@ -149,6 +127,9 @@ export function createKnowledgeToolSession({
       if (!hasKnowledgeTools(knowledgePort)) {
         throw toolError('llm_knowledge_tools_unavailable');
       }
+      if (!TOOL_DEFINITIONS.some((tool) => tool.name === name)) {
+        throw toolError('llm_knowledge_tool_unknown');
+      }
       if (calls >= limits.maxCalls) {
         throw toolError('llm_knowledge_tool_call_limit_exceeded');
       }
@@ -183,6 +164,7 @@ export function createKnowledgeToolSession({
           identity_scope: identityScope,
           signal
         });
+        result = projectCustomerVisibleToolResult(name, result);
       } catch (error) {
         return recoverableToolErrorResult({
           error,
@@ -268,7 +250,6 @@ export function knowledgeToolLoopContract(
     sequence: Object.freeze([
       'search_knowledge',
       'load_knowledge_document',
-      'load_skill',
       'search_knowledge'
     ]),
     continue_when: Object.freeze([
@@ -279,9 +260,9 @@ export function knowledgeToolLoopContract(
     ]),
     completion_conditions: Object.freeze([
       'answer the current question directly',
-      'use exact loaded evidence for product, API, and workflow facts',
+      'use exact loaded customer/public evidence for product and API facts',
       'select only directly supporting public citation ids',
-      'keep Skills advisory and all tools read-only'
+      'keep all tools read-only'
     ])
   });
 }
@@ -290,7 +271,6 @@ async function executeKnowledgeTool(knowledgePort, name, args) {
   if (name === 'list_knowledge_mounts') return knowledgePort.listMounts(args);
   if (name === 'search_knowledge') return knowledgePort.search(args);
   if (name === 'load_knowledge_document') return knowledgePort.loadDocument(args);
-  if (name === 'load_skill') return knowledgePort.loadSkill(args);
   throw toolError('llm_knowledge_tool_unknown');
 }
 
@@ -301,8 +281,78 @@ function hasKnowledgeTools(port) {
     typeof port?.listMounts === 'function'
     && typeof port?.search === 'function'
     && typeof port?.loadDocument === 'function'
-    && typeof port?.loadSkill === 'function'
   );
+}
+
+function projectCustomerVisibleToolResult(name, value = {}) {
+  if (name === 'list_knowledge_mounts') {
+    const mounts = (Array.isArray(value.mounts) ? value.mounts : [])
+      .filter(isCustomerVisibleKnowledge)
+      .map((mount) => ({
+        id: sanitizePageContextText(mount.id, 160),
+        name: sanitizePageContextText(mount.name, 160),
+        visibility: 'public',
+        version: sanitizePageContextText(mount.version, 80),
+        document_count: boundedCount(mount.document_count)
+      }));
+    return {
+      schema_version: sanitizePageContextText(value.schema_version, 80),
+      mounts,
+      document_count: mounts.reduce((total, mount) => total + mount.document_count, 0)
+    };
+  }
+  if (name === 'search_knowledge') {
+    const results = (Array.isArray(value.results) ? value.results : [])
+      .filter(isCustomerVisibleKnowledge)
+      .map(safeCustomerVisibleDocument);
+    return {
+      schema_version: sanitizePageContextText(value.schema_version, 80),
+      query: sanitizePageContextText(value.query, 2_000),
+      results,
+      result_count: results.length
+    };
+  }
+  if (name === 'load_knowledge_document') {
+    const document = isCustomerVisibleKnowledge(value.document)
+      ? safeCustomerVisibleDocument(value.document)
+      : null;
+    const adjacentDocuments = (Array.isArray(value.adjacent_documents) ? value.adjacent_documents : [])
+      .filter(isCustomerVisibleKnowledge)
+      .map(safeCustomerVisibleDocument);
+    return {
+      schema_version: sanitizePageContextText(value.schema_version, 80),
+      status: document ? 'loaded' : 'not_found',
+      document,
+      adjacent_documents: adjacentDocuments,
+      document_count: document ? 1 + adjacentDocuments.length : 0
+    };
+  }
+  throw toolError('llm_knowledge_tool_unknown');
+}
+
+function safeCustomerVisibleDocument(document = {}) {
+  const url = normalizePublicDocumentationUrl(document.url) || null;
+  return {
+    id: sanitizePageContextText(document.id || document.canonical_id, 300),
+    document_id: sanitizePageContextText(document.document_id || document.id, 300),
+    canonical_id: sanitizePageContextText(document.canonical_id || document.id, 300),
+    mount_id: sanitizePageContextText(document.mount_id, 160),
+    title: sanitizePageContextText(document.title, 300),
+    heading_path: (Array.isArray(document.heading_path) ? document.heading_path : [])
+      .map((item) => sanitizePageContextText(item, 300)),
+    content: sanitizeKnowledgeText(document.content, Number.MAX_SAFE_INTEGER),
+    content_excerpt: sanitizeKnowledgeText(document.content_excerpt, Number.MAX_SAFE_INTEGER),
+    summary: sanitizeKnowledgeText(document.summary, Number.MAX_SAFE_INTEGER),
+    visibility: 'public',
+    customer_visible: true,
+    citation_allowed: Boolean(url && document.citation_allowed !== false),
+    url
+  };
+}
+
+function boundedCount(value) {
+  const count = Number(value);
+  return Number.isInteger(count) ? Math.max(0, Math.min(count, 100_000)) : 0;
 }
 
 function recoverableToolErrorResult({
@@ -335,7 +385,6 @@ function recoverableToolErrorResult({
 
 function recoveryToolFor(name) {
   if (name === 'load_knowledge_document') return 'search_knowledge';
-  if (name === 'load_skill') return 'load_skill';
   if (name === 'list_knowledge_mounts') return 'list_knowledge_mounts';
   return 'search_knowledge';
 }
@@ -348,6 +397,7 @@ function rememberPublicKnowledgeEvidence(target, result = {}) {
   ].filter(Boolean);
 
   for (const candidate of candidates) {
+    if (!isCustomerVisibleKnowledge(candidate)) continue;
     const url = normalizePublicDocumentationUrl(candidate.url);
     const id = String(candidate.id || candidate.canonical_id || '').trim();
     if (!id || !url || candidate.citation_allowed === false) continue;

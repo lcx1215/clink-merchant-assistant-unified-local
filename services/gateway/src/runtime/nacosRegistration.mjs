@@ -368,7 +368,10 @@ function validateConfig(config) {
   if (Boolean(config.username) !== Boolean(config.password)) {
     throw discoveryError('nacos_username_password_pair_required', 'config_missing');
   }
-  normalizeServerAddress(config.serverAddr, config.ssl);
+  const address = normalizeServerAddress(config.serverAddr, config.ssl);
+  if (config.username && !address.ssl) {
+    throw discoveryError('nacos_credentials_tls_required', 'config_invalid');
+  }
 }
 
 function normalizeServerAddress(value, fallbackSsl = false) {
@@ -444,6 +447,8 @@ class DirectNacosHttpClient {
     this.ssl = options.ssl === true;
     this.username = options.username || '';
     this.password = options.password || '';
+    this.authToken = '';
+    this.authTokenExpiresAt = 0;
     this.requestTimeoutMs = positiveInteger(options.requestTimeoutMs, 3_000);
     this.closed = false;
     this.heartbeatTimer = null;
@@ -464,9 +469,7 @@ class DirectNacosHttpClient {
       namespace: this.namespace,
       serviceName: nacosServiceName,
       groupName,
-      instance: instanceValue,
-      username: this.username,
-      password: this.password
+      instance: instanceValue
     }));
     this.scheduleHeartbeat(DEFAULT_BEAT_INTERVAL_MS);
   }
@@ -478,9 +481,7 @@ class DirectNacosHttpClient {
       namespace: this.namespace,
       serviceName: nacosServiceName,
       groupName,
-      instance: instanceValue,
-      username: this.username,
-      password: this.password
+      instance: instanceValue
     }));
     this.registration = null;
   }
@@ -515,9 +516,7 @@ class DirectNacosHttpClient {
       namespace: this.namespace,
       serviceName: nacosServiceName,
       groupName,
-      instance: instanceValue,
-      username: this.username,
-      password: this.password
+      instance: instanceValue
     }));
     let nextDelayMs = DEFAULT_BEAT_INTERVAL_MS;
     try {
@@ -537,12 +536,17 @@ class DirectNacosHttpClient {
     let lastError;
     for (const endpoint of endpoints) {
       try {
+        const headers = {};
+        if (this.username && this.password) {
+          headers.Authorization = `Bearer ${await this.accessToken(endpoint)}`;
+        }
         return await requestNacosEndpoint({
           endpoint,
           ssl: this.ssl,
           api,
           method,
           params,
+          headers,
           timeoutMs: this.requestTimeoutMs
         });
       } catch (error) {
@@ -555,10 +559,40 @@ class DirectNacosHttpClient {
     }
     throw discoveryError('nacos_http_request_failed', 'unknown');
   }
+
+  async accessToken(endpoint) {
+    if (this.authToken && Date.now() < this.authTokenExpiresAt) return this.authToken;
+    const body = new URLSearchParams({
+      username: this.username,
+      password: this.password
+    }).toString();
+    const raw = await requestNacosEndpoint({
+      endpoint,
+      ssl: this.ssl,
+      api: '/nacos/v1/auth/login',
+      method: 'POST',
+      params: {},
+      body,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      timeoutMs: this.requestTimeoutMs
+    });
+    let response;
+    try {
+      response = JSON.parse(raw);
+    } catch {
+      throw discoveryError('nacos_auth_token_unavailable', 'auth_rejected');
+    }
+    const token = String(response.accessToken || response.access_token || '');
+    if (!token) throw discoveryError('nacos_auth_token_unavailable', 'auth_rejected');
+    const tokenTtlSeconds = positiveInteger(response.tokenTtl || response.token_ttl, 18_000);
+    this.authToken = token;
+    this.authTokenExpiresAt = Date.now() + Math.max(1_000, tokenTtlSeconds * 1_000 - 60_000);
+    return token;
+  }
 }
 
-function instanceParams({ namespace, serviceName, groupName, instance: instanceValue, username, password }) {
-  return withCredentials({
+function instanceParams({ namespace, serviceName, groupName, instance: instanceValue }) {
+  return {
     namespaceId: namespace,
     serviceName,
     groupName,
@@ -570,11 +604,11 @@ function instanceParams({ namespace, serviceName, groupName, instance: instanceV
     healthy: instanceValue.healthy ? 'true' : 'false',
     ephemeral: instanceValue.ephemeral ? 'true' : 'false',
     metadata: JSON.stringify(instanceValue.metadata || {})
-  }, username, password);
+  };
 }
 
-function deregisterParams({ namespace, serviceName, groupName, instance: instanceValue, username, password }) {
-  return withCredentials({
+function deregisterParams({ namespace, serviceName, groupName, instance: instanceValue }) {
+  return {
     namespaceId: namespace,
     serviceName,
     groupName,
@@ -582,10 +616,10 @@ function deregisterParams({ namespace, serviceName, groupName, instance: instanc
     ip: instanceValue.ip,
     port: String(instanceValue.port),
     ephemeral: instanceValue.ephemeral !== false ? 'true' : 'false'
-  }, username, password);
+  };
 }
 
-function heartbeatParams({ namespace, serviceName, groupName, instance: instanceValue, username, password }) {
+function heartbeatParams({ namespace, serviceName, groupName, instance: instanceValue }) {
   const beat = {
     serviceName,
     ip: instanceValue.ip,
@@ -595,14 +629,14 @@ function heartbeatParams({ namespace, serviceName, groupName, instance: instance
     metadata: instanceValue.metadata || {},
     scheduled: true
   };
-  return withCredentials({
+  return {
     namespaceId: namespace,
     serviceName,
     groupName,
     ip: instanceValue.ip,
     port: String(instanceValue.port),
     beat: JSON.stringify(beat)
-  }, username, password);
+  };
 }
 
 function groupedServiceName(serviceName, groupName) {
@@ -611,18 +645,16 @@ function groupedServiceName(serviceName, groupName) {
     : `${groupName}@@${serviceName}`;
 }
 
-function withCredentials(params, username, password) {
-  if (username && password) {
-    return {
-      ...params,
-      username,
-      password
-    };
-  }
-  return params;
-}
-
-async function requestNacosEndpoint({ endpoint, ssl, api, method, params, timeoutMs }) {
+async function requestNacosEndpoint({
+  endpoint,
+  ssl,
+  api,
+  method,
+  params,
+  body,
+  headers = {},
+  timeoutMs
+}) {
   const origin = `${ssl ? 'https' : 'http'}://${formatHostname(endpoint.host)}:${endpoint.port}`;
   const url = new URL(`${origin}${api}`);
   for (const [key, value] of Object.entries(params)) {
@@ -638,13 +670,16 @@ async function requestNacosEndpoint({ endpoint, ssl, api, method, params, timeou
       headers: {
         'Accept-Encoding': 'gzip,deflate,sdch',
         'Client-Version': 'Nacos-Node-Http-Client:1.0.0',
-        'Request-Module': 'Naming'
+        'Request-Module': 'Naming',
+        ...headers
       },
+      ...(body === undefined ? {} : { body }),
+      redirect: 'error',
       signal: controller.signal
     });
-    const body = await response.text();
+    const responseBody = await response.text();
     if (response.status === 200 || response.status === 304) {
-      return body;
+      return responseBody;
     }
     throw nacosHttpError({
       api,

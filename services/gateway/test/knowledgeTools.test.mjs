@@ -48,18 +48,14 @@ test('knowledge tools reject unconfigured mount IDs', async () => {
   }), { code: 'knowledge_mount_invalid' });
 });
 
-test('provider tool schemas contain generic configured workflow IDs, not a fixed vendor registry', () => {
-  const toolsWithoutWorkflows = openAIKnowledgeTools({ skillsEnabled: false });
-  assert.deepEqual(toolsWithoutWorkflows.map((tool) => tool.name), [
+test('provider tool schemas expose customer/public knowledge only, never private workflows', () => {
+  const tools = openAIKnowledgeTools();
+  assert.deepEqual(tools.map((tool) => tool.name), [
     'list_knowledge_mounts',
     'search_knowledge',
     'load_knowledge_document'
   ]);
-
-  const loadWorkflow = openAIKnowledgeTools({ skillsEnabled: true })
-    .find((tool) => tool.name === 'load_skill');
-  assert.equal(loadWorkflow.parameters.properties.id.type, 'string');
-  assert.equal('enum' in loadWorkflow.parameters.properties.id, false);
+  assert.equal(tools.some((tool) => tool.name === 'load_skill'), false);
 });
 
 test('knowledge search can be forced when retrieved evidence is not grounded', () => {
@@ -80,4 +76,58 @@ test('knowledge tool session records and caches a read-only search', async () =>
   assert.deepEqual(second, first);
   assert.equal(session.usage.calls, 2);
   assert.deepEqual(session.trace.receipts.map((item) => item.cached), [false, true]);
+});
+
+test('model knowledge tools redact private documents and reject internal workflow loading', async () => {
+  const publicDocument = {
+    id: 'public-article',
+    title: 'Public article',
+    content: 'PUBLIC_SUPPORT_FACT',
+    visibility: 'public',
+    url: 'https://docs.example.test/public'
+  };
+  const privateDocument = {
+    id: 'private-runbook',
+    title: 'PRIVATE_RUNBOOK_TITLE',
+    content: 'PRIVATE_WORKFLOW_SENTINEL',
+    visibility: 'internal',
+    source: 'support_workflows'
+  };
+  const knowledgePort = {
+    async listMounts() {
+      return {
+        schema_version: 'assistant.knowledge_mounts.v1',
+        mounts: [
+          { id: 'public-mount', name: 'Public docs', visibility: 'public', document_count: 1 },
+          { id: 'private-mount', name: 'PRIVATE_MOUNT_SENTINEL', visibility: 'internal', document_count: 9 }
+        ],
+        document_count: 10
+      };
+    },
+    async search() {
+      return { results: [publicDocument, privateDocument] };
+    },
+    async loadDocument({ id }) {
+      return { document: id === privateDocument.id ? privateDocument : publicDocument };
+    },
+    async loadSkill() {
+      assert.fail('private workflow loadSkill must remain server-side');
+    }
+  };
+  const session = createKnowledgeToolSession({ knowledgePort });
+  const mounts = JSON.parse(await session.execute('list_knowledge_mounts', {}));
+  const search = JSON.parse(await session.execute('search_knowledge', { query: 'article' }));
+  const privateLoad = JSON.parse(await session.execute('load_knowledge_document', {
+    id: privateDocument.id
+  }));
+
+  assert.deepEqual(mounts.mounts.map((mount) => mount.id), ['public-mount']);
+  assert.equal(mounts.document_count, 1);
+  assert.deepEqual(search.results.map((doc) => doc.id), ['public-article']);
+  assert.match(JSON.stringify(search), /PUBLIC_SUPPORT_FACT/);
+  assert.doesNotMatch(JSON.stringify({ mounts, search, privateLoad }), /PRIVATE_/);
+  assert.equal(privateLoad.status, 'not_found');
+  await assert.rejects(session.execute('load_skill', { id: 'private-runbook' }), {
+    code: 'llm_knowledge_tool_unknown'
+  });
 });

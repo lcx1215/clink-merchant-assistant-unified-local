@@ -126,6 +126,7 @@ export function loadConfig(env = process.env) {
     systemKnowledge: {
       enabled: systemKnowledgeEnabled,
       path: systemKnowledgePath,
+      visibility: String(env.ASSISTANT_SYSTEM_KNOWLEDGE_VISIBILITY || '').trim().toLowerCase(),
       sourceUrl: env.ASSISTANT_SYSTEM_KNOWLEDGE_SOURCE_URL || '',
       maxBytes: Math.max(
         0,

@@ -309,7 +309,7 @@ async function callAnthropicCompatible({
       onToolCall: onKnowledgeToolCall
     });
     const tools = toolSession.enabled
-      ? anthropicKnowledgeTools({ skillsEnabled: config.skills?.enabled !== false })
+      ? anthropicKnowledgeTools()
       : [];
     const messages = [{
       role: 'user',

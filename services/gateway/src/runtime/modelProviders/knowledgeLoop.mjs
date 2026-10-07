@@ -75,7 +75,7 @@ export function knowledgeRecoveryInstruction(decision = {}) {
     `Reason: ${String(decision.reason || 'knowledge_answer_incomplete')}.`,
     `Continue with the forced read-only ${String(decision.tool || 'search_knowledge')} tool now.`,
     'Do not repeat generic uncertainty while tool budget remains.',
-    'Use search results to load the exact document, load the relevant advisory Skill when workflow reasoning is still incomplete, and only then return the final structured answer with directly supporting public citation ids.'
+    'Use search results to load the exact customer/public document, then return the final structured answer with directly supporting public citation ids.'
   ].join('\n');
 }
 
@@ -141,7 +141,6 @@ function nextRecoveryTool(toolTrace = {}) {
   ) {
     return 'load_knowledge_document';
   }
-  if (!names.has('load_skill')) return 'load_skill';
   return 'search_knowledge';
 }
 

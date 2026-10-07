@@ -87,6 +87,7 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
         },
         system_knowledge_context: {
           status: 'loaded',
+          visibility: 'public',
           source_url: 'https://docs.example.com/llms-full.txt',
           source_file: 'product-documentation.llms-full.txt',
           bytes: 120,
@@ -105,8 +106,7 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
 
     assert.match(body.instructions, /BEGIN REFERENCE DATA/);
     assert.match(body.instructions, /Official checkout documentation/);
-    assert.match(body.instructions, /Advisory Skill registry/);
-    assert.match(body.instructions, /load_skill/);
+    assert.doesNotMatch(body.instructions, /load_skill|support-workflows|support Integration Skills/);
     assert.match(body.instructions, /Explain safe parts of sensitive topics/);
     assert.match(body.instructions, /Do not put source\/citation text inside the reply body/);
     assert.match(body.instructions, /Do not write bare URLs/);
@@ -115,7 +115,7 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
     assert.match(body.instructions, /Do not replace an available answer with generic uncertainty/);
     assert.match(body.instructions, /final answer primary topic/);
     assert.match(body.instructions, /exact primary source or topic page/);
-    assert.match(body.instructions, /broader, adjacent, or merely public page/);
+    assert.match(body.instructions, /broader or adjacent page/);
     assert.match(body.instructions, /leave citation_ids empty/i);
     assert.doesNotMatch(body.instructions, /knowledge:\/\/|source_repo|source_commit/i);
     const input = JSON.parse(body.input[0].content[0].text);
@@ -124,6 +124,7 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
     assert.equal(Object.hasOwn(input, 'full_knowledge_context'), false);
     assert.equal(Object.hasOwn(input, 'skills'), false);
     assert.doesNotMatch(JSON.stringify(input), /must not be duplicated/);
+    assert.doesNotMatch(JSON.stringify({ instructions: body.instructions, input }), /support-workflows|support Integration Skills|load_skill/);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -668,7 +669,7 @@ test('OpenAI adapter completes a read-only knowledge tool round inside one provi
     assert.equal(modelCalls, 2);
     assert.equal(toolCalls, 1);
     assert.equal(bodies[0].stream, true);
-    assert.equal(bodies[0].tools.length, 4);
+    assert.equal(bodies[0].tools.length, 3);
     assert.equal(
       bodies[0].tools.find((tool) => tool.name === 'search_knowledge')
         .parameters.properties.limit.maximum,
@@ -1218,7 +1219,7 @@ test('OpenAI adapter falls back to a cached Agent-side read-only loop when nativ
     assert.equal(secondModelCalls, 1);
     assert.equal(searchCalls, 2);
     assert.equal(bodies.length, 5);
-    assert.equal(bodies.slice(0, 3).every((body) => body.tools?.length === 4), true);
+    assert.equal(bodies.slice(0, 3).every((body) => body.tools?.length === 3), true);
     assert.equal(bodies.slice(3).every((body) => !Object.hasOwn(body, 'tools')), true);
     assert.match(
       bodies[3].input[1].content[0].text,

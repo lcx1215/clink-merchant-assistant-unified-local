@@ -32,6 +32,7 @@ export function createDefaultRuntime(config, options = {}) {
   const systemKnowledge = createSystemKnowledgeRuntime({
     enabled: config.systemKnowledge?.enabled,
     filePath: config.systemKnowledge?.path,
+    visibility: config.systemKnowledge?.visibility,
     maxBytes: config.systemKnowledge?.maxBytes,
     sourceUrl: config.systemKnowledge?.sourceUrl
   });

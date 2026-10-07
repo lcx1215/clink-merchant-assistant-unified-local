@@ -60,14 +60,21 @@ test('fails closed for missing, empty, malformed, and oversized sources', async 
   });
 });
 
-test('supports disabled mode and gives the model reference data exactly once', async () => {
+test('system knowledge reaches the model only after explicit customer/public classification', async () => {
   assert.deepEqual(await loadSystemKnowledge({ enabled: false }), emptySystemKnowledge('disabled'));
 
   await withTempDirectory(async directory => {
     const filePath = path.join(directory, 'reference.md');
     const text = '# Help\nSource: https://docs.example.com/help\n\nConfigured answers must be evidence-based.\n';
     await fs.writeFile(filePath, text);
-    const knowledge = await loadSystemKnowledge({ filePath });
+    const unclassified = await loadSystemKnowledge({ filePath });
+    const privateInstructions = buildProviderInstructions({
+      assistant: { product: 'Customer Support' },
+      modelGateway: { structuredOutput: false }
+    }, { skills: [] }, unclassified);
+    assert.doesNotMatch(privateInstructions, /Configured answers must be evidence-based/u);
+
+    const knowledge = await loadSystemKnowledge({ filePath, visibility: 'customer' });
     const instructions = buildProviderInstructions({
       assistant: { product: 'Customer Support' },
       modelGateway: { structuredOutput: false }

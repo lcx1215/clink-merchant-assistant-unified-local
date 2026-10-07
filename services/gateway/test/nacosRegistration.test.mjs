@@ -78,6 +78,11 @@ test('Nacos registration rejects invalid ports and server address forms', () => 
     [registrationConfig({ serverAddr: 'host/path' }), 'nacos_server_addr_invalid'],
     [registrationConfig({ serverAddr: 'http://[invalid' }), 'nacos_server_addr_invalid'],
     [registrationConfig({ serverAddr: 'http://user:password@host:8848' }), 'nacos_server_addr_invalid'],
+    [registrationConfig({
+      serverAddr: 'http://host:8848',
+      username: 'username',
+      password: 'password'
+    }), 'nacos_credentials_tls_required'],
     [registrationConfig({ serverAddr: 'http://host:8848/private' }), 'nacos_server_addr_path_invalid'],
     [registrationConfig({ serverAddr: 'http://host-a:8848,https://host-b:8848' }), 'nacos_server_addr_protocol_mismatch']
   ];
@@ -122,10 +127,14 @@ test('Nacos HTTPS URLs keep an explicit port instead of falling back to 8848', a
 test('Nacos registrar logs sanitized effective config and preflight status', async () => {
   const infos = [];
   const warnings = [];
-  const registrar = createNacosRegistrar(registrationConfig(), {
+  const registrar = createNacosRegistrar(registrationConfig({
+    ssl: true,
+    username: 'injected-user',
+    password: 'injected-password'
+  }), {
     preflight: async ({ serverList, ssl, timeoutMs }) => {
       assert.equal(serverList, 'test-nacos.internal:8848');
-      assert.equal(ssl, false);
+      assert.equal(ssl, true);
       assert.equal(timeoutMs, 100);
       return {
         host: 'test-nacos.internal',
@@ -157,7 +166,7 @@ test('Nacos registrar logs sanitized effective config and preflight status', asy
   const configLog = infos.find((item) => item.event === 'nacos_effective_config');
   assert.deepEqual(configLog.detail, {
     serverAddr: 'test-nacos.internal:8848',
-    ssl: false,
+    ssl: true,
     namespace: 'test',
     group: 'DEFAULT_GROUP',
     serviceName: 'customer-support-agent-gateway',
@@ -176,7 +185,7 @@ test('Nacos registrar logs sanitized effective config and preflight status', asy
       serverAddr: 'test-nacos.internal:8848',
       host: 'test-nacos.internal',
       port: 8848,
-      ssl: false,
+      ssl: true,
       status: 'connected',
       code: undefined,
       reason: 'connected'
@@ -188,7 +197,11 @@ test('Nacos registrar logs sanitized effective config and preflight status', asy
 test('Nacos preflight failure is logged before creating the HTTP client', async () => {
   const warnings = [];
   let clientCreated = false;
-  const registrar = createNacosRegistrar(registrationConfig(), {
+  const registrar = createNacosRegistrar(registrationConfig({
+    ssl: true,
+    username: 'injected-user',
+    password: 'injected-password'
+  }), {
     preflight: async () => ({
       host: 'test-nacos.internal',
       port: 8848,
@@ -222,7 +235,7 @@ test('Nacos preflight failure is logged before creating the HTTP client', async 
     serverAddr: 'test-nacos.internal:8848',
     host: 'test-nacos.internal',
     port: 8848,
-    ssl: false,
+    ssl: true,
     status: 'tcp_refused',
     code: 'ECONNREFUSED',
     reason: 'tcp_refused'
@@ -238,7 +251,11 @@ test('Nacos preflight failure is logged before creating the HTTP client', async 
 
 test('Nacos registrar closes a client that fails initial readiness', async () => {
   let closeCalls = 0;
-  const registrar = createNacosRegistrar(registrationConfig(), {
+  const registrar = createNacosRegistrar(registrationConfig({
+    ssl: true,
+    username: 'injected-user',
+    password: 'injected-password'
+  }), {
     clientFactory: () => ({
       async ready() {
         const error = new Error('connect ECONNREFUSED test-nacos.internal');
@@ -385,7 +402,11 @@ test('ephemeral Nacos registration waits for runtime readiness, retries, and use
   let runtimeChecks = 0;
   let registerAttempts = 0;
   let clientOptions;
-  const registrar = createNacosRegistrar(registrationConfig(), {
+  const registrar = createNacosRegistrar(registrationConfig({
+    ssl: true,
+    username: 'injected-user',
+    password: 'injected-password'
+  }), {
     clientFactory: (value) => {
       clientOptions = value;
       return {
@@ -691,6 +712,62 @@ test('direct Nacos HTTP client registers and removes an ephemeral instance', asy
   }
 });
 
+test('credentialed Nacos client sends login secrets in a TLS request body and uses a bearer token', async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (input, options = {}) => {
+    const url = new URL(String(input));
+    requests.push({ url, options });
+    const body = url.pathname === '/nacos/v1/auth/login'
+      ? JSON.stringify({ accessToken: 'synthetic-access-token', tokenTtl: 3_600 })
+      : 'ok';
+    return { status: 200, text: async () => body };
+  };
+  const registrar = createNacosRegistrar(registrationConfig({
+    serverAddr: 'https://nacos.example.test:8848',
+    ssl: true,
+    username: 'login-user',
+    password: 'login-password'
+  }), {
+    preflight: async () => ({
+      host: 'nacos.example.test',
+      port: 8848,
+      status: 'connected',
+      reason: 'connected'
+    }),
+    logger: quietLogger()
+  });
+
+  try {
+    await registrar.start();
+    await registrar.stop();
+
+    const login = requests.find(({ url }) => url.pathname === '/nacos/v1/auth/login');
+    assert.ok(login);
+    assert.equal(login.url.protocol, 'https:');
+    assert.equal(login.options.method, 'POST');
+    assert.equal(login.options.redirect, 'error');
+    assert.equal(login.options.headers['Content-Type'], 'application/x-www-form-urlencoded');
+    assert.deepEqual(new URLSearchParams(login.options.body), new URLSearchParams({
+      username: 'login-user',
+      password: 'login-password'
+    }));
+    assert.equal(login.url.search, '');
+
+    const namingRequests = requests.filter(({ url }) => url.pathname === '/nacos/v1/ns/instance');
+    assert.deepEqual(namingRequests.map(({ options }) => options.method), ['POST', 'DELETE']);
+    for (const { url, options } of namingRequests) {
+      assert.equal(url.protocol, 'https:');
+      assert.equal(url.searchParams.has('username'), false);
+      assert.equal(url.searchParams.has('password'), false);
+      assert.equal(options.headers.Authorization, 'Bearer synthetic-access-token');
+    }
+  } finally {
+    await registrar.stop();
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('direct Nacos HTTP heartbeat loss lowers registrar readiness', async () => {
   const fakeNacos = await startFakeNacosServer();
   const registrar = createNacosRegistrar(registrationConfig({
@@ -726,8 +803,8 @@ function registrationConfig(overrides = {}) {
     serverAddr: 'test-nacos.internal:8848',
     ssl: false,
     namespace: 'test',
-    username: 'injected-user',
-    password: 'injected-password',
+    username: '',
+    password: '',
     group: 'DEFAULT_GROUP',
     cluster: 'DEFAULT',
     serviceName: 'customer-support-agent-gateway',

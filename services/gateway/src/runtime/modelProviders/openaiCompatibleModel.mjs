@@ -383,7 +383,7 @@ async function callOpenAICompatible({
       onToolCall: onKnowledgeToolCall
     });
     const tools = toolSession.enabled && useNativeKnowledgeTools
-      ? openAIKnowledgeTools({ skillsEnabled: config.skills?.enabled !== false })
+      ? openAIKnowledgeTools()
       : [];
     if (toolSession.enabled && !useNativeKnowledgeTools) {
       return callOpenAIReadOnlyCompatibility({
@@ -1381,17 +1381,6 @@ function compatibilityToolArguments({
       id: String(document.id || toolSession.trace.search_document_ids?.[0] || ''),
       ...(document.mount_id ? { mount_id: String(document.mount_id) } : {}),
       include_adjacent: true
-    };
-  }
-  if (name === 'load_skill') {
-    const searchedMounts = new Set(
-      (toolSession.trace.search_documents || [])
-        .map((item) => String(item?.mount_id || ''))
-    );
-    return {
-      id: searchedMounts.has('support-guidance')
-        ? 'support-guidance'
-        : 'support-workflows'
     };
   }
   return {};

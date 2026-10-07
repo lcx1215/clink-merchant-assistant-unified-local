@@ -224,6 +224,7 @@ test('anthropic adapter mounts llms-full in the system field', async () => {
         ...grounding(),
         system_knowledge_context: {
           status: 'loaded',
+          visibility: 'public',
           source_url: 'https://docs.example.com/llms-full.txt',
           source_file: 'product-documentation.llms-full.txt',
           bytes: 100,
@@ -327,8 +328,8 @@ test('anthropic adapter returns only the final answer after a read-only knowledg
       content: [{
         type: 'tool_use',
         id: 'toolu-1',
-        name: 'load_skill',
-        input: { id: 'support-workflows' }
+        name: 'load_knowledge_document',
+        input: { id: 'public-product-doc' }
       }]
     },
     {
@@ -363,7 +364,19 @@ test('anthropic adapter returns only the final answer after a read-only knowledg
       model: 'claude-test',
       apiKey: 'test-key'
     }, {
-      knowledgePort: knowledgePort()
+      knowledgePort: {
+        ...knowledgePort(),
+        async loadDocument() {
+          return {
+            document: {
+              id: 'public-product-doc',
+              title: 'Public product documentation',
+              content: 'Public customer documentation.',
+              visibility: 'customer'
+            }
+          };
+        }
+      }
     });
     const answer = await port.generateAnswer(query('anthropic-tool'), {
       onModelRequest() {
@@ -380,7 +393,7 @@ test('anthropic adapter returns only the final answer after a read-only knowledg
     assert.equal(answer.reply, 'Anthropic tool-grounded answer');
     assert.equal(modelCalls, 2);
     assert.equal(toolCalls, 1);
-    assert.equal(bodies[0].tools.length, 4);
+    assert.equal(bodies[0].tools.length, 3);
     assert.equal(bodies[1].messages.at(-1).content[0].type, 'tool_result');
     assert.deepEqual(deltas, ['Anthropic tool-grounded answer']);
   } finally {

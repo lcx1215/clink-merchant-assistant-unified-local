@@ -49,6 +49,7 @@ test('customer-visible knowledge filter excludes staff and private records', () 
   const selected = selectSupportKnowledge([
     { id: 'staff-note', source: 'staff_notes', content: 'Internal only.' },
     { id: 'private', visibility: 'private', content: 'Private content.' },
+    { id: 'conflicting-visibility', visibility: 'confidential', customer_visible: true, content: 'Confidential content.' },
     { id: 'unclassified', mount_id: 'internal-operations', content: 'Internal architecture.' },
     { id: 'public', visibility: 'customer', content: 'Public answer.' }
   ]);

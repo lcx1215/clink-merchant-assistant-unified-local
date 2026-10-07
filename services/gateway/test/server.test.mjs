@@ -297,6 +297,56 @@ test('assistant API allows prefixed conversation history list and detail routes'
   });
 });
 
+test('local demo rejects non-loopback Host and Origin before reading customer history', async () => {
+  let historyReads = 0;
+  const runtime = createRuntimeStub();
+  runtime.conversations.list = async () => {
+    historyReads += 1;
+    return {
+      schema_version: 'assistant.conversations.list.v1',
+      conversations: []
+    };
+  };
+  const server = createGatewayServer({
+    config: testConfig({ AGENT_LOCAL_DEMO_ENABLED: 'true' }),
+    runtime,
+    orchestrator: {
+      askAssistant: async () => assert.fail('history route reached query orchestration')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const port = new URL(baseUrl).port;
+    const hostileHost = await fetch(`${baseUrl}/v1/assistant/conversations`, {
+      headers: {
+        host: `rebind.attacker.test:${port}`,
+        origin: 'http://rebind.attacker.test'
+      }
+    });
+    const hostileOrigin = await fetch(`${baseUrl}/v1/assistant/conversations`, {
+      headers: {
+        host: new URL(baseUrl).host,
+        origin: 'http://attacker.test'
+      }
+    });
+    const loopbackOrigin = await fetch(`${baseUrl}/v1/assistant/conversations`, {
+      headers: {
+        host: new URL(baseUrl).host,
+        origin: 'http://localhost:5173'
+      }
+    });
+
+    assert.equal(hostileHost.status, 403);
+    assert.equal(hostileOrigin.status, 403);
+    assert.equal(loopbackOrigin.status, 200);
+    assert.deepEqual(await hostileHost.json(), {
+      ok: false,
+      error: { code: 'local_demo_origin_rejected' }
+    });
+    assert.equal(historyReads, 1);
+  });
+});
+
 test('assistant API conversation history rejects authentication failures before runtime reads', async () => {
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => assert.fail('unauthenticated list reached runtime');

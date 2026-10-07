@@ -14,6 +14,7 @@ export function isCustomerVisibleKnowledge(item = {}) {
   const mountId = String(item.mount_id || item.mountId || '').trim().toLowerCase();
   const evidenceRole = String(item.evidence_role || item.evidenceRole || '').trim().toLowerCase();
   const visibility = String(item.visibility || item.audience || '').trim().toLowerCase();
+  const explicitlyCustomerVisible = ['customer', 'public'].includes(visibility);
 
   if (
     evidenceRole && evidenceRole !== 'public_reference'
@@ -21,10 +22,10 @@ export function isCustomerVisibleKnowledge(item = {}) {
     || [source, sourceKind, mountId].some((value) => (
       /(?:^|[-_])(?:skill|workflow-internal|operator|staff|private|internal)(?:$|[-_])/u.test(value)
     ))
-    || /^(?:internal|operator|staff|private)(?:[-_]|$)/u.test(visibility)
+    || (visibility && !explicitlyCustomerVisible)
   ) return false;
 
   return item.customer_visible === true
     || item.customerVisible === true
-    || ['customer', 'public'].includes(visibility);
+    || explicitlyCustomerVisible;
 }

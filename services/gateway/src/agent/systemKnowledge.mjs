@@ -11,7 +11,8 @@ export function createSystemKnowledgeRuntime({
   enabled = true,
   filePath = '',
   maxBytes = 0,
-  sourceUrl = ''
+  sourceUrl = '',
+  visibility = ''
 } = {}) {
   let current = enabled
     ? emptySystemKnowledge('unavailable')
@@ -25,7 +26,8 @@ export function createSystemKnowledgeRuntime({
         enabled,
         filePath,
         maxBytes,
-        sourceUrl
+        sourceUrl,
+        visibility
       }).then((loaded) => {
         current = loaded;
         return loaded;
@@ -48,13 +50,17 @@ export async function loadSystemKnowledge({
   enabled = true,
   filePath = '',
   maxBytes = 0,
-  sourceUrl = ''
+  sourceUrl = '',
+  visibility = ''
 } = {}) {
   if (!enabled) return emptySystemKnowledge('disabled');
   if (!filePath) throw systemKnowledgeError('system_knowledge_path_missing');
 
   const resolvedPath = path.resolve(filePath);
-  const cacheKey = `${resolvedPath}|${maxBytes}|${sourceUrl}`;
+  const normalizedVisibility = ['customer', 'public'].includes(String(visibility).toLowerCase())
+    ? String(visibility).toLowerCase()
+    : '';
+  const cacheKey = `${resolvedPath}|${maxBytes}|${sourceUrl}|${normalizedVisibility}`;
   if (cache.has(cacheKey)) return cache.get(cacheKey);
 
   let raw;
@@ -90,6 +96,7 @@ export async function loadSystemKnowledge({
     schema_version: SYSTEM_KNOWLEDGE_SCHEMA,
     status: 'loaded',
     authority: 'reference_data_only',
+    visibility: normalizedVisibility,
     source_url: normalizedSourceUrl,
     source_file: path.basename(resolvedPath),
     bytes,
@@ -106,6 +113,7 @@ export function emptySystemKnowledge(reason = 'unavailable') {
     schema_version: SYSTEM_KNOWLEDGE_SCHEMA,
     status: reason === 'disabled' ? 'disabled' : 'unavailable',
     authority: 'reference_data_only',
+    visibility: '',
     source_url: '',
     source_file: '',
     bytes: 0,

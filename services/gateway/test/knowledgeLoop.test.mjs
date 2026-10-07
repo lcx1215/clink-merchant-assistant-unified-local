@@ -47,7 +47,7 @@ test('knowledge loop retries generic Chinese and English failures with search', 
   }
 });
 
-test('knowledge loop progresses from search to exact document, Skill, and refined search', () => {
+test('knowledge loop progresses from search to exact document and refined search', () => {
   const base = {
     config,
     query: query('怎么接入支付？'),
@@ -74,15 +74,14 @@ test('knowledge loop progresses from search to exact document, Skill, and refine
       ],
       search_document_ids: ['docs-checkout']
     }
-  }).tool, 'load_skill');
+  }).tool, 'search_knowledge');
 
   assert.equal(evaluateKnowledgeLoopCompletion({
     ...base,
     toolTrace: {
       receipts: [
         { name: 'search_knowledge' },
-        { name: 'load_knowledge_document' },
-        { name: 'load_skill' }
+        { name: 'load_knowledge_document' }
       ],
       search_document_ids: ['docs-checkout']
     }
