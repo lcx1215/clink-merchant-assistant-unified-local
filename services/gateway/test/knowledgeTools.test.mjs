@@ -194,6 +194,78 @@ test('customer model input excludes explicitly internal knowledge even when othe
   }
 });
 
+test('mixed-visibility chunks are filtered before customer knowledge reassembly', async (t) => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'customer-agent-mixed-chunks-'));
+  t.after(() => fs.rm(tempRoot, { recursive: true, force: true }));
+  const knowledgePath = path.join(tempRoot, 'knowledge.json');
+  const privateSentinel = 'INTERNAL_SECOND_CHUNK_MUST_NEVER_REACH_MODEL';
+  const publicFact = 'PUBLIC_FIRST_CHUNK_CUSTOMER_FACT';
+  await fs.writeFile(knowledgePath, JSON.stringify({
+    documents: [{
+      id: 'mixed-policy-public-part',
+      canonical_id: 'mixed-policy',
+      source: 'tenant-knowledge',
+      chunk_schema_version: 'knowledge.chunk.v2',
+      chunk_index: 1,
+      chunk_count: 2,
+      title: 'Customer policy',
+      visibility: 'public',
+      customer_visible: true,
+      evidence_role: 'public_reference',
+      content: `Warranty policy: ${publicFact}`
+    }, {
+      id: 'mixed-policy-internal-part',
+      canonical_id: 'mixed-policy',
+      source: 'tenant-knowledge',
+      chunk_schema_version: 'knowledge.chunk.v2',
+      chunk_index: 2,
+      chunk_count: 2,
+      title: 'Internal policy handling',
+      visibility: 'internal',
+      customer_visible: true,
+      evidence_role: 'internal_only',
+      content: `Warranty escalation workflow: ${privateSentinel}`
+    }]
+  }));
+
+  const query = {
+    message: 'What does the warranty policy say?',
+    response_language: 'en-US',
+    page_context: {},
+    conversation: {}
+  };
+  const knowledge = await retrieveKnowledge({
+    message: query.message,
+    paths: [knowledgePath],
+    skillsEnabled: false,
+    fullKnowledgeEnabled: true
+  });
+  const modelInput = buildProviderInput({
+    config,
+    query,
+    grounding: assembleAnswerGrounding(query, { knowledge })
+  });
+  const serialized = JSON.stringify(JSON.parse(modelInput));
+  const search = await searchMountedKnowledge({
+    query: 'warranty policy',
+    paths: [knowledgePath]
+  });
+  const loaded = await loadMountedKnowledgeDocument({
+    id: 'mixed-policy',
+    paths: [knowledgePath]
+  });
+
+  assert.match(serialized, new RegExp(publicFact, 'u'));
+  assert.doesNotMatch(serialized, new RegExp(privateSentinel, 'u'));
+  assert.match(loaded.document.content, new RegExp(publicFact, 'u'));
+  assert.doesNotMatch(loaded.document.content, new RegExp(privateSentinel, 'u'));
+  assert.doesNotMatch(JSON.stringify(search), new RegExp(privateSentinel, 'u'));
+  await assert.rejects(loadMountedKnowledgeDocument({
+    id: 'mixed-policy-internal-part',
+    paths: [knowledgePath]
+  }), { code: 'knowledge_document_not_found' });
+});
+
 test('mounted knowledge tools never project a declared internal role as customer content', async (t) => {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'customer-agent-knowledge-'));
   t.after(() => fs.rm(tempRoot, { recursive: true, force: true }));

@@ -133,6 +133,41 @@ test('assistant query normalization redacts sensitive safe metadata before provi
   assert.doesNotMatch(JSON.stringify(query), /server_secret_hidden|Bearer abc/);
 });
 
+test('assistant query normalization redacts session metadata and URL query values', () => {
+  const sessionMarker = 'synthetic-session-marker-90210';
+  const query = normalizeAssistantQuery({
+    page_context: {
+      url: `https://account.example.com/support?session_id=${sessionMarker}&keep=visible`,
+      safe_metadata: {
+        environment: 'sandbox',
+        session: sessionMarker,
+        session_id: sessionMarker,
+        session_token: sessionMarker,
+        sid: sessionMarker
+      }
+    },
+    message: 'Where can I find support?'
+  });
+  const providerInput = JSON.parse(buildProviderInput({
+    config,
+    query,
+    grounding: {
+      detection: { intent: 'assistant_help', confidence: 0.9 },
+      knowledge: [],
+      billing: {},
+      handoff: false
+    }
+  }));
+  const serialized = JSON.stringify({ query, providerInput });
+
+  assert.doesNotMatch(serialized, new RegExp(sessionMarker, 'u'));
+  assert.match(query.page_context.url, /session_id=\[redacted\]&keep=visible/u);
+  assert.equal(query.page_context.safe_metadata.environment, 'sandbox');
+  for (const key of ['session', 'session_id', 'session_token', 'sid']) {
+    assert.equal(query.page_context.safe_metadata[key], '[redacted]');
+  }
+});
+
 test('assistant query normalization redacts free-text password and token disclosures', () => {
   const query = normalizeAssistantQuery({
     message: 'My password is "Synthetic-Only-Secret-9081" and access token: demo-token-value.',

@@ -528,38 +528,37 @@ function buildFullKnowledgeContextFromDataSets(dataSets, {
   const cacheKey = dataSets.every((item) => !item.inline)
     ? dataSets.map((item) => item.sourcePath).join('|')
     : '';
-  let base = cacheKey ? fullContextCache.get(cacheKey) : null;
-  if (!base) {
-    const groups = new Map();
+  let normalizedDocuments = cacheKey ? fullContextCache.get(cacheKey) : null;
+  if (!normalizedDocuments) {
+    normalizedDocuments = [];
     for (const { sourcePath, data } of dataSets) {
       for (const raw of data.documents || []) {
-        const doc = normalizeKnowledgeDocument(raw, sourcePath);
-        const groupKey = [
-          String(doc.source || portableSource(sourcePath)),
-          String(doc.canonical_id || doc.id || doc.content_hash)
-        ].join('|');
-        const group = groups.get(groupKey) || [];
-        group.push(doc);
-        groups.set(groupKey, group);
+        normalizedDocuments.push(normalizeKnowledgeDocument(raw, sourcePath));
       }
     }
-    const documents = [...groups.values()].map(reassembleKnowledgeDocument);
-    base = {
-      schema_version: 'assistant.full_knowledge.v1',
-      mounts: knowledgeMountDescriptors(dataSets),
-      documents
-    };
-    if (cacheKey) fullContextCache.set(cacheKey, base);
+    if (cacheKey) fullContextCache.set(cacheKey, normalizedDocuments);
   }
 
-  const documents = base.documents.filter((doc) => (
-    canReadIdentityScopedRecord(identityScopeForDocument(doc), requesterScope)
-  ));
+  const groups = new Map();
+  for (const doc of normalizedDocuments) {
+    if (
+      !isCustomerVisibleKnowledge(doc)
+      || !canReadIdentityScopedRecord(identityScopeForDocument(doc), requesterScope)
+    ) continue;
+    const groupKey = [
+      String(doc.source || 'local_knowledge'),
+      String(doc.canonical_id || doc.id || doc.content_hash)
+    ].join('|');
+    const group = groups.get(groupKey) || [];
+    group.push(doc);
+    groups.set(groupKey, group);
+  }
+  const documents = [...groups.values()].map(reassembleKnowledgeDocument);
   const context = {
-    schema_version: base.schema_version,
+    schema_version: 'assistant.full_knowledge.v1',
     mode: 'full_reassembled_context',
     chunk_storage_retained: true,
-    mounts: base.mounts,
+    mounts: knowledgeMountDescriptors(dataSets),
     documents
   };
   const contextChars = JSON.stringify(context).length;
@@ -575,7 +574,10 @@ function reassembledKnowledgeGroups(dataSets, requesterScope) {
   for (const { sourcePath, data } of dataSets) {
     for (const raw of data.documents || []) {
       const doc = normalizeKnowledgeDocument(raw, sourcePath);
-      if (!canReadIdentityScopedRecord(identityScopeForDocument(doc), requesterScope)) continue;
+      if (
+        !isCustomerVisibleKnowledge(doc)
+        || !canReadIdentityScopedRecord(identityScopeForDocument(doc), requesterScope)
+      ) continue;
       const groupKey = [
         String(doc.source || portableSource(sourcePath)),
         String(doc.canonical_id || doc.id || doc.content_hash)
@@ -593,7 +595,10 @@ function resolveMountedDocumentCanonicalId(dataSets, requesterScope, requestedId
   for (const { sourcePath, data } of dataSets) {
     for (const raw of data.documents || []) {
       const doc = normalizeKnowledgeDocument(raw, sourcePath);
-      if (!canReadIdentityScopedRecord(identityScopeForDocument(doc), requesterScope)) {
+      if (
+        !isCustomerVisibleKnowledge(doc)
+        || !canReadIdentityScopedRecord(identityScopeForDocument(doc), requesterScope)
+      ) {
         continue;
       }
       readableDocuments.push(doc);

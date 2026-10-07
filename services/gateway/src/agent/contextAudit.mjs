@@ -17,9 +17,13 @@ const REQUIRED_CONTEXT_FIELDS = [
   'page_context.visible_text'
 ];
 
-const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key)/i;
+const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key|session|\bsid\b)/i;
 const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
 const SENSITIVE_TEXT_REPLACEMENTS = [
+  [
+    /([?&](?:session(?:[_-]?(?:id|token))?|sid)=)[^&#\s;]*/gi,
+    '$1[redacted]'
+  ],
   [
     /((?:(?:my|your|the|account|login)\s+)?(?:password|passcode|passphrase|access[\s_-]?token|api[\s_-]?key|secret[\s_-]?key|one[\s_-]?time[\s_-]?code|otp)\s+(?:is|was|equals?|[:=])\s*)(?!(?:sk|pk)_(?:live|test)_|server_secret_)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
     '$1[redacted]'

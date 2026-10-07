@@ -17,3 +17,15 @@ test('frontend context redaction removes complete Authorization and Basic creden
   assert.match(redacted, /proxy-authorization: \[redacted\]/u);
   assert.match(redacted, /Basic \[redacted\]/u);
 });
+
+test('frontend context redaction removes quoted whitespace passwords and embedded PEM keys', () => {
+  const input = [
+    'password = "synthetic horse battery phrase only"',
+    'const key = `-----BEGIN PRIVATE KEY-----\nsynthetic-private-material\n-----END PRIVATE KEY-----`'
+  ].join('\n');
+  const redacted = redactSecrets(input);
+
+  assert.doesNotMatch(redacted, /synthetic horse battery phrase only|synthetic-private-material/u);
+  assert.match(redacted, /password = "\[redacted\]"/u);
+  assert.match(redacted, /\[redacted private key\]/u);
+});
