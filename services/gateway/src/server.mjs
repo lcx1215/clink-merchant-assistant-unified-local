@@ -1840,7 +1840,7 @@ function isJsonRequest(req) {
     .split(';', 1)[0]
     .trim()
     .toLowerCase();
-  return contentType === 'application/json';
+  return /^application\/(?:[a-z0-9.+-]+\+)?json$/u.test(contentType);
 }
 
 function isLoopbackHostAuthority(value, expectedPort) {

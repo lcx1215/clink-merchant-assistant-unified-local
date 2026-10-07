@@ -299,6 +299,7 @@ test('assistant API allows prefixed conversation history list and detail routes'
 
 test('local demo rejects non-loopback Host and Origin before reading customer history', async () => {
   let historyReads = 0;
+  let queryCalls = 0;
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => {
     historyReads += 1;
@@ -311,7 +312,14 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
     config: testConfig({ AGENT_LOCAL_DEMO_ENABLED: 'true' }),
     runtime,
     orchestrator: {
-      askAssistant: async () => assert.fail('history route reached query orchestration')
+      async askAssistant() {
+        queryCalls += 1;
+        return {
+          reply: 'Local JSON request accepted.',
+          intent: 'general_support',
+          model_status: { status: 'ready' }
+        };
+      }
     }
   });
 
@@ -371,6 +379,10 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
       host: localHost,
       origin: 'http://localhost:5173'
     }, JSON.stringify({ message: 'must not reach the model' }), 'text/plain');
+    const vendorJsonPost = await requestWithHeaders('/v1/assistant/query', {
+      host: localHost,
+      origin: 'http://localhost:5173'
+    }, JSON.stringify({ message: 'support request' }), 'application/vnd.example+json; charset=utf-8');
 
     assert.equal(hostileHost.status, 403);
     assert.equal(hostileOrigin.status, 403);
@@ -384,11 +396,14 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
       ok: false,
       error: { code: 'application_json_required' }
     });
+    assert.equal(vendorJsonPost.status, 200);
+    assert.equal((await vendorJsonPost.json()).reply, 'Local JSON request accepted.');
     assert.deepEqual(await hostileHost.json(), {
       ok: false,
       error: { code: 'local_demo_origin_rejected' }
     });
     assert.equal(historyReads, 1);
+    assert.equal(queryCalls, 1);
   });
 });
 
