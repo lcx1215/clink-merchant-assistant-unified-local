@@ -26,7 +26,11 @@ fi
 echo "==> local credential environment file scan"
 credential_env_hits="$(find . \
   -path './.git' -prune -o -path './node_modules' -prune -o \
-  -type f \( -name '.agent.env' -o -name '.agent.env.*' -o -path '*/.run/agent.env' -o -path '*/.run/agent.env.*' \) \
+  -type f \( \
+    -name '.env' -o \( -name '.env.*' ! -name '.env.example' \) -o \
+    -name '.agent.env' -o -name '.agent.env.*' -o \
+    -path '*/.run/agent.env' -o -path '*/.run/agent.env.*' \
+  \) \
   -print)"
 if [[ -n "$credential_env_hits" ]]; then
   echo "Local credential environment files block upload:" >&2

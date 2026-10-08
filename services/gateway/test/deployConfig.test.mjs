@@ -235,8 +235,10 @@ test('upload verification preserves local runtime state and blocks credential en
   assert.match(launcher, /\.run\/agent\.env/);
   assert.doesNotMatch(verification, /rm\s+-rf[^\n]*\.(?:tmp|run)/);
   assert.match(verification, /-name '\.agent\.env' -o -name '\.agent\.env\.\*'/);
+  assert.match(verification, /-name '\.env\.\*' ! -name '\.env\.example'/);
   assert.match(verification, /Upload-blocking transient files found/);
   assert.match(verification, /scan-secrets\.sh/);
+  assert.match(secretScanner, /--hidden --no-ignore/);
   assert.doesNotMatch(secretScanner, /\|\|\s*true/u);
 });
 
@@ -270,6 +272,27 @@ test('upload secret scanner distinguishes no matches from scanner failure', () =
     });
     assert.equal(missingScanner.status, 2);
     assert.match(missingScanner.stderr, /ripgrep \(rg\) is required/u);
+  } finally {
+    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
+test('upload secret scanner checks ignored files without printing secret values', () => {
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-ignored-files-'));
+  const scanner = path.join(packageRoot, 'scripts/scan-secrets.sh');
+  const fakeSecret = ['ghp_', '12345678901234567890123456789012'].join('');
+  const ignoredDirectory = path.join(temporaryDirectory, 'dist');
+  fs.mkdirSync(ignoredDirectory);
+  fs.writeFileSync(path.join(temporaryDirectory, '.gitignore'), 'dist/\n');
+  fs.writeFileSync(path.join(ignoredDirectory, 'runtime-config.json'), `${fakeSecret}\n`);
+
+  try {
+    const scan = spawnSync('/bin/bash', [scanner, temporaryDirectory], { encoding: 'utf8' });
+    const output = `${scan.stdout}${scan.stderr}`;
+
+    assert.equal(scan.status, 1, output);
+    assert.match(output, /dist\/runtime-config\.json/u);
+    assert.doesNotMatch(output, new RegExp(fakeSecret, 'u'));
   } finally {
     fs.rmSync(temporaryDirectory, { recursive: true, force: true });
   }

@@ -118,9 +118,15 @@ function createLocalRunStorePort(state) {
           : null;
       },
       async execute(run, orchestrator) {
-        const current = structuredClone(state.runs.get(run?.id) || run);
+        const stored = state.runs.get(String(run?.id || ''));
+        if (!stored) throw localStoreError('local_run_not_found', 404);
+        if (stored.status !== 'queued') return structuredClone(stored);
+
+        const current = structuredClone(stored);
+        current.status = 'running';
+        current.updated_at = new Date().toISOString();
+        setBoundedMap(state, current.id, current);
         try {
-          current.status = 'running';
           const executionInput = {
             ...current.input,
             request_id: current.execution_context?.request_id || current.id,

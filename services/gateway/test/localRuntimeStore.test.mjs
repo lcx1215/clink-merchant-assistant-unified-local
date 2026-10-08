@@ -153,6 +153,45 @@ test('local run idempotency also isolates callers within the same identity scope
   assert.notEqual(secondCaller.run.id, firstCaller.run.id);
 });
 
+test('local run execution claims queued runs once and never replays completed work', async () => {
+  const runs = createLocalRuntimeStorePorts().runs;
+  const { run } = await runs.create({ message: 'execute once' });
+  let calls = 0;
+  let markStarted;
+  let finishExecution;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  const gate = new Promise(resolve => { finishExecution = resolve; });
+  const firstExecution = runs.execute(run, {
+    async askAssistant() {
+      calls += 1;
+      markStarted();
+      await gate;
+      return { reply: 'single execution result' };
+    }
+  });
+
+  await started;
+  const concurrentReplay = await runs.execute(run, {
+    async askAssistant() {
+      calls += 1;
+      return { reply: 'must not execute twice' };
+    }
+  });
+  assert.equal(concurrentReplay.status, 'running');
+  finishExecution();
+
+  const completed = await firstExecution;
+  const completedReplay = await runs.execute(run, {
+    async askAssistant() {
+      calls += 1;
+      return { reply: 'completed work must not rerun' };
+    }
+  });
+  assert.equal(completed.status, 'succeeded');
+  assert.equal(completedReplay.status, 'succeeded');
+  assert.equal(calls, 1);
+});
+
 test('local process maps evict oldest runs and interaction reservations at capacity', async () => {
   const { runs, interactions } = createLocalRuntimeStorePorts();
   const scope = {

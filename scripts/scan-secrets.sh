@@ -16,7 +16,7 @@ for pattern in \
   'AKIA[0-9A-Z]{16}' \
   '-----BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----'
 do
-  if hits="$(rg -I -n --with-filename --no-heading --hidden \
+  if hits="$(rg -I -n --with-filename --no-heading --hidden --no-ignore \
     --glob '!**/.git/**' \
     --glob '!**/node_modules/**' \
     --glob '!**/.tmp/**' \
