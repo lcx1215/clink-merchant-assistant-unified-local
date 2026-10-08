@@ -2142,6 +2142,13 @@ test('DynamoDB broad conversation list migrates legacy turns once then reads the
 test('DynamoDB conversation pagination advances past expired summary rows', async () => {
   const turns = [
     conversationTurn({
+      conversation_id: 'conversation_oldest_live',
+      id: 'turn_oldest_live',
+      received_at: '2026-08-03T08:00:00.000Z',
+      question: 'Oldest retained question',
+      answer: 'Oldest retained answer'
+    }),
+    conversationTurn({
       conversation_id: 'conversation_older_live',
       id: 'turn_older_live',
       received_at: '2026-08-03T09:00:00.000Z',
@@ -2169,6 +2176,16 @@ test('DynamoDB conversation pagination advances past expired summary rows', asyn
   const page = await conversations.list({ auth_context: scopedIdentity(), limit: 1 });
   assert.deepEqual(page.conversations.map(item => item.conversation_id), ['conversation_older_live']);
   assert.equal(page.pagination.returned, 1);
+  assert.equal(page.pagination.has_more, true);
+  assert.equal(typeof page.pagination.next_cursor, 'string');
+
+  const nextPage = await conversations.list({
+    auth_context: scopedIdentity(),
+    limit: 1,
+    cursor: page.pagination.next_cursor
+  });
+  assert.deepEqual(nextPage.conversations.map(item => item.conversation_id), ['conversation_oldest_live']);
+  assert.equal(nextPage.pagination.has_more, false);
 });
 
 test('DynamoDB broad conversation list rebuilds summaries from authorized turns after index collisions', async () => {
