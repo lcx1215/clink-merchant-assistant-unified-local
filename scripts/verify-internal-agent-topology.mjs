@@ -355,12 +355,12 @@ export async function runInternalTopologyVerification({
     assert.equal(conversationPageOne.response.status, 200);
     assert.equal(
       conversationPageOne.json.schema_version,
-      'assistant.conversations.list.v1'
+      'assistant.conversations.list.v2'
     );
     assert.equal(conversationPageOne.json.conversations.length, 1);
     assert.equal(
       conversationPageOne.json.pagination.total_available,
-      2,
+      null,
       JSON.stringify(conversationPageOne.json)
     );
     assert.equal(conversationPageOne.json.pagination.has_more, true);

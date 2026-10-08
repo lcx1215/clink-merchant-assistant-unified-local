@@ -5,7 +5,8 @@ import {
   PutItemCommand,
   QueryCommand,
   ScanCommand,
-  TransactWriteItemsCommand
+  TransactWriteItemsCommand,
+  UpdateItemCommand
 } from '@aws-sdk/client-dynamodb';
 import {
   sanitizeContextText,
@@ -33,6 +34,9 @@ import {
 
 const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key)/i;
 const INTERACTION_RESERVATION_LEASE_SECONDS = 300;
+const MAX_CONVERSATION_LIST_SCAN_TURNS = 10_000;
+const MAX_CONVERSATION_SUMMARY_SCAN_TURNS = 10_000;
+const MAX_CONVERSATION_REQUEST_READ_UNITS = 10_000;
 
 export function createDynamoDbRuntimeStorePorts(config = {}) {
   const state = createRuntimeState(config);
@@ -197,8 +201,9 @@ export function createDynamoDbConversationStorePort(stateOrConfig = {}) {
         const turn = normalizeConversationTurn(input);
         await putRuntimeItems({
           state,
-          items: [conversationItem(turn), conversationScopeIndexItem(turn)].filter(Boolean)
+          items: [...conversationItems(turn), conversationScopeIndexItem(turn)].filter(Boolean)
         });
+        await updateConversationListMarker({ state, turn });
         return {
           ok: true,
           source: 'dynamodb-conversation-store',
@@ -211,11 +216,21 @@ export function createDynamoDbConversationStorePort(stateOrConfig = {}) {
       },
       async get(input = {}) {
         await state.ensure();
-        return getDynamoDbConversation({ state, input });
+        return getDynamoDbConversation({
+          state,
+          input,
+          maxScannedTurns: MAX_CONVERSATION_SUMMARY_SCAN_TURNS,
+          readBudget: createDynamoReadBudget(MAX_CONVERSATION_REQUEST_READ_UNITS)
+        });
       },
       async insights(input = {}) {
         await state.ensure();
-        return summarizeDynamoDbConversations({ state, input });
+        return summarizeDynamoDbConversations({
+          state,
+          input,
+          maxScannedTurns: MAX_CONVERSATION_SUMMARY_SCAN_TURNS,
+          readBudget: createDynamoReadBudget(MAX_CONVERSATION_REQUEST_READ_UNITS)
+        });
       }
     }
   );
@@ -340,7 +355,7 @@ export function createDynamoDbInteractionStorePort(stateOrConfig = {}) {
             publicResponse: conversation.public_response,
             httpStatus: conversation.http_status
           }),
-          conversationItem(turn),
+          ...conversationItems(turn),
           conversationScopeIndexItem(turn),
           ...normalizedEvents.events.flatMap(event => [
             eventItem(event),
@@ -365,6 +380,7 @@ export function createDynamoDbInteractionStorePort(stateOrConfig = {}) {
           if (!isInteractionReplay(error)) throw error;
           throw dynamoStoreError('dynamodb_interaction_duplicate', 409);
         }
+        await updateConversationListMarker({ state, turn });
 
         return {
           ok: true,
@@ -678,49 +694,117 @@ async function listDynamoDbConversations({ state, input = {} }) {
   const canReadTurn = exactIdentityScope
     ? canReadExactRuntimeScopedRecord
     : canReadRuntimeScopedRecord;
-  const rows = await queryScopedConversationTurns({
-    state,
-    authContext,
-    exactIdentityScope
+  const scopeKeys = scopeIndexKeysForRequester(authContext, {
+    exact: exactIdentityScope
   });
-  const conversations = groupConversationTurns(
-    rows.filter(turn => canReadTurn(turn.identity_scope, authContext))
-  )
-    .filter(turns => {
-      if (intent && !turns.some(turn => turn.intent === intent)) return false;
+  const matching = [];
+  const readBudget = createDynamoReadBudget(MAX_CONVERSATION_REQUEST_READ_UNITS);
+  const seenConversationIds = new Set();
+  let beforeSortKey = cursor?.sort_key || null;
+  let scannedTurns = 0;
+  let exhausted = scopeKeys.length === 0;
+
+  while (!exhausted && matching.length <= limit) {
+    const pages = [];
+    for (let index = 0; index < scopeKeys.length; index += 1) {
+      const partitionsLeft = scopeKeys.length - index;
+      const perPartitionUnits = Math.floor(readBudget.remaining / partitionsLeft);
+      const queryLimit = Math.min(limit + 1, Math.max(1, perPartitionUnits - 1));
+      pages.push(await queryConversationTurnPage({
+        state,
+        scopeKey: scopeKeys[index],
+        beforeSortKey,
+        limit: queryLimit,
+        readBudget
+      }));
+    }
+    const candidates = pages.flatMap(page => page.items).sort((left, right) => (
+      right.sort_key.localeCompare(left.sort_key)
+    ));
+    if (candidates.length === 0) {
+      exhausted = true;
+      break;
+    }
+
+    for (const candidate of candidates) {
+      if (scannedTurns >= MAX_CONVERSATION_LIST_SCAN_TURNS) {
+        throw dynamoStoreError('conversation_history_query_too_large', 503);
+      }
+      scannedTurns += 1;
+      beforeSortKey = candidate.sort_key;
+      const conversationId = sanitizeRuntimeString(
+        candidate.turn.conversation_id || '',
+        180
+      );
+      if (!conversationId || seenConversationIds.has(conversationId)) continue;
+      if (!canReadTurn(candidate.turn.identity_scope, authContext)) continue;
+      seenConversationIds.add(conversationId);
+
+      const marker = await readConversationListMarker({
+        state,
+        scopeKey: candidate.scope_key,
+        conversationId,
+        readBudget
+      });
+      if (cursor && marker && marker >= cursor.sort_key) continue;
+
+      const detail = await getDynamoDbConversation({
+        state,
+        input: {
+          conversation_id: conversationId,
+          auth_context: authContext,
+          exact_identity_scope: exactIdentityScope
+        },
+        maxScannedTurns: MAX_CONVERSATION_SUMMARY_SCAN_TURNS,
+        readBudget
+      });
+      const turns = detail.turns || [];
+      if (!turns.length) continue;
+      const summary = conversationHistorySummary(turns);
+      const latestSortKey = `TURN#${summary.updated_at}#${summary.id}`;
+      if (cursor && latestSortKey >= cursor.sort_key) {
+        await updateConversationListMarkers({ state, turns, latestSortKey, readBudget });
+        continue;
+      }
+      await updateConversationListMarkers({ state, turns, latestSortKey, readBudget });
+      if (intent && !turns.some(turn => turn.intent === intent)) continue;
       if (
         fallback !== null
         && !turns.some(turn => Boolean(turn.fallback) === fallback)
       ) {
-        return false;
+        continue;
       }
-      if (!query) return true;
-      return turns.some(turn => [
+      if (query && !turns.some(turn => [
         turn.question,
         turn.answer,
         turn.intent,
         turn.page_context?.title,
         turn.page_context?.product_area,
         turn.page_context?.visible_section
-      ].filter(Boolean).join(' ').toLowerCase().includes(query));
-    })
-    .map(conversationHistorySummary)
-    .sort(compareConversationHistory);
-  const pageStart = conversationPageStart(conversations, cursor);
-  const page = conversations.slice(pageStart, pageStart + limit);
-  const hasMore = pageStart + page.length < conversations.length;
+      ].filter(Boolean).join(' ').toLowerCase().includes(query))) {
+        continue;
+      }
+      matching.push(summary);
+      if (matching.length > limit) break;
+    }
+    if (matching.length > limit) break;
+    exhausted = pages.every(page => !page.has_more);
+  }
+
+  const page = matching.slice(0, limit).sort(compareConversationHistory);
+  const hasMore = matching.length > limit;
   const nextCursor = hasMore && page.length > 0
     ? encodeConversationCursor(page.at(-1))
     : null;
 
   return {
-    schema_version: 'assistant.conversations.list.v1',
+    schema_version: 'assistant.conversations.list.v2',
     request_id: requestId,
     conversations: page,
     pagination: {
       limit,
       returned: page.length,
-      total_available: conversations.length,
+      total_available: null,
       has_more: hasMore,
       next_cursor: nextCursor
     },
@@ -733,7 +817,12 @@ async function listDynamoDbConversations({ state, input = {} }) {
   };
 }
 
-async function getDynamoDbConversation({ state, input = {} }) {
+async function getDynamoDbConversation({
+  state,
+  input = {},
+  maxScannedTurns = null,
+  readBudget = null
+}) {
   const requestId = sanitizeRuntimeString(input.request_id || input.requestId || crypto.randomUUID(), 120);
   const conversationId = sanitizeRuntimeString(input.conversation_id || input.conversationId || '', 180);
   const authContext = input.auth_context || input.authContext || {};
@@ -756,29 +845,73 @@ async function getDynamoDbConversation({ state, input = {} }) {
     };
   }
 
-  const items = [];
-  let ExclusiveStartKey;
-  do {
-    const result = await state.getClient().send(new QueryCommand({
-      TableName: state.config.runtimeTable,
-      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :turn)',
-      ExpressionAttributeValues: {
-        ':pk': s(`CONV#${conversationId}`),
-        ':turn': s('TURN#')
-      },
-      Limit: memoryLimit || 200,
-      ScanIndexForward: memoryLimit === null,
-      ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
-    }));
-    items.push(...(result.Items || []));
-    ExclusiveStartKey = result.LastEvaluatedKey;
-  } while (memoryLimit === null && ExclusiveStartKey);
+  const scopeKeys = scopeIndexKeysForRequester(authContext, {
+    exact: exactIdentityScope
+  });
+  const partitionKeys = [
+    ...scopeKeys.map(scopeKey => `CONV#${conversationId}#${scopeKey}`),
+    `CONV#${conversationId}`
+  ];
+  const scopedTurns = [];
+  let scannedTurns = 0;
+  for (const pk of new Set(partitionKeys)) {
+    let ExclusiveStartKey;
+    let matchingTurns = 0;
+    do {
+      const remainingBudget = maxScannedTurns === null
+        ? null
+        : maxScannedTurns - scannedTurns;
+      const readLimit = readBudget === null
+        ? 200
+        : Math.max(1, readBudget.remaining - 1);
+      let queryLimit = Math.min(memoryLimit || 200, readLimit);
+      if (remainingBudget !== null) {
+        queryLimit = Math.min(queryLimit, Math.max(1, remainingBudget + 1));
+      }
+      const command = new QueryCommand({
+        TableName: state.config.runtimeTable,
+        KeyConditionExpression: 'pk = :pk AND begins_with(sk, :turn)',
+        ExpressionAttributeValues: {
+          ':pk': s(pk),
+          ':turn': s('TURN#')
+        },
+        Limit: queryLimit,
+        ScanIndexForward: memoryLimit === null,
+        ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
+      });
+      const result = await sendBudgetedQuery({
+        state,
+        command,
+        readBudget,
+        limit: queryLimit
+      });
+      scannedTurns += (result.Items || []).length;
+      if (maxScannedTurns !== null && scannedTurns > maxScannedTurns) {
+        throw dynamoStoreError('conversation_history_query_too_large', 503);
+      }
+      const readable = (result.Items || [])
+        .map(item => parseJsonAttr(item.turn_json))
+        .filter(Boolean)
+        .filter(turn => canReadTurn(turn.identity_scope, authContext));
+      if (memoryLimit === null) {
+        scopedTurns.push(...readable);
+      } else {
+        const selected = readable.slice(0, Math.max(0, memoryLimit - matchingTurns));
+        scopedTurns.push(...selected);
+        matchingTurns += selected.length;
+      }
+      ExclusiveStartKey = result.LastEvaluatedKey;
+    } while (ExclusiveStartKey && (memoryLimit === null || matchingTurns < memoryLimit));
+  }
 
-  const scopedTurns = items
-    .map(item => parseJsonAttr(item.turn_json))
-    .filter(Boolean)
-    .filter(turn => canReadTurn(turn.identity_scope, authContext));
-  const turns = memoryLimit === null ? scopedTurns : scopedTurns.reverse();
+  const uniqueTurns = [...new Map(scopedTurns.map(turn => [turn.id, turn])).values()];
+  const orderedTurns = uniqueTurns.sort((left, right) => (
+    String(left.received_at || '').localeCompare(String(right.received_at || ''))
+      || String(left.id || '').localeCompare(String(right.id || ''))
+  ));
+  const turns = memoryLimit === null
+    ? orderedTurns
+    : orderedTurns.slice(-memoryLimit);
 
   return {
     schema_version: 'assistant.conversation.detail.v1',
@@ -789,11 +922,21 @@ async function getDynamoDbConversation({ state, input = {} }) {
   };
 }
 
-async function summarizeDynamoDbConversations({ state, input = {} }) {
+async function summarizeDynamoDbConversations({
+  state,
+  input = {},
+  maxScannedTurns = MAX_CONVERSATION_SUMMARY_SCAN_TURNS,
+  readBudget = null
+}) {
   const requestId = sanitizeRuntimeString(input.request_id || input.requestId || crypto.randomUUID(), 120);
   const limit = clampNumber(input.limit, 1, 500, 200);
   const authContext = input.auth_context || input.authContext || {};
-  const turns = (await queryScopedConversationTurns({ state, authContext }))
+  const turns = (await queryScopedConversationTurns({
+    state,
+    authContext,
+    maxTurns: maxScannedTurns,
+    readBudget
+  }))
     .filter(turn => canReadRuntimeScopedRecord(turn.identity_scope, authContext))
     .sort((a, b) => String(b.received_at || '').localeCompare(String(a.received_at || '')))
     .slice(0, limit);
@@ -828,15 +971,166 @@ async function summarizeDynamoDbConversations({ state, input = {} }) {
 async function queryScopedConversationTurns({
   state,
   authContext,
-  exactIdentityScope = false
+  exactIdentityScope = false,
+  maxTurns = null,
+  readBudget = null
 }) {
   return queryScopedRuntimeJson({
     state,
     indexPrefix: 'CONVS',
     authContext,
     exactIdentityScope,
-    jsonField: 'turn_json'
+    jsonField: 'turn_json',
+    maxResults: maxTurns,
+    readBudget
   });
+}
+
+async function queryConversationTurnPage({
+  state,
+  scopeKey,
+  beforeSortKey = null,
+  limit,
+  readBudget
+}) {
+  const command = new QueryCommand({
+    TableName: state.config.runtimeTable,
+    KeyConditionExpression: beforeSortKey
+      ? 'pk = :pk AND sk < :before'
+      : 'pk = :pk AND begins_with(sk, :turn)',
+    ExpressionAttributeValues: beforeSortKey
+      ? {
+          ':pk': s(`CONVS#${scopeKey}`),
+          ':before': s(beforeSortKey)
+        }
+      : {
+          ':pk': s(`CONVS#${scopeKey}`),
+          ':turn': s('TURN#')
+        },
+    Limit: limit,
+    ScanIndexForward: false
+  });
+  const result = await sendBudgetedQuery({ state, command, readBudget, limit });
+  return {
+    items: (result.Items || [])
+      .map(item => ({
+        turn: parseJsonAttr(item.turn_json),
+        sort_key: textAttr(item.sk),
+        scope_key: scopeKey
+      }))
+      .filter(item => item.turn && item.sort_key),
+    has_more: Boolean(result.LastEvaluatedKey)
+  };
+}
+
+function createDynamoReadBudget(maxUnits) {
+  let remaining = Math.max(0, Math.floor(Number(maxUnits) || 0));
+  return {
+    get remaining() {
+      return remaining;
+    },
+    reserve(units) {
+      const amount = Math.max(0, Math.floor(Number(units) || 0));
+      if (amount > remaining) {
+        throw dynamoStoreError('conversation_history_query_too_large', 503);
+      }
+      remaining -= amount;
+    },
+    refund(units) {
+      remaining += Math.max(0, Math.floor(Number(units) || 0));
+    }
+  };
+}
+
+async function sendBudgetedQuery({ state, command, readBudget, limit }) {
+  if (!readBudget) return state.getClient().send(command);
+  readBudget.reserve(limit + 1);
+  try {
+    const result = await state.getClient().send(command);
+    const itemCount = (result.Items || []).length;
+    if (itemCount > limit) {
+      throw dynamoStoreError('conversation_history_query_too_large', 503);
+    }
+    readBudget.refund(limit - itemCount);
+    return result;
+  } catch (error) {
+    if (error?.code === 'conversation_history_query_too_large') throw error;
+    throw error;
+  }
+}
+
+async function sendBudgetedGet({ state, command, readBudget }) {
+  if (!readBudget) return state.getClient().send(command);
+  readBudget.reserve(2);
+  const result = await state.getClient().send(command);
+  if (!result.Item) readBudget.refund(1);
+  return result;
+}
+
+async function readConversationListMarker({ state, scopeKey, conversationId, readBudget }) {
+  const result = await sendBudgetedGet({
+    state,
+    readBudget,
+    command: new GetItemCommand({
+    TableName: state.config.runtimeTable,
+    Key: conversationListMarkerKey(scopeKey, conversationId),
+    ConsistentRead: true
+    })
+  });
+  return textAttr(result.Item?.latest_sort_key);
+}
+
+async function updateConversationListMarkers({ state, turns, latestSortKey, readBudget }) {
+  const scopeKeys = [...new Set((turns || [])
+    .map(turn => scopeIndexKey(turn.identity_scope))
+    .filter(Boolean))];
+  const conversationId = sanitizeRuntimeString(turns?.[0]?.conversation_id || '', 180);
+  if (!conversationId || !latestSortKey) return;
+  for (const scopeKey of scopeKeys) {
+    await updateConversationListMarker({
+      state,
+      scopeKey,
+      conversationId,
+      latestSortKey,
+      readBudget
+    });
+  }
+}
+
+async function updateConversationListMarker({
+  state,
+  turn,
+  scopeKey = scopeIndexKey(turn?.identity_scope),
+  conversationId = turn?.conversation_id,
+  latestSortKey = turn
+    ? `TURN#${turn.received_at}#${turn.id}`
+    : '',
+  readBudget = null
+}) {
+  const safeConversationId = sanitizeRuntimeString(conversationId || '', 180);
+  if (!scopeKey || !safeConversationId || !latestSortKey) return;
+  try {
+    readBudget?.reserve(1);
+    await state.getClient().send(new UpdateItemCommand({
+      TableName: state.config.runtimeTable,
+      Key: conversationListMarkerKey(scopeKey, safeConversationId),
+      UpdateExpression: 'SET entity_type = :entity_type, latest_sort_key = :latest_sort_key',
+      ConditionExpression: 'attribute_not_exists(latest_sort_key) OR latest_sort_key < :latest_sort_key',
+      ExpressionAttributeValues: {
+        ':entity_type': s('conversation_list_marker'),
+        ':latest_sort_key': s(latestSortKey)
+      }
+    }));
+  } catch (error) {
+    if (!isConditionalCheckFailed(error)) throw error;
+  }
+}
+
+function conversationListMarkerKey(scopeKey, conversationId) {
+  return {
+    pk: s(`CONVLIST#${scopeKey}#${hashText(conversationId)}`),
+    sk: s('LATEST')
+  };
 }
 
 async function queryScopedRuntimeJson({
@@ -844,34 +1138,74 @@ async function queryScopedRuntimeJson({
   indexPrefix,
   authContext,
   exactIdentityScope = false,
-  jsonField
+  jsonField,
+  maxResults = null,
+  readBudget = null
 }) {
   const scopeKeys = scopeIndexKeysForRequester(authContext, {
     exact: exactIdentityScope
   });
   if (scopeKeys.length === 0) return [];
-  const pages = await Promise.all(scopeKeys.map(scopeKey => queryRuntimePartitionJson({
-    state,
-    pk: `${indexPrefix}#${scopeKey}`,
-    jsonField
-  })));
-  return pages.flat();
+  const result = [];
+  for (const scopeKey of scopeKeys) {
+    const remaining = maxResults === null ? null : maxResults - result.length;
+    if (remaining !== null && remaining < 0) {
+      throw dynamoStoreError('conversation_history_query_too_large', 503);
+    }
+    result.push(...await queryRuntimePartitionJson({
+      state,
+      pk: `${indexPrefix}#${scopeKey}`,
+      jsonField,
+      maxResults: remaining,
+      readBudget
+    }));
+  }
+  return result;
 }
 
-async function queryRuntimePartitionJson({ state, pk, jsonField }) {
+async function queryRuntimePartitionJson({
+  state,
+  pk,
+  jsonField,
+  maxResults = null,
+  readBudget = null
+}) {
   const items = [];
   let ExclusiveStartKey;
   do {
-    const result = await state.getClient().send(new QueryCommand({
-      TableName: state.config.runtimeTable,
-      KeyConditionExpression: 'pk = :pk',
-      ExpressionAttributeValues: {
-        ':pk': s(pk)
-      },
-      ScanIndexForward: false,
-      ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
-    }));
+    const remainingWithOverflowProbe = maxResults === null
+      ? null
+      : Math.max(1, maxResults - items.length + 1);
+    const remainingBudgetLimit = readBudget === null
+      ? null
+      : Math.max(1, readBudget.remaining - 1);
+    const boundedQuery = maxResults !== null || readBudget !== null;
+    const queryLimit = boundedQuery
+      ? Math.min(
+          200,
+          remainingWithOverflowProbe ?? 200,
+          remainingBudgetLimit ?? 200
+        )
+      : null;
+    const result = await sendBudgetedQuery({
+      state,
+      readBudget,
+      limit: queryLimit ?? 0,
+      command: new QueryCommand({
+        TableName: state.config.runtimeTable,
+        KeyConditionExpression: 'pk = :pk',
+        ExpressionAttributeValues: {
+          ':pk': s(pk)
+        },
+        ScanIndexForward: false,
+        ...(queryLimit === null ? {} : { Limit: queryLimit }),
+        ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
+      })
+    });
     items.push(...(result.Items || []));
+    if (maxResults !== null && items.length > maxResults) {
+      throw dynamoStoreError('conversation_history_query_too_large', 503);
+    }
     ExclusiveStartKey = result.LastEvaluatedKey;
   } while (ExclusiveStartKey);
   return items.map(item => parseJsonAttr(item[jsonField])).filter(Boolean);
@@ -1118,10 +1452,22 @@ function eventScopeIndexItem(event) {
   };
 }
 
-function conversationItem(turn) {
+function conversationItems(turn) {
+  const primary = conversationItem(turn);
+  const scopeKey = scopeIndexKey(identityScopeFromInput(turn));
+  if (!primary || !scopeKey) return [primary].filter(Boolean);
+  return [primary, conversationItem(turn, { legacy: true })].filter(Boolean);
+}
+
+function conversationItem(turn, { legacy = false } = {}) {
   const scope = identityScopeFromInput(turn);
+  const scopeKey = scopeIndexKey(scope);
   return {
-    pk: s(`CONV#${turn.conversation_id}`),
+    pk: s(legacy
+      ? `CONV#${turn.conversation_id}`
+      : scopeKey
+      ? `CONV#${turn.conversation_id}#${scopeKey}`
+      : `CONV#${turn.conversation_id}`),
     sk: s(`TURN#${turn.received_at}#${turn.id}`),
     entity_type: s('conversation_turn'),
     id: s(turn.id),
@@ -1352,7 +1698,7 @@ function conversationHistorySummary(turns = []) {
 
 function compareConversationHistory(left = {}, right = {}) {
   return String(right.updated_at || '').localeCompare(String(left.updated_at || ''))
-    || String(left.conversation_id || '').localeCompare(String(right.conversation_id || ''));
+    || String(right.id || '').localeCompare(String(left.id || ''));
 }
 
 function conversationPageStart(conversations = [], cursor = null) {
@@ -1365,12 +1711,11 @@ function conversationPageStart(conversations = [], cursor = null) {
 
 function encodeConversationCursor(conversation = {}) {
   const updatedAt = sanitizeRuntimeString(conversation.updated_at || '', 80);
-  const conversationId = sanitizeRuntimeString(conversation.conversation_id || '', 180);
-  if (!updatedAt || !conversationId) return null;
+  const turnId = sanitizeRuntimeString(conversation.id || '', 180);
+  if (!updatedAt || !turnId) return null;
   return Buffer.from(JSON.stringify({
-    v: 1,
-    updated_at: updatedAt,
-    conversation_id: conversationId
+    v: 2,
+    sort_key: `TURN#${updatedAt}#${turnId}`
   })).toString('base64url');
 }
 
@@ -1382,14 +1727,15 @@ function decodeConversationCursor(value = '') {
   }
   try {
     const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    const updatedAt = sanitizeRuntimeString(parsed?.updated_at || '', 80);
-    const conversationId = sanitizeRuntimeString(parsed?.conversation_id || '', 180);
-    if (parsed?.v !== 1 || !updatedAt || !conversationId) {
+    const sortKey = sanitizeRuntimeString(parsed?.sort_key || '', 300);
+    if (
+      parsed?.v !== 2
+      || !/^TURN#\S+#\S+$/u.test(sortKey)
+    ) {
       throw new Error('invalid_conversation_cursor');
     }
     return {
-      updated_at: updatedAt,
-      conversation_id: conversationId
+      sort_key: sortKey
     };
   } catch {
     throw dynamoStoreError('invalid_conversation_cursor', 400);

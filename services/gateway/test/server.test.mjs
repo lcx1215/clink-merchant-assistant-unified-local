@@ -241,7 +241,7 @@ test('assistant API allows prefixed conversation history list and detail routes'
   let gatewayAuthCalls = 0;
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => ({
-    schema_version: 'assistant.conversations.list.v1',
+    schema_version: 'assistant.conversations.list.v2',
     conversations: []
   });
   runtime.conversations.get = async ({ conversation_id: conversationId }) => ({
@@ -304,7 +304,7 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
   runtime.conversations.list = async () => {
     historyReads += 1;
     return {
-      schema_version: 'assistant.conversations.list.v1',
+      schema_version: 'assistant.conversations.list.v2',
       conversations: []
     };
   };
@@ -485,7 +485,7 @@ test('assistant API conversation history passes authContext to list and detail r
   runtime.conversations.list = async (input) => {
     captured.push({ operation: 'list', input });
     return {
-      schema_version: 'assistant.conversations.list.v1',
+      schema_version: 'assistant.conversations.list.v2',
       conversations: []
     };
   };
@@ -546,7 +546,7 @@ test('assistant API conversation history passes authContext to list and detail r
 
 test('assistant API conversation list returns runtime data without model or knowledge readiness', async () => {
   const expected = {
-    schema_version: 'assistant.conversations.list.v1',
+      schema_version: 'assistant.conversations.list.v2',
     request_id: 'req-list-history',
     conversations: [
       {
@@ -749,7 +749,7 @@ test('assistant API conversation detail returns 404 when no scoped turns are vis
 test('assistant API conversation history rejects malformed runtime envelopes', async () => {
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => ({
-    schema_version: 'assistant.conversations.list.v1'
+    schema_version: 'assistant.conversations.list.v2'
   });
   runtime.conversations.get = async () => ({
     schema_version: 'assistant.conversation.detail.v1',
@@ -1190,6 +1190,38 @@ test('assistant API query discards browser identity while preserving ordinary bu
       JSON.stringify({ recordedTurn, recordedEvent }),
       /tnt_spoof|acct_spoof|user_spoof|authorization-secret|client-secret|dashboard-access-token|dashboard-client-id|account@example|metadata-user@example|nested-user@example/
     );
+  });
+});
+
+test('assistant API rejects deeply nested JSON before identity resolution', async () => {
+  let identityCalls = 0;
+  const server = createGatewayServer({
+    config: testConfig(),
+    identityResolver: async () => {
+      identityCalls += 1;
+      return resolvedIdentity();
+    },
+    runtime: createRuntimeStub()
+  });
+  let raw = '{"value":"bounded"}';
+  for (let index = 0; index < 70; index += 1) {
+    raw = `{"child":${raw}}`;
+  }
+  raw = `{"message":"help","nested":${raw}}`;
+
+  await withListeningServer(server, async baseUrl => {
+    const response = await fetch(`${baseUrl}/v1/assistant/query`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: raw
+    });
+
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, 'request_body_too_deep');
+    assert.equal(identityCalls, 0);
   });
 });
 

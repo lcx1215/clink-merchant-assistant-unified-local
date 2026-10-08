@@ -32,6 +32,27 @@ test('assistant request validation rejects malformed aliases and oversized field
   );
 });
 
+test('assistant query uses the first non-empty question alias and bounds nested input depth', () => {
+  assert.equal(normalizeAssistantQuery({
+    message: '   ',
+    question: '  How do I update my profile?  '
+  }).message, 'How do I update my profile?');
+
+  let deeplyNested = { value: 'bounded' };
+  for (let index = 0; index < 70; index += 1) {
+    deeplyNested = { child: deeplyNested };
+  }
+  assert.throws(
+    () => stripBrowserIdentityFields(deeplyNested),
+    error => error.code === 'request_body_too_deep' && error.statusCode === 400
+  );
+
+  assert.throws(
+    () => stripBrowserIdentityFields(Array(50_001).fill(null)),
+    error => error.code === 'request_body_too_complex' && error.statusCode === 400
+  );
+});
+
 test('browser identity stripping recurses through arrays without deleting business fields', () => {
   assert.deepEqual(stripBrowserIdentityFields({
     tenant: { display_name: 'Business tenant' },

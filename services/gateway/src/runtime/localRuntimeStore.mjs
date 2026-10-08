@@ -188,7 +188,7 @@ function createLocalConversationStorePort(state) {
           ? encodeConversationCursor(page.at(-1))
           : null;
         return {
-          schema_version: 'assistant.conversations.list.v1',
+          schema_version: 'assistant.conversations.list.v2',
           request_id: String(input.request_id || input.requestId || crypto.randomUUID()),
           conversations: page,
           pagination: {

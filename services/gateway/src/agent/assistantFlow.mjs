@@ -19,6 +19,8 @@ const REQUEST_FIELD_LIMITS = Object.freeze({
   message: 20_000,
   quick_question: 4_000
 });
+const MAX_REQUEST_NESTING = 64;
+const MAX_REQUEST_NODES = 50_000;
 
 const BROWSER_IDENTITY_FIELDS = new Set([
   'authorization',
@@ -31,16 +33,23 @@ const BROWSER_IDENTITY_FIELDS = new Set([
   'user'
 ]);
 
-export function stripBrowserIdentityFields(value) {
+export function stripBrowserIdentityFields(value, depth = 0, budget = { nodes: 0 }) {
+  budget.nodes += 1;
+  if (budget.nodes > MAX_REQUEST_NODES) {
+    throw requestValidationError('request_body_too_complex');
+  }
+  if (depth > MAX_REQUEST_NESTING) {
+    throw requestValidationError('request_body_too_deep');
+  }
   if (Array.isArray(value)) {
-    return value.map(stripBrowserIdentityFields);
+    return value.map(child => stripBrowserIdentityFields(child, depth + 1, budget));
   }
   if (!isPlainObject(value)) return value;
 
   const stripped = {};
   for (const [key, child] of Object.entries(value)) {
     if (BROWSER_IDENTITY_FIELDS.has(canonicalFieldName(key))) continue;
-    stripped[key] = stripBrowserIdentityFields(child);
+    stripped[key] = stripBrowserIdentityFields(child, depth + 1, budget);
   }
   return stripped;
 }
@@ -89,7 +98,7 @@ export function assertAssistantRequestEnvelope(input, {
 
 export function normalizeAssistantQuery(input = {}) {
   const message = sanitizeContextText(
-    String(input.message || input.question || input.quick_question || '').trim(),
+    firstNonEmptyString(input.message, input.question, input.quick_question),
     REQUEST_FIELD_LIMITS.message
   );
   const pageContext = input.page_context || input.pageContext || {};

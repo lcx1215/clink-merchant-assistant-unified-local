@@ -73,6 +73,8 @@ function handleRequest({ target, input, tables }) {
       };
     case 'PutItem':
       return putItem({ input, tables });
+    case 'UpdateItem':
+      return updateItem({ input, tables });
     case 'GetItem':
       return getItem({ input, tables });
     case 'Query':
@@ -131,12 +133,37 @@ function getItem({ input, tables }) {
   return item ? { Item: structuredClone(item) } : {};
 }
 
+function updateItem({ input, tables }) {
+  const table = requireTable(tables, input.TableName);
+  const key = itemKey(table, input.Key);
+  const existing = table.items.get(key) || structuredClone(input.Key || {});
+  const latestSortKey = input.ExpressionAttributeValues?.[':latest_sort_key'];
+  const existingSortKey = existing.latest_sort_key;
+  if (
+    existingSortKey
+    && latestSortKey
+    && String(existingSortKey.S || '') >= String(latestSortKey.S || '')
+  ) {
+    throw serviceError(
+      'ConditionalCheckFailedException',
+      'The conditional request failed'
+    );
+  }
+  for (const [, attribute, token] of String(input.UpdateExpression || '').matchAll(/([\w]+)\s*=\s*(:[\w]+)/gu)) {
+    existing[attribute] = input.ExpressionAttributeValues?.[token];
+  }
+  table.items.set(key, existing);
+  return { Attributes: structuredClone(existing) };
+}
+
 function queryItems({ input, tables }) {
   const table = requireTable(tables, input.TableName);
   const hashKey = table.KeySchema.find((entry) => entry.KeyType === 'HASH')?.AttributeName;
   const rangeKey = table.KeySchema.find((entry) => entry.KeyType === 'RANGE')?.AttributeName;
   const expectedHash = input.ExpressionAttributeValues?.[':pk'];
   const rangePrefix = input.ExpressionAttributeValues?.[':turn'];
+  const beforeSortKey = input.ExpressionAttributeValues?.[':before'];
+  const exactSortKey = input.ExpressionAttributeValues?.[':sk'];
 
   let items = [...table.items.values()]
     .filter((item) => !hashKey || !expectedHash || attributeEquals(item[hashKey], expectedHash))
@@ -144,6 +171,14 @@ function queryItems({ input, tables }) {
       !rangePrefix
       || !rangeKey
       || attributeText(item[rangeKey]).startsWith(attributeText(rangePrefix))
+    ))
+    .filter((item) => (
+      !beforeSortKey
+      || attributeText(item[rangeKey]) < attributeText(beforeSortKey)
+    ))
+    .filter((item) => (
+      !exactSortKey
+      || attributeEquals(item[rangeKey], exactSortKey)
     ))
     .sort((left, right) => {
       const comparison = attributeText(left[rangeKey]).localeCompare(attributeText(right[rangeKey]));

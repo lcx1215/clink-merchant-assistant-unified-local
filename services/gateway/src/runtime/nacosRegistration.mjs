@@ -1,10 +1,12 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import { isLoopbackHostname } from '../security/secureEndpoint.mjs';
+import { readBoundedResponseText } from '../http/readBoundedResponseText.mjs';
 
 const NACOS_INSTANCE_API = '/nacos/v1/ns/instance';
 const NACOS_BEAT_API = '/nacos/v1/ns/instance/beat';
 const DEFAULT_BEAT_INTERVAL_MS = 5_000;
+const MAX_NACOS_RESPONSE_BYTES = 1024 * 1024;
 
 export function createNacosRegistrar(config = {}, options = {}) {
   const logger = options.logger || console;
@@ -692,7 +694,16 @@ async function requestNacosEndpoint({
       redirect: 'error',
       signal: controller.signal
     });
-    const responseBody = await response.text();
+    let responseBody;
+    try {
+      responseBody = await readBoundedResponseText(response, MAX_NACOS_RESPONSE_BYTES);
+    } catch (error) {
+      if (error?.code !== 'response_body_too_large') throw error;
+      const oversized = new Error('nacos_http_response_too_large');
+      oversized.code = 'nacos_http_response_too_large';
+      oversized.api = `${method} ${api}`;
+      throw oversized;
+    }
     if (response.status === 200 || response.status === 304) {
       return responseBody;
     }

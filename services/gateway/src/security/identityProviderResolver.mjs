@@ -1,5 +1,6 @@
 import { normalizeIdentityScope } from './identityScope.mjs';
 import { isSecureEndpoint } from './secureEndpoint.mjs';
+import { readBoundedResponseText } from '../http/readBoundedResponseText.mjs';
 import {
   abortReason,
   createLinkedAbortScope,
@@ -8,6 +9,7 @@ import {
 
 const IDENTITY_REJECTED = 'identity_rejected';
 const IDENTITY_UNAVAILABLE = 'identity_unavailable';
+const MAX_IDENTITY_RESPONSE_BYTES = 64 * 1024;
 
 export function createIdentityProviderResolver({
   baseUrl,
@@ -53,7 +55,12 @@ export function createIdentityProviderResolver({
         throw identityError(503, IDENTITY_UNAVAILABLE, 'Identity provider is unavailable.');
       }
       let payload;
-      try { payload = await response.json(); } catch {
+      try {
+        payload = JSON.parse(await readBoundedResponseText(
+          response,
+          MAX_IDENTITY_RESPONSE_BYTES
+        ));
+      } catch {
         throw identityError(503, IDENTITY_UNAVAILABLE, 'Identity provider returned an invalid response.');
       }
       return identityFromResponse(payload);

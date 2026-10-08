@@ -236,6 +236,52 @@ test('knowledge text redacts OAuth and provider credential values in embedded UR
   assert.doesNotMatch(sanitized, new RegExp(markers.join('|'), 'u'));
 });
 
+test('knowledge redaction removes Basic, cookie, and slash-or-plus credential values', () => {
+  const basic = 'YWJj+ZGVm/2hp==';
+  const apiKey = 'api+key/with+symbols==';
+  const session = 'session+/token==';
+  const sessionId = 'id+/value==';
+  const sessionToken = 'token+/value==';
+  const sid = 'sid+/value==';
+  const sanitized = sanitizeKnowledgeText([
+    `Authorization: Basic ${basic}`,
+    `Cookie: session=${session}; theme=dark`,
+    `session_id=${sessionId} session_token=${sessionToken} sid=${sid}`,
+    `api_key=${apiKey}`,
+    'api_key=${API_KEY} is configured by the host.'
+  ].join('\n'), 2_000);
+
+  assert.match(sanitized, /Authorization: \[redacted\]/iu);
+  assert.match(sanitized, /Cookie: \[redacted\]/iu);
+  assert.match(sanitized, /api_key=\[redacted\]/iu);
+  assert.match(sanitized, /api_key=\$\{API_KEY\}/u);
+  assert.doesNotMatch(
+    sanitized,
+    new RegExp(`${basic}|${apiKey}|${session}|${sessionId}|${sessionToken}|${sid}`, 'u')
+  );
+});
+
+test('knowledge redaction covers quoted structured credential keys and values', () => {
+  const values = [
+    'sid=structured+/secret==',
+    'structured-session-token+/secret==',
+    'Basic dXNlcitwYXNzLw==',
+    'structured-api+/key=='
+  ];
+  const source = JSON.stringify({
+    cookie: values[0],
+    session_token: values[1],
+    authorization: `Basic ${values[2]}`,
+    api_key: values[3]
+  });
+  const sanitized = sanitizeKnowledgeText(source, 2_000);
+
+  assert.doesNotMatch(sanitized, new RegExp(values.join('|'), 'u'));
+  assert.match(sanitized, /"cookie":"\[redacted\]"/u);
+  assert.match(sanitized, /"session_token":"\[redacted\]"/u);
+  assert.match(sanitized, /"authorization":"\[redacted\]"/u);
+});
+
 test('knowledge text redacts explicitly labeled customer record fields', () => {
   const markers = ['Synthetic Customer Name 70944', 'customer70944@example.com', 'order_70944'];
   const sanitized = sanitizeKnowledgeText(
@@ -247,6 +293,19 @@ test('knowledge text redacts explicitly labeled customer record fields', () => {
   assert.match(sanitized, /customer_email.*\[redacted customer data\]/u);
   assert.match(sanitized, /order_id.*\[redacted identifier\]/u);
   assert.doesNotMatch(sanitized, new RegExp(markers.join('|'), 'u'));
+});
+
+test('page context redacts labeled SSN and date-of-birth values in free text', () => {
+  const values = ['123-45-6789', '1984-02-03', '02031984'];
+  const sanitized = sanitizePageContextText(
+    `SSN: ${values[0]}; DOB: ${values[1]}; 出生日期：${values[2]}`,
+    2_000
+  );
+
+  assert.doesNotMatch(sanitized, new RegExp(values.join('|'), 'u'));
+  assert.match(sanitized, /SSN: \[redacted identifier\]/u);
+  assert.match(sanitized, /DOB: \[redacted date\]/u);
+  assert.match(sanitized, /出生日期：\[redacted date\]/u);
 });
 
 test('assistant query normalization redacts free-text password and token disclosures', () => {
@@ -426,6 +485,29 @@ test('customer PII is redacted before page context reaches the model provider', 
   assert.match(serialized, /Plan name: Growth/);
   assert.match(serialized, /Product name: Checkout/);
   assert.equal(providerInput.page_context.entity_id, '[redacted identifier]');
+});
+
+test('grouped payment-card numbers are redacted before model provider input', () => {
+  const markers = ['4111 1111 1111 1111', '4111-1111-1111-1111'];
+  const query = normalizeAssistantQuery({
+    page_context: {
+      visible_text: `Payment details: ${markers.join(' and ')}`
+    },
+    message: 'How do I update payment details?'
+  });
+  const providerInput = buildProviderInput({
+    config,
+    query,
+    grounding: {
+      detection: { intent: 'general_support', confidence: 0.9 },
+      knowledge: [],
+      billing: {},
+      handoff: false
+    }
+  });
+
+  assert.doesNotMatch(JSON.stringify({ query, providerInput }), new RegExp(markers.join('|'), 'u'));
+  assert.match(query.page_context.visible_text, /\[redacted payment card\]/u);
 });
 
 test('thin context audit reports missing fields for QA fixtures', () => {

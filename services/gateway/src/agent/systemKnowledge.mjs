@@ -10,7 +10,7 @@ const cache = new Map();
 export function createSystemKnowledgeRuntime({
   enabled = true,
   filePath = '',
-  maxBytes = 0,
+  maxBytes = 1_048_576,
   sourceUrl = '',
   visibility = ''
 } = {}) {
@@ -49,7 +49,7 @@ export function createSystemKnowledgeRuntime({
 export async function loadSystemKnowledge({
   enabled = true,
   filePath = '',
-  maxBytes = 0,
+  maxBytes = 1_048_576,
   sourceUrl = '',
   visibility = ''
 } = {}) {
@@ -63,9 +63,14 @@ export async function loadSystemKnowledge({
   const cacheKey = `${resolvedPath}|${maxBytes}|${sourceUrl}|${normalizedVisibility}`;
   if (cache.has(cacheKey)) return cache.get(cacheKey);
 
+  const configuredMaxBytes = Number(maxBytes);
+  if (!Number.isFinite(configuredMaxBytes) || configuredMaxBytes <= 0) {
+    throw systemKnowledgeError('system_knowledge_source_limit_invalid');
+  }
+  const byteLimit = Math.max(1, Math.floor(configuredMaxBytes));
   let raw;
   try {
-    raw = await fs.readFile(resolvedPath, 'utf8');
+    raw = await readKnowledgeFile(resolvedPath, byteLimit);
   } catch (error) {
     if (['ENOENT', 'EACCES'].includes(error?.code)) {
       throw systemKnowledgeError('system_knowledge_source_unavailable');
@@ -76,14 +81,6 @@ export async function loadSystemKnowledge({
   const text = normalizeText(raw);
   const bytes = Buffer.byteLength(text);
   if (!text) throw systemKnowledgeError('system_knowledge_source_empty');
-  const configuredMaxBytes = Number(maxBytes);
-  if (
-    Number.isFinite(configuredMaxBytes)
-    && configuredMaxBytes > 0
-    && bytes > configuredMaxBytes
-  ) {
-    throw systemKnowledgeError('system_knowledge_source_too_large');
-  }
   const declaredSourceUrl = text.match(/^Source:\s+(\S+)/mu)?.[1] || '';
   const normalizedSourceUrl = normalizePublicDocumentationUrl(sourceUrl || declaredSourceUrl);
   if (!/^#\s+\S+/mu.test(text)
@@ -106,6 +103,33 @@ export async function loadSystemKnowledge({
   });
   cache.set(cacheKey, result);
   return result;
+}
+
+async function readKnowledgeFile(filePath, byteLimit) {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const { size } = await handle.stat();
+    if (byteLimit > 0 && size > byteLimit) {
+      throw systemKnowledgeError('system_knowledge_source_too_large');
+    }
+
+    const chunks = [];
+    let totalBytes = 0;
+    while (true) {
+      const remaining = byteLimit > 0 ? byteLimit - totalBytes + 1 : 64 * 1024;
+      const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      totalBytes += bytesRead;
+      if (byteLimit > 0 && totalBytes > byteLimit) {
+        throw systemKnowledgeError('system_knowledge_source_too_large');
+      }
+      chunks.push(buffer.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, totalBytes).toString('utf8');
+  } finally {
+    await handle.close();
+  }
 }
 
 export function emptySystemKnowledge(reason = 'unavailable') {

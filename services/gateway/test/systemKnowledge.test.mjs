@@ -56,7 +56,23 @@ test('fails closed for missing, empty, malformed, and oversized sources', async 
       () => loadSystemKnowledge({ filePath: oversizedPath, maxBytes: 40 }),
       error => error.code === 'system_knowledge_source_too_large'
     );
-    assert.equal((await loadSystemKnowledge({ filePath: oversizedPath, maxBytes: 0 })).status, 'loaded');
+    await assert.rejects(
+      () => loadSystemKnowledge({ filePath: oversizedPath, maxBytes: 0 }),
+      error => error.code === 'system_knowledge_source_limit_invalid'
+    );
+  });
+});
+
+test('configured knowledge size limit rejects a large sparse file before loading it', async () => {
+  await withTempDirectory(async directory => {
+    const filePath = path.join(directory, 'large-reference.md');
+    await fs.writeFile(filePath, '# Help\nSource: https://docs.example.com/help\n');
+    await fs.truncate(filePath, 32 * 1024 * 1024);
+
+    await assert.rejects(
+      () => loadSystemKnowledge({ filePath, maxBytes: 128 }),
+      error => error.code === 'system_knowledge_source_too_large'
+    );
   });
 });
 

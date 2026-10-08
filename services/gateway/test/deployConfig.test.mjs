@@ -110,6 +110,22 @@ test('production configuration never falls back to bundled example knowledge', (
   }).knowledgePaths, ['/tmp/customer-support.json']);
 });
 
+test('enabled system knowledge has a positive default byte cap and rejects unbounded settings', () => {
+  const base = {
+    ASSISTANT_KNOWLEDGE_MODE: 'system-full',
+    ASSISTANT_SYSTEM_KNOWLEDGE_PATH: '/tmp/support-reference.md'
+  };
+  assert.equal(loadConfig(base).systemKnowledge.maxBytes, 1_048_576);
+  assert.throws(
+    () => loadConfig({ ...base, ASSISTANT_SYSTEM_KNOWLEDGE_MAX_BYTES: '0' }),
+    /assistant_system_knowledge_max_bytes_must_be_positive/u
+  );
+  assert.equal(loadConfig({
+    ...base,
+    ASSISTANT_SYSTEM_KNOWLEDGE_MAX_BYTES: '2048'
+  }).systemKnowledge.maxBytes, 2048);
+});
+
 test('local profile defaults preserve explicit model selection and Compose forwards endpoints', () => {
   const selectedProvider = execFileSync('/bin/sh', [
     '-c', '. "$1"; printf "%s" "$AGENT_MODEL_PROVIDER"',

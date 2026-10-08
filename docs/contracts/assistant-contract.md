@@ -59,6 +59,19 @@ scope. Do not pass browser claims as identity. The default local runtime stores
 conversation state in process memory; a restart clears it. Durable storage and
 business-data access are optional deployment adapters.
 
+The DynamoDB conversation list uses a storage-level turn cursor and reads only
+enough indexed turns to fill the requested page (plus a lookahead), with a
+10,000-turn scan ceiling for unusually long histories or selective filters.
+If the ceiling is reached before the page is complete, the gateway fails closed
+with a service-unavailable response. DynamoDB reports `total_available: null`;
+`has_more` and `next_cursor` are authoritative. Existing turn histories receive
+lightweight per-conversation pagination markers as they are read.
+Conversation-insight queries share the same bounded read budget and also fail
+closed when the history exceeds it.
+This nullable total and versioned cursor are part of
+`assistant.conversations.list.v2`; clients holding a v1 cursor should restart
+from the first page after upgrading.
+
 ## Compatibility
 
 `/v1/*` is the supported API surface. Request bodies are JSON. Treat reply text

@@ -45,13 +45,20 @@ const SENSITIVE_TEXT_REPLACEMENTS = [
   [/((?:api[_-]?key|session[\s_-]?(?:id|token)|sid|token|secret|password|otp|authorization|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;&?#]+/gi, '$1[redacted]']
 ];
 const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
+  [
+    /((?:["']?(?:cookie|set-cookie|session[\s_-]?(?:id|token)|sid|authorization|proxy-authorization|api[_-]?key|token|secret|password|otp|signing[_-]?key|credential)["']?)\s*[:=]\s*)(?!\$\{[^}]+\}|process\.env\.|env:)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&?#}\]]+)/giu,
+    (match, prefix, value) => `${prefix}${/^['"]/.test(value) ? `${value[0]}[redacted]${value[0]}` : '[redacted]'}`
+  ],
   [/bearer\s+[a-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
   [/server_secret_(?!\[redacted\])[a-z0-9._-]+/gi, 'server_secret_[redacted]'],
   [/sk-proj-[a-z0-9_-]{12,}/gi, 'sk-proj-[redacted]'],
   [/\b(?:sk|pk)_(?:live|test)_[a-z0-9._-]+\b/gi, '[redacted]'],
   [/-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
+  [/(^|[^\w-])((?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gim, '$1$2[redacted]'],
+  [/(^|[^\w-])((?:proxy-authorization|authorization)\s*[:=]\s*)basic\s+[a-z0-9+/]+={0,2}/gim, '$1$2[redacted]'],
+  [/\bbasic\s+[a-z0-9+/]{4,}={0,2}/gi, 'Basic [redacted]'],
   [
-    /((?:api[_-]?key|token|secret|password|otp|authorization|cookie|signing[_-]?key|credential)\s*[:=]\s*)(?!(?:process\.env\.|env:|\$\{))([a-z0-9._-]{8,})/gi,
+    /((?:api[_-]?key|session[\s_-]?(?:id|token)|sid|token|secret|password|otp|authorization|cookie|signing[_-]?key|credential)\s*[:=]\s*)(?!(?:process\.env\.|env:|\$\{))[^\s,;&?#]+/gi,
     '$1[redacted]'
   ]
 ];
@@ -59,12 +66,17 @@ const PRIVATE_DATA_TEXT_REPLACEMENTS = [
   [/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi, '[redacted email]'],
   [/(?<!\d)(?:\+?86[\s-]?)?1[3-9](?:[\s-]?\d){9}(?!\d)/g, '[redacted phone]'],
   [/\b(?:\+?1[\s-]?)?\(?\d{3}\)?[\s-]\d{3}[\s-]\d{4}\b/g, '[redacted phone]'],
+  [/\b((?:ssn|social\s+security(?:\s+(?:number|no\.?))?)\s*[:：=#]\s*)\d{3}[ -]?\d{2}[ -]?\d{4}\b/gi, '$1[redacted identifier]'],
+  [/(^|[^\w])((?:date\s+of\s+birth|birth\s+date|dob|出生日期|生日)\s*[:：=]\s*)(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{8})\b/gi, '$1$2[redacted date]'],
   [/(^|[|,;，；]\s*)((?:customer\s+name|user\s+name|full\s+name|contact\s+name|name|用户姓名|联系人|姓名)\s*[:：=]\s*)[^|,;，；]{2,80}/gi, '$1$2[redacted name]'],
   [/((?:tenant|account|user|profile|case|request|record|order|transaction)\s*(?:id|no\.?|number)|租户编号|账户(?:编号|id)|用户(?:编号|id)|记录编号|请求编号|工单号|订单号|交易号)\s*[:：=#]\s*[a-z0-9][a-z0-9_.:-]{3,}/gi, '$1: [redacted identifier]'],
   [/((?:tenant|account|user|profile|case|request|record|order|transaction)\s*(?:id|no\.?|number)|租户编号|账户(?:编号|id)|用户(?:编号|id)|记录编号|请求编号|工单号|订单号|交易号)\s+([a-z0-9_.:-]*\d[a-z0-9_.:-]{3,})/gi, '$1 [redacted identifier]'],
   [/\b(?:tenant|acct|account|user|usr|customer|cust|cus|profile|case|request|req|record|order|transaction)_(?=[a-z0-9_-]{4,}\b)(?=[a-z0-9_-]*\d)[a-z0-9_-]+\b/gi, '[redacted identifier]'],
   [/\b(?:cus|cust)_(?:live|test)_[a-z0-9_-]{4,}\b/gi, '[redacted identifier]'],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[redacted identifier]'],
+  [/(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/g, (candidate) => (
+    isLuhnValidPaymentCard(candidate) ? '[redacted payment card]' : candidate
+  )],
   [/(?<!\d)\d{12,}(?!\d)/g, '[redacted identifier]'],
   [/(?:USD|CNY|RMB|EUR|GBP|HKD|JPY|USDT|人民币|\$|¥|￥|€|£)\s*-?\d[\d,]*(?:\.\d{1,4})?/gi, '[redacted amount]'],
   [/-?\d[\d,]*(?:\.\d{1,4})?\s*(?:USD|CNY|RMB|EUR|GBP|HKD|JPY|USDT)\b/gi, '[redacted amount]'],
@@ -473,4 +485,21 @@ function redactCustomerContextText(text) {
     (output, [pattern, replacement]) => output.replace(pattern, replacement),
     String(text ?? '')
   );
+}
+
+function isLuhnValidPaymentCard(value) {
+  const digits = String(value).replace(/\D/g, '');
+  if (digits.length < 13 || digits.length > 19) return false;
+
+  let sum = 0;
+  const doubleAt = digits.length % 2;
+  for (let index = 0; index < digits.length; index += 1) {
+    let digit = Number(digits[index]);
+    if (index % 2 === doubleAt) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+  }
+  return sum % 10 === 0;
 }

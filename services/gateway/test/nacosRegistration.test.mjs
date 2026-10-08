@@ -399,6 +399,43 @@ test('direct Nacos HTTP retry logging keeps the failure summary minimal', async 
   }
 });
 
+test('direct Nacos HTTP client rejects oversized response bodies without logging them', async () => {
+  const originalFetch = globalThis.fetch;
+  const warnings = [];
+  globalThis.fetch = async () => new Response('x'.repeat(1024 * 1024 + 1));
+  const registrar = createNacosRegistrar(registrationConfig(), {
+    preflight: async () => ({
+      host: 'test-nacos.internal',
+      port: 8848,
+      status: 'connected',
+      reason: 'connected'
+    }),
+    logger: {
+      ...quietLogger(),
+      warn(event, detail) {
+        warnings.push({ event, detail });
+      }
+    }
+  });
+
+  try {
+    const startPromise = registrar.start();
+    await waitFor(
+      () => warnings.some(item => item.event === 'nacos_registration_retry'),
+      { timeoutMs: 3_000 }
+    );
+    const retry = warnings.find(item => item.event === 'nacos_registration_retry');
+    assert.equal(retry.detail.code, 'nacos_http_response_too_large');
+    assert.equal(JSON.stringify(retry.detail).includes('x'.repeat(100)), false);
+
+    await registrar.stop();
+    await startPromise;
+  } finally {
+    await registrar.stop();
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('Nacos registrar sanitizes deregistration failures during shutdown', async () => {
   const warnings = [];
   const registrar = createNacosRegistrar(registrationConfig(), {
@@ -755,7 +792,10 @@ test('credentialed Nacos client sends login secrets in a TLS request body and us
     const body = url.pathname === '/nacos/v1/auth/login'
       ? JSON.stringify({ accessToken: 'synthetic-access-token', tokenTtl: 3_600 })
       : 'ok';
-    return { status: 200, text: async () => body };
+    return new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'text/plain' }
+    });
   };
   const registrar = createNacosRegistrar(registrationConfig({
     serverAddr: 'https://nacos.example.test:8848',

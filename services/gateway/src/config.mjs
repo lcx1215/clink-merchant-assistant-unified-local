@@ -81,6 +81,13 @@ export function loadConfig(env = process.env) {
       && knowledgeMode === 'system-full'
       && Boolean(systemKnowledgePath)
   );
+  const configuredSystemKnowledgeMaxBytes = Math.floor(number(
+    env.ASSISTANT_SYSTEM_KNOWLEDGE_MAX_BYTES,
+    systemKnowledgeEnabled ? 1_048_576 : 0
+  ));
+  if (systemKnowledgeEnabled && configuredSystemKnowledgeMaxBytes <= 0) {
+    throw new Error('assistant_system_knowledge_max_bytes_must_be_positive');
+  }
   const knowledgePaths = knowledgeEnabled
     ? [
         knowledgePath,
@@ -133,10 +140,7 @@ export function loadConfig(env = process.env) {
       path: systemKnowledgePath,
       visibility: String(env.ASSISTANT_SYSTEM_KNOWLEDGE_VISIBILITY || '').trim().toLowerCase(),
       sourceUrl: env.ASSISTANT_SYSTEM_KNOWLEDGE_SOURCE_URL || '',
-      maxBytes: Math.max(
-        0,
-        number(env.ASSISTANT_SYSTEM_KNOWLEDGE_MAX_BYTES, 0)
-      )
+      maxBytes: Math.max(0, configuredSystemKnowledgeMaxBytes)
     },
     fullKnowledge: {
       enabled: boolean(

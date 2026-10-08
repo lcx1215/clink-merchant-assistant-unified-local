@@ -1741,7 +1741,7 @@ function publicContextCardProjection(card = {}) {
 
 function publicConversationListProjection(envelope = {}) {
   return {
-    schema_version: envelope.schema_version || 'assistant.conversations.list.v1',
+    schema_version: envelope.schema_version || 'assistant.conversations.list.v2',
     request_id: envelope.request_id || null,
     conversations: (Array.isArray(envelope.conversations)
       ? envelope.conversations
@@ -1751,7 +1751,10 @@ function publicConversationListProjection(envelope = {}) {
     pagination: {
       limit: Number(envelope.pagination?.limit) || 0,
       returned: Number(envelope.pagination?.returned) || 0,
-      total_available: Number(envelope.pagination?.total_available) || 0,
+      total_available: envelope.pagination?.total_available === null
+        || envelope.pagination?.total_available === undefined
+        ? null
+        : Math.max(0, Number(envelope.pagination.total_available) || 0),
       has_more: envelope.pagination?.has_more === true,
       next_cursor: envelope.pagination?.next_cursor || null
     }

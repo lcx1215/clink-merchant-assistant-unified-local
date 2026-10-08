@@ -9,7 +9,8 @@ import {
   ResourceInUseException,
   ResourceNotFoundException,
   ScanCommand,
-  TransactWriteItemsCommand
+  TransactWriteItemsCommand,
+  UpdateItemCommand
 } from '@aws-sdk/client-dynamodb';
 import { randomUUID } from 'node:crypto';
 import { isLoopbackHostname, isSecureEndpoint } from '../security/secureEndpoint.mjs';
@@ -17,6 +18,7 @@ import { isLoopbackHostname, isSecureEndpoint } from '../security/secureEndpoint
 const RUNTIME_HEALTHCHECK_PK = '__healthcheck__#runtime';
 const RUNTIME_HEALTHCHECK_PUT_SK = 'probe#put';
 const RUNTIME_HEALTHCHECK_TRANSACTION_SK = 'probe#transaction';
+const RUNTIME_HEALTHCHECK_UPDATE_SK = 'probe#update';
 const RUNTIME_HEALTHCHECK_TRANSACTION_MAX_ATTEMPTS = 3;
 const RUNTIME_HEALTHCHECK_TRANSACTION_BASE_DELAY_MS = 15;
 
@@ -136,6 +138,7 @@ export async function assertRuntimeTableReady({
   const partitionKey = { S: RUNTIME_HEALTHCHECK_PK };
   const putSortKey = { S: RUNTIME_HEALTHCHECK_PUT_SK };
   const transactionSortKey = { S: RUNTIME_HEALTHCHECK_TRANSACTION_SK };
+  const updateSortKey = { S: RUNTIME_HEALTHCHECK_UPDATE_SK };
   const probeItem = (sk) => ({
     pk: partitionKey,
     sk,
@@ -161,6 +164,19 @@ export async function assertRuntimeTableReady({
       },
       retry: transactionConflictRetry
     });
+    await client.send(new UpdateItemCommand({
+      TableName: tableName,
+      Key: {
+        pk: partitionKey,
+        sk: updateSortKey
+      },
+      UpdateExpression: 'SET entity_type = :entity_type, probe_id = :probe_id, updated_at = :updated_at',
+      ExpressionAttributeValues: {
+        ':entity_type': { S: 'runtime_healthcheck' },
+        ':probe_id': { S: normalizedProbeId },
+        ':updated_at': { N: String(updatedAt) }
+      }
+    }));
 
     const readResult = await client.send(new GetItemCommand({
       TableName: tableName,
@@ -187,6 +203,7 @@ export async function assertRuntimeTableReady({
     if (
       !sortKeys.has(RUNTIME_HEALTHCHECK_PUT_SK)
       || !sortKeys.has(RUNTIME_HEALTHCHECK_TRANSACTION_SK)
+      || !sortKeys.has(RUNTIME_HEALTHCHECK_UPDATE_SK)
     ) {
       throw dynamoStoreError('dynamodb_runtime_table_probe_invalid');
     }

@@ -113,6 +113,25 @@ test('identity provider maps unauthorized responses separately from service fail
   }
 });
 
+test('identity provider rejects responses larger than its bounded JSON budget', async () => {
+  const resolver = createIdentityProviderResolver({
+    baseUrl: 'https://identity.example.com',
+    fetchImpl: async () => new Response(JSON.stringify({
+      identity: {
+        tenant_id: 'tenant_demo',
+        account_id: 'account_demo',
+        user_id: 'user_demo'
+      },
+      padding: 'x'.repeat(70 * 1024)
+    }), { status: 200 })
+  });
+
+  await assert.rejects(
+    () => resolver({ authorization: 'Bearer token', clientId: 'client' }),
+    { code: 'identity_unavailable' }
+  );
+});
+
 test('identity provider URL validation rejects credentials and non-HTTP schemes', () => {
   assert.equal(isIdentityProviderBaseUrl('https://identity.example.com'), true);
   assert.equal(isIdentityProviderBaseUrl('http://127.0.0.1:8080'), true);
@@ -141,9 +160,8 @@ test('identity resolver rejects header injection before network access', async (
 });
 
 function jsonResponse(value, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
+  return new Response(JSON.stringify(value), {
     status,
-    async json() { return value; }
-  };
+    headers: { 'content-type': 'application/json' }
+  });
 }
