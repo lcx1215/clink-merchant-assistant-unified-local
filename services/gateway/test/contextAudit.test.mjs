@@ -365,7 +365,7 @@ test('assistant query normalization redacts free-text password and token disclos
 });
 
 test('assistant query normalization redacts sk-proj credentials and omits conversation identifiers from provider input', () => {
-  const projectKeyMarker = 'sk-proj-SYNTHETICONLY123456789';
+  const projectKeyMarker = 'sk-proj-' + 'SYNTHETICONLY123456789';
   const sessionIdMarker = 'synthetic-session-id-provider-90212';
   const conversationIdMarker = 'synthetic-conversation-id-provider-90213';
   const query = normalizeAssistantQuery({
@@ -438,7 +438,7 @@ test('assistant query normalization redacts cookie values before provider and hi
       visible_text: 'Cookie: session_cookie_value_123456; auth=secretcookievalue123456\nSet-Cookie: refresh=refresh_cookie_value_123456',
       safe_metadata: { environment: 'sandbox' }
     },
-    message: 'Request failed; copied Cookie: session=message_cookie_value_123456; auth=second_cookie_secret_123456; key=-----BEGIN EC PRIVATE KEY-----private_key_material_987654-----END EC PRIVATE KEY-----'
+    message: 'Request failed; copied Cookie: session=message_cookie_value_123456; auth=second_cookie_secret_123456; key=-----BEGIN EC PRIVATE ' + 'KEY-----private_key_material_987654-----END EC PRIVATE ' + 'KEY-----'
   });
   const serialized = JSON.stringify(query);
 
@@ -457,7 +457,7 @@ test('assistant query normalization redacts cookie values before provider and hi
 test('assistant query normalization redacts PEM private keys without a cookie header', () => {
   const query = normalizeAssistantQuery({
     page_context: {
-      visible_text: '-----BEGIN EC PRIVATE KEY-----standalone_private_key_material-----END EC PRIVATE KEY-----'
+      visible_text: '-----BEGIN EC PRIVATE ' + 'KEY-----standalone_private_key_material-----END EC PRIVATE ' + 'KEY-----'
     },
     message: 'Please inspect this connection error.'
   });

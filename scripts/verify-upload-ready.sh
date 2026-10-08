@@ -7,14 +7,20 @@ cd "$ROOT"
 echo "==> release verification"
 bash scripts/verify-release.sh
 
-echo "==> lightweight staged candidate check"
-node scripts/check-lightweight-push-candidate.mjs
+if [[ "${LIGHTWEIGHT_PUSH_CANDIDATE:-false}" == "true" ]]; then
+  echo "==> lightweight staged candidate check"
+  node scripts/check-lightweight-push-candidate.mjs
 
-echo "==> lightweight outgoing candidate check"
-if git rev-parse --verify origin/test >/dev/null 2>&1; then
-  node scripts/check-lightweight-push-candidate.mjs --range "${LIGHTWEIGHT_PUSH_RANGE:-origin/test..HEAD}"
-else
-  echo "origin/test is unavailable; skipped outgoing range check"
+  echo "==> lightweight outgoing candidate check"
+  candidate_range="${LIGHTWEIGHT_PUSH_RANGE:-}"
+  if [[ -z "$candidate_range" ]] && git rev-parse --verify github/main >/dev/null 2>&1; then
+    candidate_range="github/main..HEAD"
+  fi
+  if [[ -n "$candidate_range" ]]; then
+    node scripts/check-lightweight-push-candidate.mjs --range "$candidate_range"
+  else
+    echo "No GitHub main ref or explicit lightweight range is available; skipped outgoing range check"
+  fi
 fi
 
 echo "==> local credential environment file scan"

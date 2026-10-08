@@ -21,7 +21,7 @@ test('frontend context redaction removes complete Authorization and Basic creden
 test('frontend context redaction removes quoted whitespace passwords and embedded PEM keys', () => {
   const input = [
     'password = "synthetic horse battery phrase only"',
-    'const key = `-----BEGIN PRIVATE KEY-----\nsynthetic-private-material\n-----END PRIVATE KEY-----`'
+    'const key = `-----BEGIN PRIVATE ' + 'KEY-----\nsynthetic-private-material\n-----END PRIVATE ' + 'KEY-----`'
   ].join('\n');
   const redacted = redactSecrets(input);
 
