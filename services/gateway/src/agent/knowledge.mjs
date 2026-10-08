@@ -19,6 +19,9 @@ import { loadMountedSkillContext } from './skills.mjs';
 const bundleCache = new Map();
 const indexCache = new Map();
 const fullContextCache = new Map();
+const MAX_KNOWLEDGE_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_KNOWLEDGE_TOTAL_BYTES = 32 * 1024 * 1024;
+const KNOWLEDGE_READ_CHUNK_BYTES = 64 * 1024;
 const KNOWLEDGE_MOUNTS = Object.freeze({
   'support-knowledge': {
     uri: 'knowledge://support-knowledge',
@@ -48,14 +51,7 @@ const GENERIC_API_TERMS = new Set([
 ]);
 
 export async function loadKnowledge(filePath) {
-  if (bundleCache.has(filePath)) return bundleCache.get(filePath);
-
-  const raw = await fs.readFile(filePath, 'utf8');
-  const data = normalizeKnowledgeBundle(JSON.parse(raw), {
-    sourcePath: filePath
-  });
-  bundleCache.set(filePath, data);
-  return data;
+  return (await loadKnowledgeWithinLimit(filePath, MAX_KNOWLEDGE_FILE_BYTES)).data;
 }
 
 export async function warmKnowledge({
@@ -1500,19 +1496,98 @@ function identityScopeForDocument(doc = {}) {
 }
 
 async function loadKnowledgeSources(paths) {
-  const loaded = [];
+  const existingPaths = [];
+  let declaredBytes = 0;
   for (const item of paths) {
     try {
-      loaded.push({
-        sourcePath: item,
-        data: await loadKnowledge(item),
-        inline: false
-      });
+      const stats = await fs.stat(item);
+      if (stats.size > MAX_KNOWLEDGE_FILE_BYTES) {
+        throw knowledgeSourceTooLarge('knowledge_source_too_large');
+      }
+      declaredBytes += stats.size;
+      if (declaredBytes > MAX_KNOWLEDGE_TOTAL_BYTES) {
+        throw knowledgeSourceTooLarge('knowledge_source_total_too_large');
+      }
+      existingPaths.push(item);
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
     }
   }
+
+  const loaded = [];
+  let actualBytes = 0;
+  for (const item of existingPaths) {
+    let source;
+    try {
+      source = await loadKnowledgeWithinLimit(
+        item,
+        Math.min(MAX_KNOWLEDGE_FILE_BYTES, MAX_KNOWLEDGE_TOTAL_BYTES - actualBytes)
+      );
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue;
+      throw error;
+    }
+    actualBytes += source.bytes;
+    loaded.push({
+      sourcePath: item,
+      data: source.data,
+      inline: false
+    });
+  }
   return loaded;
+}
+
+async function loadKnowledgeWithinLimit(filePath, maxBytes) {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile()) throw knowledgeSourceTooLarge('knowledge_source_invalid');
+    if (stats.size > maxBytes) throw knowledgeSourceTooLarge('knowledge_source_too_large');
+
+    const cachedValue = bundleCache.get(filePath);
+    if (cachedValue) {
+      const cached = await cachedValue;
+      if (cached.bytes > maxBytes) throw knowledgeSourceTooLarge('knowledge_source_too_large');
+      return cached;
+    }
+
+    const pending = (async () => {
+      const buffer = Buffer.allocUnsafe(maxBytes + 1);
+      let offset = 0;
+      while (offset < buffer.length) {
+        const { bytesRead } = await handle.read(
+          buffer,
+          offset,
+          Math.min(KNOWLEDGE_READ_CHUNK_BYTES, buffer.length - offset),
+          offset
+        );
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      if (offset > maxBytes) throw knowledgeSourceTooLarge('knowledge_source_too_large');
+      const data = normalizeKnowledgeBundle(JSON.parse(buffer.subarray(0, offset).toString('utf8')), {
+        sourcePath: filePath
+      });
+      return { data, bytes: offset };
+    })();
+    bundleCache.set(filePath, pending);
+    try {
+      const loaded = await pending;
+      bundleCache.set(filePath, Promise.resolve(loaded));
+      return loaded;
+    } catch (error) {
+      if (bundleCache.get(filePath) === pending) bundleCache.delete(filePath);
+      throw error;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+function knowledgeSourceTooLarge(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
 }
 
 function portableSource(sourcePath) {

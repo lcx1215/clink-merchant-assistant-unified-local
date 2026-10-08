@@ -1,7 +1,15 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -82,6 +90,57 @@ test('lightweight upload checker rejects Git option injection and accepts commit
       assert.equal(valid.status, 0, valid.stderr || valid.stdout);
     }
     assert.equal(existsSync(outputFile), false);
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
+test('lightweight range size checks inspect the resolved head blob, not the worktree', () => {
+  const temporaryDirectory = mkdtempSync(path.join(os.tmpdir(), 'support-agent-range-blob-'));
+  const scriptsDirectory = path.join(temporaryDirectory, 'scripts');
+  const candidatePath = 'services/gateway/src/oversized.mjs';
+  const candidateFile = path.join(temporaryDirectory, candidatePath);
+  const checker = path.join(scriptsDirectory, 'check-lightweight-push-candidate.mjs');
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: temporaryDirectory, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return result.stdout.trim();
+  };
+  try {
+    mkdirSync(scriptsDirectory, { recursive: true });
+    mkdirSync(path.dirname(candidateFile), { recursive: true });
+    copyFileSync(path.join(packageRoot, 'scripts/check-lightweight-push-candidate.mjs'), checker);
+    git('init', '--quiet');
+    git('config', 'user.name', 'Support Agent Test');
+    git('config', 'user.email', 'support-agent-test@example.invalid');
+    writeFileSync(candidateFile, 'export const size = 1;\n');
+    git('add', '--', candidatePath);
+    git('commit', '--quiet', '-m', 'base');
+    const base = git('rev-parse', 'HEAD');
+    writeFileSync(candidateFile, 'x'.repeat(750 * 1024 + 1));
+    git('add', '--', candidatePath);
+    git('commit', '--quiet', '-m', 'oversized candidate');
+    const head = git('rev-parse', 'HEAD');
+
+    writeFileSync(candidateFile, 'export const size = 1;\n');
+    const result = spawnSync(process.execPath, [checker, '--range', `${base}..${head}`], {
+      cwd: temporaryDirectory,
+      encoding: 'utf8'
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /above the 768000 byte lightweight limit/u);
+
+    git('add', '--', candidatePath);
+    git('commit', '--quiet', '-m', 'small head');
+    writeFileSync(candidateFile, 'x'.repeat(750 * 1024 + 1));
+    git('add', '--', candidatePath);
+    writeFileSync(candidateFile, 'export const size = 1;\n');
+    const staged = spawnSync(process.execPath, [checker, '--staged'], {
+      cwd: temporaryDirectory,
+      encoding: 'utf8'
+    });
+    assert.notEqual(staged.status, 0);
+    assert.match(staged.stderr, /above the 768000 byte lightweight limit/u);
   } finally {
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }
@@ -596,24 +655,24 @@ test('DynamoDB event and conversation records write primary and scope index atom
     }
   });
 
-  assert.equal(sent.filter(command => command instanceof TransactWriteItemsCommand).length, 3);
-  assert.equal(sent[0] instanceof TransactWriteItemsCommand, true);
-  assert.equal(sent[1] instanceof TransactWriteItemsCommand, true);
-  assert.equal(sent[2] instanceof TransactWriteItemsCommand, true);
-  assert.equal(sent[0].input.TransactItems.filter(item => item.Put).length, 2);
-  assert.equal(sent[1].input.TransactItems.filter(item => item.Put).length, 2);
-  assert.equal(sent[2].input.TransactItems.filter(item => item.Put).length, 1);
-  assert.equal(sent[2].input.TransactItems.filter(item => item.Update).length, 1);
-  assert.equal(sent.filter(command => command instanceof UpdateItemCommand).length, 2);
+  const transactions = sent.filter(command => command instanceof TransactWriteItemsCommand);
+  assert.equal(transactions.length, 4);
+  assert.equal(transactions[0].input.TransactItems.filter(item => item.Put).length, 2);
+  assert.equal(transactions[1].input.TransactItems.filter(item => item.Put).length, 2);
+  for (const transaction of transactions.slice(2)) {
+    assert.equal(transaction.input.TransactItems.filter(item => item.Put).length, 1);
+    assert.equal(transaction.input.TransactItems.filter(item => item.Update).length, 1);
+  }
+  assert.equal(sent.filter(command => command instanceof UpdateItemCommand).length, 4);
   assert.deepEqual(
-    sent[0].input.TransactItems.map(item => item.Put.Item.entity_type.S).sort(),
+    transactions[0].input.TransactItems.map(item => item.Put.Item.entity_type.S).sort(),
     ['event', 'event_scope_index']
   );
   assert.deepEqual(
-    sent[1].input.TransactItems.map(item => item.Put.Item.entity_type.S).sort(),
+    transactions[1].input.TransactItems.map(item => item.Put.Item.entity_type.S).sort(),
     ['conversation_turn', 'conversation_turn_scope_index']
   );
-  const persistedTurns = sent[1].input.TransactItems
+  const persistedTurns = transactions[1].input.TransactItems
     .map(item => item.Put.Item)
     .map(item => JSON.parse(item.turn_json.S));
   assert.deepEqual(
@@ -622,7 +681,7 @@ test('DynamoDB event and conversation records write primary and scope index atom
   );
   assert.ok(persistedTurns.every(turn => turn.question.includes('Atomic conversation')));
   assert.doesNotMatch(JSON.stringify(persistedTurns), /alice\.customer@example\.com|4242 4242 4242 4242/u);
-  const persistedConversationItems = sent[1].input.TransactItems
+  const persistedConversationItems = transactions[1].input.TransactItems
     .map(item => item.Put.Item)
     .filter(item => item.entity_type.S === 'conversation_turn');
   assert.equal(
@@ -630,7 +689,7 @@ test('DynamoDB event and conversation records write primary and scope index atom
     'CONV#conversation_atomic#t=tenant_example#a=acct_demo#u=user_ops'
   );
   assert.equal(persistedConversationItems.length, 1);
-  const persistedEventValues = sent[0].input.TransactItems
+  const persistedEventValues = transactions[0].input.TransactItems
     .map(item => item.Put.Item.event_json.S)
     .join(' ');
   assert.doesNotMatch(persistedEventValues, /alice\.customer@example\.com/u);
@@ -662,7 +721,7 @@ test('DynamoDB interaction writes conversation, event, indexes, and idempotency 
 
   assert.equal(result.ok, true);
   assert.equal(result.reused, false);
-  assert.equal(sent.filter(command => command instanceof TransactWriteItemsCommand).length, 2);
+  assert.equal(sent.filter(command => command instanceof TransactWriteItemsCommand).length, 3);
   assert.equal(sent[0] instanceof PutItemCommand, true);
   assert.equal(sent[0].input.Item.status.S, 'processing');
   assert.equal(
@@ -670,9 +729,8 @@ test('DynamoDB interaction writes conversation, event, indexes, and idempotency 
     Math.floor(Date.parse(sent[0].input.Item.reserved_at.S) / 1000) + 7 * 86_400
   );
   assert.equal(sent[0].input.ConditionExpression.includes('attribute_not_exists(pk)'), true);
-  assert.equal(sent[1] instanceof TransactWriteItemsCommand, true);
-  assert.equal(sent[2] instanceof TransactWriteItemsCommand, true);
-  assert.ok(sent.filter(command => command instanceof UpdateItemCommand).length >= 2);
+  assert.equal(sent.filter(command => command instanceof TransactWriteItemsCommand).length, 3);
+  assert.ok(sent.filter(command => command instanceof UpdateItemCommand).length >= 4);
   assert.deepEqual(
     sent[1].input.TransactItems
       .filter(item => item.Put)
@@ -1037,7 +1095,7 @@ test('replaying a committed interaction retries a failed conversation-list marke
   const replay = await interactions.reserve(request);
 
   assert.equal(replay.replay, true);
-  assert.equal(markerWriteAttempts, 2);
+  assert.equal(markerWriteAttempts, 3);
   assert.equal(legacyTurnLookups, 1);
 });
 
@@ -1973,37 +2031,6 @@ test('DynamoDB exact conversation list does not trust colliding summary-index or
   ];
   const queryInputs = [];
   const client = createConversationListFakeClient(turns, queryInputs);
-  const originalSend = client.send.bind(client);
-  client.send = async command => {
-    if (command instanceof GetItemCommand && command.input.Key.pk.S.startsWith('CONVMIG#')) {
-      return {
-        Item: {
-          ...command.input.Key,
-          migration_complete: { S: 'true' }
-        }
-      };
-    }
-    if (
-      command instanceof QueryCommand
-      && command.input.ExpressionAttributeValues[':pk'].S.startsWith('CONVL#')
-    ) {
-      return {
-        Items: [{
-          conversation_id: { S: 'shared-conversation' },
-          sk: { S: 'CONV#TURN#2026-08-03T10:00:00.000Z#shared-conversation' },
-          summary_json: { S: JSON.stringify({
-            id: 'other-user-latest',
-            title: 'Other customer secret question',
-            question: 'Other customer secret question',
-            summary: 'Other customer secret answer',
-            answer_preview: 'Other customer secret answer',
-            updated_at: '2026-08-03T10:00:00.000Z'
-          }) }
-        }]
-      };
-    }
-    return originalSend(command);
-  };
   const conversations = createDynamoDbConversationStorePort({
     config: { runtimeTable: 'assistant-runtime-test' },
     getClient: () => client,
@@ -2019,10 +2046,116 @@ test('DynamoDB exact conversation list does not trust colliding summary-index or
   assert.equal(listed.conversations[0].question, 'My support question');
   assert.equal(listed.conversations[0].answer_preview, 'My support answer');
   assert.doesNotMatch(JSON.stringify(listed), /Other customer secret/u);
-  assert.equal(
-    queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVL#')),
-    false
-  );
+  assert.ok(queryInputs.some(input => /^CONVL#x=v2=/u.test(input.ExpressionAttributeValues[':pk'].S)));
+  assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVS#')));
+});
+
+test('DynamoDB exact conversation list pages from a collision-safe summary index without reading histories', async () => {
+  const queryInputs = [];
+  const summaries = Array.from({ length: 51 }, (_, index) => {
+    const receivedAt = new Date(Date.UTC(2026, 7, 3, 0, index)).toISOString();
+    const id = `turn_${index}`;
+    const conversationId = `conversation_${index}`;
+    const latestSortKey = `TURN#${receivedAt}#${id}`;
+    return {
+      conversation_id: { S: conversationId },
+      sk: { S: `CONV#${latestSortKey}#${encodeURIComponent(conversationId)}` },
+      summary_json: { S: JSON.stringify({
+        id,
+        title: `Question ${index}`,
+        question: `Question ${index}`,
+        summary: `Answer ${index}`,
+        answer_preview: `Answer ${index}`,
+        updated_at: receivedAt,
+        created_at: receivedAt,
+        turn_count: 200
+      }) }
+    };
+  }).reverse();
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        if (command instanceof GetItemCommand) {
+          assert.match(command.input.Key.pk.S, /^CONVMIG#x=v2=/u);
+          return { Item: { ...command.input.Key, migration_complete: { S: 'true' } } };
+        }
+        assert.ok(command instanceof QueryCommand);
+        const pk = command.input.ExpressionAttributeValues[':pk'].S;
+        queryInputs.push(command.input);
+        assert.match(pk, /^CONVL#x=v2=/u);
+        assert.equal(command.input.Limit, 51);
+        return { Items: summaries };
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  const listed = await conversations.list({
+    auth_context: scopedIdentity(),
+    exact_identity_scope: true,
+    limit: 50
+  });
+
+  assert.equal(listed.conversations.length, 50);
+  assert.equal(listed.pagination.has_more, true);
+  assert.equal(queryInputs.length, 1);
+});
+
+test('DynamoDB run idempotency keys preserve delimiter-containing identity boundaries', async () => {
+  const items = new Map();
+  const client = {
+    async send(command) {
+      if (command instanceof GetItemCommand) {
+        const key = `${command.input.Key.pk.S}|${command.input.Key.sk.S}`;
+        return { Item: items.get(key) };
+      }
+      assert.ok(command instanceof TransactWriteItemsCommand);
+      const puts = command.input.TransactItems.map(transaction => transaction.Put.Item);
+      if (puts.some(item => items.has(`${item.pk.S}|${item.sk.S}`))) {
+        throw Object.assign(new Error('conditional conflict'), { name: 'TransactionCanceledException' });
+      }
+      for (const item of puts) items.set(`${item.pk.S}|${item.sk.S}`, item);
+      return {};
+    }
+  };
+  const runs = createDynamoDbRunStorePort({
+    config: { runtimeTable: 'assistant-runtime-test', retentionDays: 30 },
+    getClient: () => client,
+    ensure: async () => {}
+  });
+  const firstIdentity = scopedIdentity({ tenant_id: 'a|b', account_id: 'c', user_id: 'same' });
+  const secondIdentity = scopedIdentity({ tenant_id: 'a', account_id: 'b|c', user_id: 'same' });
+  const input = identity => ({
+    idempotency_key: 'same-request',
+    caller: 'same-caller',
+    identity_scope: identity,
+    auth_context: identity,
+    message: `private-${identity.tenant_id}-${identity.account_id}`
+  });
+
+  const first = await runs.create(input(firstIdentity));
+  const legacyKey = createHash('sha256')
+    .update('same-request|same-caller|scoped|a|b|c|same')
+    .digest('hex');
+  const firstRunItem = [...items.values()].find(item => item.pk.S === `RUN#${first.run.id}`);
+  assert.ok(firstRunItem);
+  items.set(`IDEMPOTENCY#${legacyKey}|RUN`, {
+    pk: { S: `IDEMPOTENCY#${legacyKey}` },
+    sk: { S: 'RUN' },
+    run_id: { S: first.run.id }
+  });
+  const second = await runs.create(input(secondIdentity));
+  const replayFirst = await runs.create(input(firstIdentity));
+  const replaySecond = await runs.create(input(secondIdentity));
+
+  assert.notEqual(first.run.id, second.run.id);
+  assert.equal(second.reused, false);
+  assert.equal(replayFirst.run.id, first.run.id);
+  assert.equal(replayFirst.reused, true);
+  assert.equal(replaySecond.run.id, second.run.id);
+  assert.equal(replaySecond.reused, true);
+  assert.equal(await runs.get(first.run.id, { auth_context: secondIdentity }), null);
 });
 
 test('DynamoDB legacy summary backfill redacts PII in the current and cached list response', async () => {

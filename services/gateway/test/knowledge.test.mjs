@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   retrieveKnowledge,
@@ -52,6 +54,38 @@ test('knowledge retrieval uses configured, domain-neutral documents', async () =
   assert.equal(result.some((document) => document.id === 'private-account-a'), true);
   assert.equal(result.some((document) => document.id === 'private-account-b'), false);
   assert.equal(result[0].mount_id, 'support-knowledge-fixture');
+});
+
+test('knowledge JSON sources are rejected before reading when per-file or aggregate bounds are exceeded', async () => {
+  const temporaryDirectory = mkdtempSync(path.join(os.tmpdir(), 'support-agent-knowledge-size-'));
+  const retrieveFiles = paths => retrieveKnowledge({
+    message: 'help',
+    paths,
+    skillsEnabled: false,
+    fullKnowledgeEnabled: false
+  });
+  try {
+    const oversizedFile = path.join(temporaryDirectory, 'oversized.json');
+    writeFileSync(oversizedFile, '{}');
+    truncateSync(oversizedFile, 8 * 1024 * 1024 + 1);
+    await assert.rejects(
+      () => retrieveFiles([oversizedFile]),
+      error => error.code === 'knowledge_source_too_large'
+    );
+
+    const aggregatePaths = Array.from({ length: 5 }, (_, index) => {
+      const file = path.join(temporaryDirectory, `aggregate-${index}.json`);
+      writeFileSync(file, '{}');
+      truncateSync(file, 7 * 1024 * 1024);
+      return file;
+    });
+    await assert.rejects(
+      () => retrieveFiles(aggregatePaths),
+      error => error.code === 'knowledge_source_total_too_large'
+    );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
 });
 
 test('unscoped requesters receive public knowledge but not account-specific records', async () => {

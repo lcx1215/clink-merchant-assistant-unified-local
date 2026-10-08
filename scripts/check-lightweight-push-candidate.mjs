@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const options = parseArgs(process.argv.slice(2));
-const diffArgs = diffArgsFor(options);
+const diff = diffArgsFor(options);
 const retiredExactPaths = new Set([
   'config/routing.example.json',
   'services/gateway/package-lock.json',
@@ -78,7 +78,7 @@ const allowedExactPaths = new Set([
   'verification/context-scenarios.json',
   'verification/knowledge-golden-set.json'
 ]);
-const rows = execFileSync('git', diffArgs, { cwd: root, encoding: 'utf8' })
+const rows = execFileSync('git', diff.args, { cwd: root, encoding: 'utf8' })
   .trim()
   .split('\n')
   .filter(Boolean)
@@ -122,7 +122,7 @@ for (const row of rows) {
     continue;
   }
   if (!deleted) {
-    const size = fileSize(file);
+    const size = fileSize(file, diff.snapshot);
     regularBytes += size;
     if (size > maxFileBytes) {
       errors.push(`${status}\t${file}\tFile is ${size} byte(s), above the ${maxFileBytes} byte lightweight limit.`);
@@ -178,7 +178,12 @@ function parseArgs(args) {
 }
 
 function diffArgsFor(options) {
-  if (options.mode === 'worktree') return ['diff', '--name-status'];
+  if (options.mode === 'worktree') {
+    return {
+      args: ['diff', '--name-status'],
+      snapshot: { kind: 'worktree' }
+    };
+  }
   if (options.mode === 'range') {
     const { baseRef, comparison, headRef } = parseCommitRange(options.range);
     const base = resolveCommitReference(baseRef);
@@ -186,9 +191,15 @@ function diffArgsFor(options) {
     const diffBase = comparison === '...'
       ? resolveMergeBase(base, head)
       : base;
-    return ['diff', '--name-status', diffBase, head, '--'];
+    return {
+      args: ['diff', '--name-status', diffBase, head, '--'],
+      snapshot: { kind: 'commit', revision: head }
+    };
   }
-  return ['diff', '--cached', '--name-status'];
+  return {
+    args: ['diff', '--cached', '--name-status'],
+    snapshot: { kind: 'index' }
+  };
 }
 
 function parseCommitRange(value) {
@@ -284,7 +295,23 @@ function isAllowedFileShape(file) {
   return false;
 }
 
-function fileSize(file) {
+function fileSize(file, snapshot = { kind: 'worktree' }) {
+  if (snapshot.kind === 'commit' || snapshot.kind === 'index') {
+    const object = snapshot.kind === 'commit'
+      ? `${snapshot.revision}:${file}`
+      : `:${file}`;
+    try {
+      const size = Number(execFileSync('git', ['cat-file', '-s', object], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      }).trim());
+      if (!Number.isSafeInteger(size) || size < 0) throw new Error('invalid blob size');
+      return size;
+    } catch {
+      throw new Error(`Unable to measure candidate blob: ${file}`);
+    }
+  }
   if (!file || !fs.existsSync(path.join(root, file))) return 0;
   return fs.statSync(path.join(root, file)).size;
 }

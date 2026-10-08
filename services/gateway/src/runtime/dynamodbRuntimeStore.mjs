@@ -553,10 +553,11 @@ function storeStatus(config = {}) {
 async function createDynamoDbRun({ state, input }) {
   const idempotencyKey = input.idempotency_key || input.idempotencyKey || '';
   const idempotencyIndexKey = scopedIdempotencyKey(input, idempotencyKey);
+  const legacyIdempotencyIndexKey = legacyScopedIdempotencyKey(input, idempotencyKey);
 
-  if (idempotencyIndexKey) {
-    const existing = await getRunByIdempotencyKey({ state, idempotencyIndexKey });
-    if (existing) return { run: existing, reused: true };
+  for (const lookupKey of [...new Set([legacyIdempotencyIndexKey, idempotencyIndexKey].filter(Boolean))]) {
+    const existing = await getRunByIdempotencyKey({ state, idempotencyIndexKey: lookupKey });
+    if (isSameRunIdempotencyIdentity(existing, input)) return { run: existing, reused: true };
   }
 
   const now = new Date().toISOString();
@@ -609,9 +610,26 @@ async function createDynamoDbRun({ state, input }) {
   } catch (error) {
     if (!idempotencyIndexKey || !isConditionalCheckFailed(error)) throw error;
     const existing = await getRunByIdempotencyKey({ state, idempotencyIndexKey });
-    if (!existing) throw error;
+    if (!isSameRunIdempotencyIdentity(existing, input)) throw error;
     return { run: existing, reused: true };
   }
+}
+
+function isSameRunIdempotencyIdentity(run, input = {}) {
+  if (!run) return false;
+  const existingScope = identityScopeFromInput({ identity_scope: run.identity_scope });
+  const requestedScope = identityScopeFromInput(input);
+  const requestedIdempotencyKey = sanitizeRuntimeString(
+    input.idempotency_key || input.idempotencyKey || '',
+    300
+  );
+  return existingScope.scoped === requestedScope.scoped
+    && existingScope.tenant_id === requestedScope.tenant_id
+    && existingScope.account_id === requestedScope.account_id
+    && existingScope.user_id === requestedScope.user_id
+    && sanitizeRuntimeString(run.caller || '', 120)
+      === sanitizeRuntimeString(input.caller || '', 120)
+    && sanitizeRuntimeString(run.idempotency_key || '', 300) === requestedIdempotencyKey;
 }
 
 async function executeDynamoDbRun({ state, run, orchestrator }) {
@@ -750,7 +768,31 @@ async function listDynamoDbConversations({ state, input = {} }) {
   });
   const matching = [];
   const readBudget = createDynamoReadBudget(MAX_CONVERSATION_REQUEST_READ_UNITS);
-  // Legacy scope keys are delimiter-joined; exact reads must not trust shared summary caches.
+  if (!needsTurnsForFilter && exactIdentityScope && scopeKeys.length === 1) {
+    const exactScopeKey = exactScopeIndexKey(authContext);
+    let migrationComplete = false;
+    while (!migrationComplete && readBudget.remaining >= 128) {
+      migrationComplete = await advanceExactConversationListIndexMigration({
+        state,
+        legacyScopeKey: scopeKeys[0],
+        exactScopeKey,
+        identityScope: authContext,
+        readBudget
+      });
+    }
+    if (!migrationComplete) {
+      throw dynamoStoreError('conversation_list_index_migration_in_progress', 503);
+    }
+    return listDynamoDbConversationsFromIndex({
+      state,
+      requestId,
+      limit,
+      cursor,
+      scopeKeys: [exactScopeKey],
+      readBudget
+    });
+  }
+  // Exact, unfiltered reads use their own collision-safe summary partition above.
   if (!needsTurnsForFilter && !exactIdentityScope) {
     const indexesReady = await Promise.all(scopeKeys.map(scopeKey => (
       advanceConversationListIndexMigration({ state, scopeKey, readBudget })
@@ -1044,6 +1086,107 @@ async function advanceConversationListIndexMigration({ state, scopeKey, readBudg
   }
   for (const conversationId of conversationIds) {
     await refreshConversationListIndex({ state, scopeKey, conversationId, readBudget });
+  }
+
+  const lastSortKey = textAttr(items.at(-1)?.sk);
+  const complete = !page.LastEvaluatedKey;
+  const expressionAttributeValues = {
+    ':entity_type': s('conversation_list_index_migration'),
+    ':complete': s(complete ? 'true' : 'false'),
+    ':incomplete': s('false'),
+    ...(previousSortKey ? { ':previous': s(previousSortKey) } : {}),
+    ...(lastSortKey ? { ':last': s(lastSortKey) } : {})
+  };
+  const updateExpression = `SET entity_type = :entity_type, migration_complete = :complete${lastSortKey
+    ? ', last_sort_key = :last'
+    : ''}`;
+  const conditionExpression = previousSortKey
+    ? 'last_sort_key = :previous AND migration_complete = :incomplete'
+    : 'attribute_not_exists(last_sort_key) AND attribute_not_exists(migration_complete)';
+  try {
+    await state.getClient().send(new UpdateItemCommand({
+      TableName: state.config.runtimeTable,
+      Key: key,
+      UpdateExpression: updateExpression,
+      ConditionExpression: conditionExpression,
+      ExpressionAttributeValues: expressionAttributeValues
+    }));
+    return complete;
+  } catch (error) {
+    if (!isConditionalCheckFailed(error)) throw error;
+    const latest = await sendBudgetedGet({
+      state,
+      readBudget,
+      command: new GetItemCommand({
+        TableName: state.config.runtimeTable,
+        Key: key,
+        ConsistentRead: true
+      })
+    });
+    return latest.Item?.migration_complete?.S === 'true';
+  }
+}
+
+async function advanceExactConversationListIndexMigration({
+  state,
+  legacyScopeKey,
+  exactScopeKey,
+  identityScope,
+  readBudget
+}) {
+  const key = conversationListIndexMigrationKey(exactScopeKey);
+  const marker = await sendBudgetedGet({
+    state,
+    readBudget,
+    command: new GetItemCommand({
+      TableName: state.config.runtimeTable,
+      Key: key,
+      ConsistentRead: true
+    })
+  });
+  if (marker.Item?.migration_complete?.S === 'true') return true;
+  const previousSortKey = textAttr(marker.Item?.last_sort_key);
+  const page = await sendBudgetedQuery({
+    state,
+    readBudget,
+    limit: CONVERSATION_LIST_INDEX_MIGRATION_BATCH_SIZE,
+    command: new QueryCommand({
+      TableName: state.config.runtimeTable,
+      KeyConditionExpression: previousSortKey
+        ? 'pk = :pk AND sk > :after'
+        : 'pk = :pk AND begins_with(sk, :turn)',
+      ExpressionAttributeValues: previousSortKey
+        ? { ':pk': s(`CONVS#${legacyScopeKey}`), ':after': s(previousSortKey) }
+        : { ':pk': s(`CONVS#${legacyScopeKey}`), ':turn': s('TURN#') },
+      ConsistentRead: true,
+      Limit: CONVERSATION_LIST_INDEX_MIGRATION_BATCH_SIZE,
+      ScanIndexForward: true
+    })
+  });
+  const items = page.Items || [];
+  const conversationIds = new Set();
+  for (const item of items) {
+    const turn = parseJsonAttr(item.turn_json);
+    if (!turn || !canReadExactRuntimeScopedRecord(turn.identity_scope, identityScope)) continue;
+    const conversationId = sanitizeRuntimeString(turn.conversation_id || '', 180);
+    if (!conversationId) continue;
+    await updateConversationListMarker({
+      state,
+      turn,
+      scopeKey: exactScopeKey,
+      conversationId,
+      readBudget,
+      refreshIndex: false
+    });
+    conversationIds.add(conversationId);
+  }
+  for (const conversationId of conversationIds) {
+    await refreshConversationListIndex({
+      state,
+      scopeKey: exactScopeKey,
+      conversationId,
+      readBudget
+    });
   }
 
   const lastSortKey = textAttr(items.at(-1)?.sk);
@@ -1636,15 +1779,21 @@ async function refreshConversationListIndex({ state, scopeKey, conversationId, r
 }
 
 async function updateConversationListMarkers({ state, turns, readBudget }) {
-  const scopeKeys = [...new Set((turns || [])
-    .map(turn => scopeIndexKey(turn.identity_scope))
-    .filter(Boolean))];
   const conversationId = sanitizeRuntimeString(turns?.[0]?.conversation_id || '', 180);
   if (!conversationId) return;
-  for (const scopeKey of scopeKeys) {
-    const scopedTurns = turns
-      .filter(turn => scopeIndexKey(turn.identity_scope) === scopeKey)
-      .sort(compareTurns);
+  const turnsByScopeKey = new Map();
+  for (const turn of turns || []) {
+    for (const scopeKey of new Set([
+      scopeIndexKey(turn.identity_scope),
+      exactScopeIndexKey(turn.identity_scope)
+    ].filter(Boolean))) {
+      const scopedTurns = turnsByScopeKey.get(scopeKey) || [];
+      scopedTurns.push(turn);
+      turnsByScopeKey.set(scopeKey, scopedTurns);
+    }
+  }
+  for (const [scopeKey, scopeTurns] of turnsByScopeKey) {
+    const scopedTurns = scopeTurns.sort(compareTurns);
     const first = scopedTurns[0];
     const latest = scopedTurns.at(-1);
     if (!first || !latest) continue;
@@ -1663,15 +1812,26 @@ async function updateConversationListMarkers({ state, turns, readBudget }) {
   }
 }
 
-async function updateConversationListMarker({
-  state,
-  turn,
-  scopeKey = scopeIndexKey(turn?.identity_scope),
-  conversationId = turn?.conversation_id,
-  summary = null,
-  readBudget = null,
-  refreshIndex = true
-}) {
+async function updateConversationListMarker(options = {}) {
+  const {
+    state,
+    turn,
+    conversationId = turn?.conversation_id,
+    summary = null,
+    readBudget = null,
+    refreshIndex = true
+  } = options;
+  if (options.scopeKey === undefined && turn) {
+    const scopeKeys = new Set([
+      scopeIndexKey(turn.identity_scope),
+      exactScopeIndexKey(turn.identity_scope)
+    ].filter(Boolean));
+    for (const scopeKey of scopeKeys) {
+      await updateConversationListMarker({ ...options, scopeKey });
+    }
+    return;
+  }
+  const scopeKey = options.scopeKey || '';
   const safeConversationId = sanitizeRuntimeString(conversationId || '', 180);
   if (!scopeKey || !safeConversationId) return;
   if (summary) {
@@ -2660,6 +2820,17 @@ function scopeIndexKey(scopeValue = {}) {
   ].filter(Boolean).join('#');
 }
 
+function exactScopeIndexKey(scopeValue = {}) {
+  const scope = identityScopeFromInput({ identity_scope: scopeValue });
+  if (!scope.scoped || !scope.tenant_id || !scope.account_id || !scope.user_id) return '';
+  return `x=v2=${hashText(JSON.stringify([
+    'conversation-exact-scope-v2',
+    scope.tenant_id,
+    scope.account_id,
+    scope.user_id
+  ]))}`;
+}
+
 function scopeIndexKeysForRequester(scopeValue = {}, { exact = false } = {}) {
   const scope = identityScopeFromInput({ identity_scope: scopeValue });
   if (!scope.scoped || !scope.tenant_id) return [];
@@ -2700,6 +2871,21 @@ function sanitizeRuntimeString(value, maxLength) {
 }
 
 function scopedIdempotencyKey(input = {}, idempotencyKey = '') {
+  const key = sanitizeRuntimeString(idempotencyKey, 300);
+  if (!key) return '';
+  const scope = identityScopeFromInput(input);
+  return hashText(JSON.stringify([
+    'run-idempotency-v2',
+    key,
+    sanitizeRuntimeString(input.caller || '', 120),
+    scope.scoped ? 'scoped' : 'unscoped',
+    scope.tenant_id,
+    scope.account_id,
+    scope.user_id
+  ]));
+}
+
+function legacyScopedIdempotencyKey(input = {}, idempotencyKey = '') {
   const key = sanitizeRuntimeString(idempotencyKey, 300);
   if (!key) return '';
   const scope = identityScopeFromInput(input);
