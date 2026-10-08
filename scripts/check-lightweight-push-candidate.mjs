@@ -169,6 +169,7 @@ function parseArgs(args) {
   if (mode === 'range' && !range.trim()) {
     throw new Error('Missing value for --range, for example --range origin/test..HEAD');
   }
+  if (mode === 'range') parseCommitRange(range);
   return {
     mode,
     range,
@@ -178,8 +179,53 @@ function parseArgs(args) {
 
 function diffArgsFor(options) {
   if (options.mode === 'worktree') return ['diff', '--name-status'];
-  if (options.mode === 'range') return ['diff', '--name-status', options.range];
+  if (options.mode === 'range') {
+    const { baseRef, comparison, headRef } = parseCommitRange(options.range);
+    const base = resolveCommitReference(baseRef);
+    const head = resolveCommitReference(headRef);
+    const diffBase = comparison === '...'
+      ? resolveMergeBase(base, head)
+      : base;
+    return ['diff', '--name-status', diffBase, head, '--'];
+  }
   return ['diff', '--cached', '--name-status'];
+}
+
+function parseCommitRange(value) {
+  const range = String(value || '');
+  const match = range.match(/^([^\s]+?)(\.\.\.|\.\.)([^\s]+)$/u);
+  if (!match || range.length > 512) {
+    throw new Error('Invalid --range value; expected <base>..<head> or <base>...<head>');
+  }
+  return { baseRef: match[1], comparison: match[2], headRef: match[3] };
+}
+
+function resolveCommitReference(reference) {
+  try {
+    const resolved = execFileSync(
+      'git',
+      ['rev-parse', '--verify', '--end-of-options', `${reference}^{commit}`],
+      { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    ).trim();
+    if (!/^[0-9a-f]{40,64}$/iu.test(resolved)) throw new Error('not a commit');
+    return resolved;
+  } catch {
+    throw new Error('Invalid --range value; both references must resolve to commits');
+  }
+}
+
+function resolveMergeBase(base, head) {
+  try {
+    const resolved = execFileSync('git', ['merge-base', base, head], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+    if (!/^[0-9a-f]{40,64}$/iu.test(resolved)) throw new Error('not a commit');
+    return resolved;
+  } catch {
+    throw new Error('Invalid --range value; references have no merge base');
+  }
 }
 
 function parseNameStatus(line) {

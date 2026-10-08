@@ -1,5 +1,8 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   CreateTableCommand,
@@ -52,6 +55,36 @@ before(async () => {
 
 after(async () => {
   await inMemoryDynamoDb?.close();
+});
+
+test('lightweight upload checker rejects Git option injection and accepts commit ranges', () => {
+  const checker = path.join(packageRoot, 'scripts/check-lightweight-push-candidate.mjs');
+  const temporaryDirectory = mkdtempSync(path.join(os.tmpdir(), 'support-agent-git-range-'));
+  const outputFile = path.join(temporaryDirectory, 'git-diff-output.txt');
+  try {
+    for (const range of [
+      `--output=${outputFile}`,
+      `HEAD..--output=${outputFile}`
+    ]) {
+      const result = spawnSync(process.execPath, [checker, '--range', range], {
+        cwd: packageRoot,
+        encoding: 'utf8'
+      });
+      assert.notEqual(result.status, 0, `unexpectedly accepted range: ${range}`);
+      assert.equal(existsSync(outputFile), false);
+    }
+
+    for (const range of ['HEAD..HEAD', 'HEAD...HEAD']) {
+      const valid = spawnSync(process.execPath, [checker, `--range=${range}`], {
+        cwd: packageRoot,
+        encoding: 'utf8'
+      });
+      assert.equal(valid.status, 0, valid.stderr || valid.stdout);
+    }
+    assert.equal(existsSync(outputFile), false);
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
 });
 
 test('DynamoDB integration tests ignore runtime AWS variables and require an explicit loopback endpoint', () => {
@@ -1719,7 +1752,7 @@ test('DynamoDB conversation detail enforces a request-wide read budget without a
   assert.ok(offset < totalTurns);
 });
 
-test('DynamoDB conversation list applies cursors at storage and skips prior conversations', async () => {
+test('DynamoDB broad conversation list applies cursors at storage and skips prior conversations', async () => {
   const turns = [
     conversationTurn({
       conversation_id: 'conversation_latest',
@@ -1747,7 +1780,7 @@ test('DynamoDB conversation list applies cursors at storage and skips prior conv
 
   const first = await conversations.list({
     auth_context: scopedIdentity(),
-    exact_identity_scope: true,
+    exact_identity_scope: false,
     limit: 1
   });
   assert.equal(first.conversations[0].conversation_id, 'conversation_latest');
@@ -1761,7 +1794,7 @@ test('DynamoDB conversation list applies cursors at storage and skips prior conv
 
   const second = await conversations.list({
     auth_context: scopedIdentity(),
-    exact_identity_scope: true,
+    exact_identity_scope: false,
     cursor: first.pagination.next_cursor,
     limit: 1
   });
@@ -1781,7 +1814,7 @@ test('DynamoDB conversation list applies cursors at storage and skips prior conv
   );
 });
 
-test('DynamoDB conversation list migrates legacy turns once then reads the bounded summary index', async () => {
+test('DynamoDB broad conversation list migrates legacy turns once then reads the bounded summary index', async () => {
   const turns = [
     conversationTurn({
       conversation_id: 'conversation_cached',
@@ -1807,7 +1840,7 @@ test('DynamoDB conversation list migrates legacy turns once then reads the bound
     ensure: async () => {}
   });
 
-  const first = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: true });
+  const first = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: false });
   assert.equal(first.conversations[0].title, 'Latest question');
   assert.equal(first.conversations[0].summary, 'Latest answer');
   assert.equal(first.conversations[0].turn_count, 2);
@@ -1817,12 +1850,95 @@ test('DynamoDB conversation list migrates legacy turns once then reads the bound
   assert.ok(updateInputs.some(input => input.UpdateExpression.includes('REMOVE first_turn_json')));
 
   queryInputs.length = 0;
-  const second = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: true });
+  const second = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: false });
   assert.equal(second.conversations[0].title, 'Latest question');
   assert.equal(second.conversations[0].summary, 'Latest answer');
   assert.equal(second.conversations[0].turn_count, 2);
   assert.equal(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVS#')), false);
   assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVL#')));
+});
+
+test('DynamoDB exact conversation list does not trust colliding summary-index or marker keys', async () => {
+  const otherIdentity = scopedIdentity({
+    tenant_id: 'acme',
+    account_id: 'shop#u=other',
+    user_id: 'victim'
+  });
+  const requesterIdentity = scopedIdentity({
+    tenant_id: 'acme',
+    account_id: 'shop',
+    user_id: 'other#u=victim'
+  });
+  const turns = [
+    conversationTurn({
+      conversation_id: 'shared-conversation',
+      id: 'other-user-latest',
+      received_at: '2026-08-03T10:00:00.000Z',
+      identity_scope: otherIdentity,
+      question: 'Other customer secret question',
+      answer: 'Other customer secret answer'
+    }),
+    conversationTurn({
+      conversation_id: 'shared-conversation',
+      id: 'requester-turn',
+      received_at: '2026-08-03T09:00:00.000Z',
+      identity_scope: requesterIdentity,
+      question: 'My support question',
+      answer: 'My support answer'
+    })
+  ];
+  const queryInputs = [];
+  const client = createConversationListFakeClient(turns, queryInputs);
+  const originalSend = client.send.bind(client);
+  client.send = async command => {
+    if (command instanceof GetItemCommand && command.input.Key.pk.S.startsWith('CONVMIG#')) {
+      return {
+        Item: {
+          ...command.input.Key,
+          migration_complete: { S: 'true' }
+        }
+      };
+    }
+    if (
+      command instanceof QueryCommand
+      && command.input.ExpressionAttributeValues[':pk'].S.startsWith('CONVL#')
+    ) {
+      return {
+        Items: [{
+          conversation_id: { S: 'shared-conversation' },
+          sk: { S: 'CONV#TURN#2026-08-03T10:00:00.000Z#shared-conversation' },
+          summary_json: { S: JSON.stringify({
+            id: 'other-user-latest',
+            title: 'Other customer secret question',
+            question: 'Other customer secret question',
+            summary: 'Other customer secret answer',
+            answer_preview: 'Other customer secret answer',
+            updated_at: '2026-08-03T10:00:00.000Z'
+          }) }
+        }]
+      };
+    }
+    return originalSend(command);
+  };
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => client,
+    ensure: async () => {}
+  });
+
+  const listed = await conversations.list({
+    auth_context: requesterIdentity,
+    exact_identity_scope: true
+  });
+
+  assert.equal(listed.conversations.length, 1);
+  assert.equal(listed.conversations[0].question, 'My support question');
+  assert.equal(listed.conversations[0].answer_preview, 'My support answer');
+  assert.doesNotMatch(JSON.stringify(listed), /Other customer secret/u);
+  assert.equal(
+    queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVL#')),
+    false
+  );
 });
 
 test('DynamoDB legacy summary backfill redacts PII in the current and cached list response', async () => {
@@ -1840,8 +1956,8 @@ test('DynamoDB legacy summary backfill redacts PII in the current and cached lis
     ensure: async () => {}
   });
 
-  const first = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: true });
-  const second = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: true });
+  const first = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: false });
+  const second = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: false });
   for (const result of [first, second]) {
     assert.match(result.conversations[0].title, /\[redacted email\]/u);
     assert.match(result.conversations[0].summary, /\[redacted email\]/u);
@@ -1887,7 +2003,7 @@ test('DynamoDB conversation writes keep the bounded list summary current', async
     answer: { reply: 'Earlier answer', request_id: 'turn_written_first', intent: 'support' }
   });
 
-  const listed = await conversations.list({ auth_context: scope, exact_identity_scope: true });
+  const listed = await conversations.list({ auth_context: scope, exact_identity_scope: false });
   assert.equal(listed.conversations[0].conversation_id, 'conversation_written');
   assert.equal(listed.conversations[0].title, 'Follow-up');
   assert.equal(listed.conversations[0].summary, 'Current answer');

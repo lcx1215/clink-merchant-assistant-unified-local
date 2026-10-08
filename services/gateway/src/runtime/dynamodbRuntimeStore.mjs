@@ -742,7 +742,8 @@ async function listDynamoDbConversations({ state, input = {} }) {
   });
   const matching = [];
   const readBudget = createDynamoReadBudget(MAX_CONVERSATION_REQUEST_READ_UNITS);
-  if (!needsTurnsForFilter) {
+  // Legacy scope keys are delimiter-joined; exact reads must not trust shared summary caches.
+  if (!needsTurnsForFilter && !exactIdentityScope) {
     const indexesReady = await Promise.all(scopeKeys.map(scopeKey => (
       advanceConversationListIndexMigration({ state, scopeKey, readBudget })
     )));
@@ -798,16 +799,18 @@ async function listDynamoDbConversations({ state, input = {} }) {
       if (!canReadTurn(candidate.turn.identity_scope, authContext)) continue;
       seenConversationIds.add(conversationId);
 
-      const marker = await readConversationListMarker({
-        state,
-        scopeKey: candidate.scope_key,
-        conversationId,
-        readBudget
-      });
+      const marker = exactIdentityScope
+        ? null
+        : await readConversationListMarker({
+            state,
+            scopeKey: candidate.scope_key,
+            conversationId,
+            readBudget
+          });
       if (cursor && marker?.latest_sort_key && marker.latest_sort_key >= cursor.sort_key) continue;
 
       let turns = [];
-      let summary = !needsTurnsForFilter
+      let summary = !needsTurnsForFilter && !exactIdentityScope
         ? conversationListSummaryFromMarker(marker, conversationId)
         : null;
       if (!summary) {
@@ -824,14 +827,25 @@ async function listDynamoDbConversations({ state, input = {} }) {
         });
         turns = detail.turns || [];
         if (!turns.length) continue;
-        summary = conversationHistorySummary(turns);
+        const detailSummary = conversationHistorySummary(turns);
+        summary = {
+          ...detailSummary,
+          list_sort_key: conversationListIndexSortKey(
+            `TURN#${detailSummary.updated_at}#${detailSummary.id}`,
+            conversationId
+          )
+        };
       }
       const latestSortKey = `TURN#${summary.updated_at}#${summary.id}`;
       if (cursor && latestSortKey >= cursor.sort_key) {
-        if (turns.length) await updateConversationListMarkers({ state, turns, readBudget });
+        if (turns.length && !exactIdentityScope) {
+          await updateConversationListMarkers({ state, turns, readBudget });
+        }
         continue;
       }
-      if (turns.length) await updateConversationListMarkers({ state, turns, readBudget });
+      if (turns.length && !exactIdentityScope) {
+        await updateConversationListMarkers({ state, turns, readBudget });
+      }
       if (intent && !turns.some(turn => turn.intent === intent)) continue;
       if (
         fallback !== null
