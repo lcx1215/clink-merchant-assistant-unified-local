@@ -5,6 +5,7 @@ import {
   buildIntentProfile,
   detectIntent,
   handoffDecision,
+  isDirectOtherUserDataRequest,
   isUnsupportedQuestion
 } from './intents.mjs';
 import { assembleAnswerGrounding } from './grounding.mjs';
@@ -34,8 +35,19 @@ import {
 import { localizedText } from './language.mjs';
 import { normalizePublicDocumentationUrl } from './publicSources.mjs';
 import { isCustomerVisibleKnowledge } from './knowledgeVisibility.mjs';
+import {
+  canReadIdentityScopedRecord,
+  identityScopeFromRecord
+} from '../security/identityScope.mjs';
+import {
+  customerVisibleReply,
+  hasUnsafeExecutionClaim
+} from '../runtime/modelOutput.mjs';
 import { createWorkflowIoTracker } from './workflowIo.mjs';
 import { withOptionalAbortSignal } from '../shared/abort.mjs';
+
+const MAX_MODEL_REPLY_CHARS = 64_000;
+const MODEL_REPLY_DELTA_CHUNK_CHARS = 80;
 
 export function createOrchestrator(config, runtime = createDefaultRuntime(config)) {
   return {
@@ -74,18 +86,26 @@ async function answerAssistant(query, config, runtime, stream = {}) {
   let answerHandoffDecision = controlHandoffDecision;
   let effectiveQuery = query;
   let grounding = null;
-  if (controlIntentProfile.scope === 'other_user') {
-    answerHandoffDecision = handoffDecision();
-  }
 
   if (isUnsupportedQuestion(query)) {
     answerHandoffDecision = handoffDecision();
     answer = unsupportedQuestionAnswer(query, config);
+  } else if (
+    controlIntentProfile.scope === 'other_user'
+    && isDirectOtherUserDataRequest(query)
+  ) {
+    answerHandoffDecision = handoffDecision({
+      priority: 'P0',
+      type: 'sensitive_or_high_risk',
+      reason: 'other_user_data'
+    });
+    answer = otherUserDataBoundaryAnswer(query, config);
   } else {
     const groundingRead = await readGroundingPorts({
       query,
       runtime,
       workflowIo,
+      includePrivateContext: controlIntentProfile.scope !== 'other_user',
       signal: stream.signal
     });
     effectiveQuery = groundingRead.query;
@@ -108,7 +128,7 @@ async function answerAssistant(query, config, runtime, stream = {}) {
         });
     answerHandoffDecision = grounding.support_escalation;
     workflowIo.advance('grounded');
-    let replyDeltaEmitted = false;
+    let replyDeltaBuffer = '';
     let modelAnswer;
     let countedModelRequests = 0;
     const modelStarted = Date.now();
@@ -122,8 +142,11 @@ async function answerAssistant(query, config, runtime, stream = {}) {
         onReplyDelta: typeof stream.onReplyDelta === 'function'
           ? async (delta) => {
               if (suppressModelReplyDeltas) return;
-              if (String(delta || '')) replyDeltaEmitted = true;
-              await stream.onReplyDelta(delta);
+              const chunk = String(delta || '');
+              if (replyDeltaBuffer.length + chunk.length > MAX_MODEL_REPLY_CHARS) {
+                throw new Error('model_reply_too_large');
+              }
+              replyDeltaBuffer += chunk;
             }
           : undefined,
         onModelRequest() {
@@ -153,16 +176,24 @@ async function answerAssistant(query, config, runtime, stream = {}) {
         error.runContext = workflowIo.current();
         throw error;
       }
-      if (replyDeltaEmitted) {
-        error.runContext = workflowIo.current();
-        throw error;
-      }
       modelAnswer = degradedModelAnswer({
         config,
         grounding: modelGrounding,
         error,
         responseLanguage: effectiveQuery.response_language
       });
+    }
+    if (!String(modelAnswer?.reply || '').trim() && replyDeltaBuffer) {
+      modelAnswer = { ...modelAnswer, reply: replyDeltaBuffer };
+    }
+    modelAnswer = enforceModelPortOutputPolicy(
+      modelAnswer,
+      effectiveQuery.response_language
+    );
+    if (typeof stream.onReplyDelta === 'function' && !suppressModelReplyDeltas) {
+      for (const chunk of replyChunks(modelAnswer.reply)) {
+        await stream.onReplyDelta(chunk);
+      }
     }
     recordAnswerBoundaryIo(workflowIo, modelAnswer);
     answer = {
@@ -440,6 +471,10 @@ async function loadTrustedAdapterKnowledgeEvidence({
       }, signal));
       const document = result?.document;
       if (!isCustomerVisibleKnowledge(document)
+        || !canReadIdentityScopedRecord(
+          identityScopeFromRecord(document),
+          identityScope
+        )
         || document.citation_allowed === false
         || !normalizePublicDocumentationUrl(document.url)) continue;
       verified.push(document);
@@ -460,14 +495,19 @@ async function readGroundingPorts({
   query,
   runtime,
   workflowIo,
+  includePrivateContext = true,
   signal
 }) {
   assertGroundingPorts(runtime);
   const message = String(query.message || '');
   const pageContext = query.page_context || {};
-  const conversationRead = conversationMemoryReadRequest(query);
-  const hasBusinessContextPort = typeof runtime?.tools?.loadBusinessContext === 'function';
-  const hasSupportValidationPort = typeof runtime?.tools?.validateSupportInput === 'function';
+  const conversationRead = includePrivateContext
+    ? conversationMemoryReadRequest(query)
+    : null;
+  const hasBusinessContextPort = includePrivateContext
+    && typeof runtime?.tools?.loadBusinessContext === 'function';
+  const hasSupportValidationPort = includePrivateContext
+    && typeof runtime?.tools?.validateSupportInput === 'function';
   if (conversationRead && typeof runtime?.conversations?.get !== 'function') {
     throw runtimePortError('conversations.get');
   }
@@ -533,7 +573,10 @@ async function readGroundingPorts({
   }
   return {
     query: conversation,
-    knowledge: settledValue(reads[1]),
+    knowledge: filterKnowledgeForRequester(
+      settledValue(reads[1]),
+      query.identity_scope || query.auth_context || {}
+    ),
     businessContext: reads[2].status === 'fulfilled'
       ? settledValue(reads[2])
       : { ...unavailableBusinessContext(), error: 'adapter_unavailable' },
@@ -541,6 +584,120 @@ async function readGroundingPorts({
       ? normalizeSupportValidation(settledValue(reads[3]))
       : [{ status: 'unavailable' }]
   };
+}
+
+function filterKnowledgeForRequester(knowledge, requesterScope = {}) {
+  if (!Array.isArray(knowledge)) return [];
+  const canRead = (document) => {
+    if (!document || typeof document !== 'object' || Array.isArray(document)) return false;
+    return canReadIdentityScopedRecord(identityScopeFromRecord(document), requesterScope);
+  };
+  const filtered = knowledge.filter(canRead);
+  const fullContext = knowledge.full_knowledge_context;
+  if (fullContext && typeof fullContext === 'object' && !Array.isArray(fullContext)) {
+    filtered.full_knowledge_context = {
+      ...fullContext,
+      mounts: (Array.isArray(fullContext.mounts) ? fullContext.mounts : []).filter(canRead),
+      documents: (Array.isArray(fullContext.documents) ? fullContext.documents : []).filter(canRead)
+    };
+  }
+  if (knowledge.retrieval_meta && typeof knowledge.retrieval_meta === 'object') {
+    filtered.retrieval_meta = knowledge.retrieval_meta;
+  }
+  return filtered;
+}
+
+function enforceModelPortOutputPolicy(answer = {}, responseLanguage = 'zh-CN') {
+  const safeAnswer = answer && typeof answer === 'object' && !Array.isArray(answer)
+    ? answer
+    : {};
+  const rawReply = String(safeAnswer.reply || '');
+  const customerVisible = rawReply.length > MAX_MODEL_REPLY_CHARS
+    ? {
+        reply: localizedText('customer_visible_fallback', responseLanguage),
+        status: 'replaced_internal_terms'
+      }
+    : customerVisibleReply(rawReply, responseLanguage);
+  const unsafeExecutionClaim = hasUnsafeExecutionClaim(customerVisible.reply);
+  const toolResults = safeModelToolResults(safeAnswer.tool_results);
+  return {
+    ...safeAnswer,
+    reply: unsafeExecutionClaim
+      ? localizedText('execution_boundary', responseLanguage)
+      : customerVisible.reply,
+    confidence: Number.isFinite(Number(safeAnswer.confidence))
+      ? Math.max(0, Math.min(1, Number(safeAnswer.confidence)))
+      : 0,
+    needs_handoff: Boolean(safeAnswer.needs_handoff
+      || unsafeExecutionClaim
+      || customerVisible.status),
+    citations: unsafeExecutionClaim ? [] : safeAnswer.citations,
+    source: safeModelLabel(safeAnswer.source, 'runtime:model:adapter'),
+    knowledge_base: sanitizePageContextText(safeAnswer.knowledge_base || '', 160),
+    tool_results: [
+      ...toolResults,
+      ...(customerVisible.status || unsafeExecutionClaim ? [{
+        tool: 'model.answerBoundary',
+        status: unsafeExecutionClaim ? 'replaced_internal_terms' : customerVisible.status,
+        reason: unsafeExecutionClaim
+          ? 'unsafe_execution_claim_replaced'
+          : customerVisible.status === 'redacted_internal_terms'
+            ? 'customer_visible_internal_terms_redacted'
+            : 'customer_visible_internal_terms'
+      }] : [])
+    ]
+  };
+}
+
+function safeModelToolResults(value) {
+  return (Array.isArray(value) ? value : [])
+    .slice(0, 32)
+    .flatMap((result) => {
+      if (!result || typeof result !== 'object' || Array.isArray(result)) return [];
+      const tool = safeModelLabel(result.tool, '');
+      const status = safeModelToken(result.status, 48);
+      if (!tool || !status) return [];
+      const safe = { tool, status };
+      const schemaVersion = safeModelToken(result.schema_version, 80);
+      const reason = safeModelToken(result.reason, 120);
+      const apiStyle = safeModelToken(result.api_style, 40);
+      if (schemaVersion) safe.schema_version = schemaVersion;
+      if (reason) safe.reason = reason;
+      if (apiStyle) safe.api_style = apiStyle;
+      if (typeof result.fallback === 'boolean') safe.fallback = result.fallback;
+      for (const key of ['queued_ms', 'latency_ms', 'attempts']) {
+        const number = Number(result[key]);
+        if (Number.isFinite(number) && number >= 0 && number <= 86_400_000) {
+          safe[key] = number;
+        }
+      }
+      return [safe];
+    });
+}
+
+function safeModelLabel(value, fallback) {
+  if (typeof value !== 'string' || value.length > 160) return fallback;
+  const normalized = sanitizePageContextText(value, 160);
+  return normalized === value && /^[a-z][a-z0-9:_.+-]*$/i.test(value)
+    ? value
+    : fallback;
+}
+
+function safeModelToken(value, maxLength) {
+  if (typeof value !== 'string' || value.length > maxLength) return '';
+  const normalized = sanitizePageContextText(value, maxLength);
+  return normalized === value && /^[a-z][a-z0-9_.-]*$/i.test(value)
+    ? value
+    : '';
+}
+
+function replyChunks(reply = '') {
+  const characters = Array.from(String(reply || ''));
+  const chunks = [];
+  for (let index = 0; index < characters.length; index += MODEL_REPLY_DELTA_CHUNK_CHARS) {
+    chunks.push(characters.slice(index, index + MODEL_REPLY_DELTA_CHUNK_CHARS).join(''));
+  }
+  return chunks;
 }
 
 function normalizeSupportValidation(value) {
@@ -898,6 +1055,13 @@ function resolveRecoveredKnowledgeHandoff({
 }
 
 function unreliableAnswerDecision(answer = {}, config = {}) {
+  if (answerBoundaryReplacement(answer)) {
+    return handoffDecision({
+      priority: 'P2',
+      type: 'agent_unable_to_resolve_reliably',
+      reason: 'answer_boundary_replaced'
+    });
+  }
   const modelOutputInvalid = answer.model_output?.handoff_reason === 'structured_output_invalid'
     || (answer.tool_results || []).some((result) => (
       result?.tool === 'model.structuredOutput'
@@ -1121,6 +1285,23 @@ function unsupportedQuestionAnswer(query, config) {
         reason: 'unsupported_question'
       }
     ],
+    source: 'native-assembled',
+    knowledge_base: config.assistant.knowledgeBase
+  };
+}
+
+function otherUserDataBoundaryAnswer(query, config) {
+  return {
+    reply: localizedText('other_user_data', query.response_language),
+    intent: 'security',
+    confidence: 1,
+    needs_handoff: true,
+    citations: [],
+    tool_results: [{
+      tool: 'assistant.accessBoundary',
+      status: 'blocked',
+      reason: 'other_user_data'
+    }],
     source: 'native-assembled',
     knowledge_base: config.assistant.knowledgeBase
   };

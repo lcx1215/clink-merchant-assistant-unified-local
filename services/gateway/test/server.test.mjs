@@ -44,6 +44,30 @@ test('standard health probes are public and readiness checks runtime state', asy
   });
 });
 
+test('gateway launcher can bind a non-demo verifier to loopback explicitly', async () => {
+  const server = startGatewayServer({
+    config: testConfig({ PORT: '0' }),
+    listenHost: '127.0.0.1',
+    logger: { log() {}, warn() {} },
+    runtime: createRuntimeStub(),
+    configureRunStore: false,
+    nacosRegistrar: {
+      async start() {},
+      async stop() {},
+      assertReady() {}
+    }
+  });
+
+  try {
+    await waitFor(() => server.listening);
+    assert.equal(server.address().address, '127.0.0.1');
+    assert.equal(server.address().port > 0, true);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await server.nacosRegistrationStop;
+  }
+});
+
 test('gateway reports request and SSE endpoint lifecycles through one event loop monitor', async () => {
   const activities = [];
   let monitorCloseCalls = 0;
@@ -1995,6 +2019,80 @@ test('assistant API query releases its reservation when successful-answer commit
   assert.equal(reserveCount, 2);
   assert.equal(recordCount, 2);
   assert.equal(releaseCount, 1);
+});
+
+test('assistant API releases its reservation when both model generation and failure recording fail', async () => {
+  let activeReservation = null;
+  let reserveCount = 0;
+  let recordCount = 0;
+  let releaseCount = 0;
+  let modelCalls = 0;
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    async reserve() {
+      reserveCount += 1;
+      if (activeReservation) return { ok: true, in_progress: true, status: 'processing' };
+      activeReservation = {
+        ok: true,
+        reserved: true,
+        interactionKey: 'generation-failure',
+        token: `generation-failure-${reserveCount}`
+      };
+      return activeReservation;
+    },
+    async record() {
+      recordCount += 1;
+      if (recordCount === 1) {
+        throw Object.assign(new Error('failure receipt unavailable'), {
+          code: 'interaction_commit_unavailable'
+        });
+      }
+      return { ok: true, status: 'completed' };
+    },
+    async release({ reservation }) {
+      releaseCount += 1;
+      assert.deepEqual(reservation, activeReservation);
+      activeReservation = null;
+      return { ok: true, released: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      async askAssistant() {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          const error = new Error('provider unavailable');
+          error.code = 'provider_error';
+          throw error;
+        }
+        return { reply: 'A safe retry answer.', intent: 'general_support' };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const request = () => postJsonOptions({
+      request_id: 'req-generation-failure-record-failure',
+      idempotency_key: 'idem-generation-failure-record-failure',
+      message: 'How can I get help?'
+    });
+    const first = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, request());
+    assert.equal(first.status, 500);
+    assert.equal((await first.json()).error, 'provider_error');
+    assert.equal(releaseCount, 1);
+
+    const retry = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, request());
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.json()).reply, 'A safe retry answer.');
+  });
+
+  assert.equal(reserveCount, 2);
+  assert.equal(recordCount, 2);
+  assert.equal(releaseCount, 1);
+  assert.equal(modelCalls, 2);
 });
 
 test('assistant API cancellation aborts one model call, releases the reservation, and allows retry', async () => {

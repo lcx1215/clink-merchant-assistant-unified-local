@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '../src/config.mjs';
 import { assertRuntimeConfigReady } from '../src/server.mjs';
@@ -228,12 +229,50 @@ test('production requirements are injected by the host and never bundled as cred
 
 test('upload verification preserves local runtime state and blocks credential env files', () => {
   const verification = read('scripts/verify-upload-ready.sh');
+  const secretScanner = read('scripts/scan-secrets.sh');
   const launcher = read('deploy/start.sh');
 
   assert.match(launcher, /\.run\/agent\.env/);
   assert.doesNotMatch(verification, /rm\s+-rf[^\n]*\.(?:tmp|run)/);
   assert.match(verification, /-name '\.agent\.env' -o -name '\.agent\.env\.\*'/);
   assert.match(verification, /Upload-blocking transient files found/);
+  assert.match(verification, /scan-secrets\.sh/);
+  assert.doesNotMatch(secretScanner, /\|\|\s*true/u);
+});
+
+test('upload secret scanner distinguishes no matches from scanner failure', () => {
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-secret-scan-'));
+  const fakeBin = path.join(temporaryDirectory, 'bin');
+  const emptyBin = path.join(temporaryDirectory, 'empty-bin');
+  const fakeRg = path.join(fakeBin, 'rg');
+  const scanner = path.join(packageRoot, 'scripts/scan-secrets.sh');
+  fs.mkdirSync(fakeBin);
+  fs.mkdirSync(emptyBin);
+  try {
+    fs.writeFileSync(fakeRg, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const noMatches = spawnSync('/bin/bash', [scanner, temporaryDirectory], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH || ''}` }
+    });
+    assert.equal(noMatches.status, 0, noMatches.stderr || noMatches.stdout);
+
+    fs.writeFileSync(fakeRg, '#!/bin/sh\nexit 2\n', { mode: 0o755 });
+    const scanFailure = spawnSync('/bin/bash', [scanner, temporaryDirectory], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH || ''}` }
+    });
+    assert.equal(scanFailure.status, 2);
+    assert.match(scanFailure.stderr, /refusing upload readiness/u);
+
+    const missingScanner = spawnSync('/bin/bash', [scanner, temporaryDirectory], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: emptyBin }
+    });
+    assert.equal(missingScanner.status, 2);
+    assert.match(missingScanner.stderr, /ripgrep \(rg\) is required/u);
+  } finally {
+    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
 });
 
 test('the public API is versioned and transport-neutral', () => {

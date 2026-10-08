@@ -35,30 +35,7 @@ if [[ -n "$credential_env_hits" ]]; then
 fi
 
 echo "==> redacted secret scan"
-secret_hits=""
-for pattern in \
-  'gh[opsu]_[A-Za-z0-9_]{30,}' \
-  'github_pat_[A-Za-z0-9_]{20,}' \
-  'sk-[A-Za-z0-9_-]{20,}' \
-  'AKIA[0-9A-Z]{16}' \
-  '-----BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----'
-do
-  hits="$(rg -I -n --with-filename --no-heading --hidden \
-    --glob '!**/.git/**' \
-    --glob '!**/node_modules/**' \
-    --glob '!**/.tmp/**' \
-    --glob '!**/.run/**' \
-    -e "$pattern" . | awk -F: '{ print $1 ":" $2 }' | sort -u || true)"
-  if [[ -n "$hits" ]]; then
-    secret_hits="${secret_hits}${hits}"$'\n'
-  fi
-done
-
-if [[ -n "$secret_hits" ]]; then
-  echo "Potential secret-like values found; paths only:" >&2
-  printf '%s' "$secret_hits" | sort -u >&2
-  exit 1
-fi
+bash scripts/scan-secrets.sh "$ROOT"
 
 echo "==> transient artifact scan"
 artifact_hits="$(find . -path './.git' -prune -o -path './node_modules' -prune -o \

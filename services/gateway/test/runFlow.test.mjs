@@ -462,7 +462,7 @@ test('model failure before the first delta produces one degraded answer without 
   assert.match(answer.reply, /暂时无法生成可靠回答/);
 });
 
-test('model failure after the first delta terminates without a degraded second answer', async () => {
+test('model failure after a buffered delta hides the partial answer and returns one degraded answer', async () => {
   let modelCalls = 0;
   const deltas = [];
   const orchestrator = createOrchestrator(config, explicitPorts({
@@ -482,20 +482,17 @@ test('model failure after the first delta terminates without a degraded second a
     }
   }));
 
-  await assert.rejects(
-    () => orchestrator.askAssistant(query('req-stream-interrupted'), {
-      runContext: reservedContext('req-stream-interrupted'),
-      onReplyDelta(delta) {
-        deltas.push(delta);
-      }
-    }),
-    (error) => (
-      error?.code === 'stream_interrupted'
-      && error?.runContext?.io?.model_calls === 1
-    )
-  );
+  const answer = await orchestrator.askAssistant(query('req-stream-interrupted'), {
+    runContext: reservedContext('req-stream-interrupted'),
+    onReplyDelta(delta) {
+      deltas.push(delta);
+    }
+  });
   assert.equal(modelCalls, 1);
-  assert.deepEqual(deltas, ['partial']);
+  assert.deepEqual(deltas, [answer.reply]);
+  assert.doesNotMatch(deltas.join(''), /partial/u);
+  assert.equal(answer.model_status.degraded, true);
+  assert.match(answer.reply, /暂时无法生成可靠回答/u);
 });
 
 function reservedContext(requestId) {

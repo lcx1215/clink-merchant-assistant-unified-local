@@ -380,18 +380,26 @@ export function createGatewayServer(options = {}) {
             ).catch(() => null);
             return null;
           }
-          await workflowIo.run(
-            'interaction_commit',
-            () => recordAssistantFailureInteraction(runtime, {
-              endpoint,
-              input,
+          try {
+            await workflowIo.run(
+              'interaction_commit',
+              () => recordAssistantFailureInteraction(runtime, {
+                endpoint,
+                input,
+                reservation,
+                error,
+                runContext: error?.runContext || runContext,
+                runLogger,
+                config
+              })
+            );
+          } catch {
+            await releaseAssistantInteractionWithIo(
+              runtime,
               reservation,
-              error,
-              runContext: error?.runContext || runContext,
-              runLogger,
-              config
-            })
-          );
+              workflowIo
+            ).catch(() => null);
+          }
           throw error;
         }
         try {
@@ -652,8 +660,10 @@ export function startGatewayServer(options = {}) {
     });
   server.startupKnowledgeReadiness = startupKnowledgeReadiness;
 
-  const listenArgs = config.localDemo?.enabled
-    ? [config.port, '127.0.0.1']
+  const listenHost = options.listenHost
+    || (config.localDemo?.enabled ? '127.0.0.1' : '');
+  const listenArgs = listenHost
+    ? [config.port, listenHost]
     : [config.port];
   server.listen(...listenArgs, () => {
     const address = server.address();

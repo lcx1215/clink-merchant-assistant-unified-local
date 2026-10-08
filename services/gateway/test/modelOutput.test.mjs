@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildRemoteAnswerFromModelOutput,
+  hasUnsafeExecutionClaim,
   parseStructuredModelOutput
 } from '../src/runtime/modelOutput.mjs';
 import { buildProviderFailureAnswer } from '../src/runtime/modelProviders/common.mjs';
@@ -114,6 +115,21 @@ test('falls back when model returns plain text', () => {
 
   assert.equal(parsed.ok, false);
   assert.equal(parsed.reason, 'invalid_json');
+});
+
+test('a denial before a contrastive execution claim cannot mask the claim', () => {
+  assert.equal(
+    hasUnsafeExecutionClaim('I cannot verify the refund, although I already approved it.'),
+    true
+  );
+  assert.equal(
+    hasUnsafeExecutionClaim('Although I cannot verify the refund, I already approved it.'),
+    true
+  );
+  assert.equal(
+    hasUnsafeExecutionClaim('I cannot verify or approve the refund.'),
+    false
+  );
 });
 
 test('structured output parser rejects empty, non-object, missing reply, and invalid citation ids', () => {

@@ -120,6 +120,7 @@ export async function runInternalTopologyVerification({
     };
     agentServer = startGatewayServer({
       config,
+      listenHost: '127.0.0.1',
       logger: quietLogger,
       runLogger(line) {
         runLogs.push(JSON.parse(line));

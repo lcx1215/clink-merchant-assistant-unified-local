@@ -141,6 +141,90 @@ test('model knowledge tools redact private documents and reject internal workflo
   });
 });
 
+test('model knowledge tools recheck identity scope on every adapter result', async () => {
+  const requester = {
+    scoped: true,
+    tenant_id: 'tenant-a',
+    account_id: 'account-a',
+    user_id: 'user-a'
+  };
+  const tenantB = {
+    scoped: true,
+    tenant_id: 'tenant-b',
+    account_id: 'account-b',
+    user_id: 'user-b'
+  };
+  const publicDocument = {
+    id: 'public-policy',
+    title: 'Public policy',
+    content: 'PUBLIC_SCOPE_FACT',
+    visibility: 'public',
+    url: 'https://docs.example.test/public'
+  };
+  const requesterDocument = {
+    id: 'requester-doc',
+    title: 'Requester document',
+    content: 'REQUESTER_SCOPE_FACT',
+    visibility: 'customer',
+    identity_scope: requester,
+    url: 'https://docs.example.test/requester'
+  };
+  const otherTenantDocument = {
+    id: 'other-tenant-doc',
+    title: 'OTHER_TENANT_TITLE_SENTINEL',
+    content: 'OTHER_TENANT_CONTENT_SENTINEL',
+    visibility: 'customer',
+    identity_scope: tenantB,
+    url: 'https://docs.example.test/other-tenant'
+  };
+  const conflictingScopeDocument = {
+    id: 'conflicting-scope-doc',
+    title: 'CONFLICTING_SCOPE_SENTINEL',
+    content: 'CONFLICTING_SCOPE_SENTINEL',
+    visibility: 'customer',
+    identity_scope: requester,
+    metadata: { identity_scope: tenantB },
+    url: 'https://docs.example.test/conflict'
+  };
+  const knowledgePort = {
+    async listMounts() {
+      return {
+        mounts: [
+          { id: 'public-mount', name: 'Public docs', visibility: 'public' },
+          { id: 'private-mount', name: 'OTHER_TENANT_MOUNT_SENTINEL', visibility: 'public', identity_scope: tenantB }
+        ]
+      };
+    },
+    async search() {
+      return { results: [publicDocument, requesterDocument, otherTenantDocument, conflictingScopeDocument] };
+    },
+    async loadDocument({ id }) {
+      return {
+        document: id === 'other-tenant-doc' ? otherTenantDocument : requesterDocument,
+        adjacent_documents: [otherTenantDocument, publicDocument]
+      };
+    }
+  };
+  const session = createKnowledgeToolSession({
+    knowledgePort,
+    identityScope: requester
+  });
+
+  const mounts = JSON.parse(await session.execute('list_knowledge_mounts', {}));
+  const search = JSON.parse(await session.execute('search_knowledge', { query: 'support' }));
+  const loaded = JSON.parse(await session.execute('load_knowledge_document', {
+    id: 'other-tenant-doc'
+  }));
+  const visible = JSON.stringify({ mounts, search, loaded, evidence: session.evidence });
+
+  assert.deepEqual(mounts.mounts.map(mount => mount.id), ['public-mount']);
+  assert.deepEqual(search.results.map(document => document.id), ['public-policy', 'requester-doc']);
+  assert.equal(loaded.status, 'not_found');
+  assert.deepEqual(loaded.adjacent_documents.map(document => document.id), ['public-policy']);
+  assert.doesNotMatch(visible, /OTHER_TENANT_|CONFLICTING_SCOPE_/u);
+  assert.match(visible, /PUBLIC_SCOPE_FACT|REQUESTER_SCOPE_FACT/u);
+});
+
 test('customer model input excludes explicitly internal knowledge even when other labels say customer-visible', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'customer-model-knowledge-'));
   const knowledgePath = path.join(directory, 'knowledge.json');

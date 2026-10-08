@@ -637,18 +637,20 @@ function isSameRunIdempotencyIdentity(run, input = {}) {
 }
 
 async function executeDynamoDbRun({ state, run, orchestrator }) {
+  const claim = await claimQueuedDynamoDbRun({ state, run });
+  if (!claim.claimed) return claim.run;
+  const claimedRun = claim.run;
   try {
-    await updateDynamoDbRun({ state, id: run.id, patch: { status: 'running' } });
     const executionInput = {
-      ...run.input,
-      request_id: safeCorrelationId(run.input?.request_id || run.id),
-      auth_context: run.identity_scope,
-      identity_scope: run.identity_scope
+      ...claimedRun.input,
+      request_id: safeCorrelationId(claimedRun.input?.request_id || claimedRun.id),
+      auth_context: claimedRun.identity_scope,
+      identity_scope: claimedRun.identity_scope
     };
     const result = await orchestrator.askAssistant(executionInput);
     return updateDynamoDbRun({
       state,
-      id: run.id,
+      id: claimedRun.id,
       patch: {
         status: 'succeeded',
         result,
@@ -658,7 +660,7 @@ async function executeDynamoDbRun({ state, run, orchestrator }) {
   } catch (error) {
     return updateDynamoDbRun({
       state,
-      id: run.id,
+      id: claimedRun.id,
       patch: {
         status: 'failed',
         error: {
@@ -666,6 +668,34 @@ async function executeDynamoDbRun({ state, run, orchestrator }) {
         }
       }
     });
+  }
+}
+
+async function claimQueuedDynamoDbRun({ state, run }) {
+  const updated = {
+    ...run,
+    status: 'running',
+    updated_at: new Date().toISOString()
+  };
+  try {
+    await state.getClient().send(new PutItemCommand({
+      TableName: state.config.runtimeTable,
+      Item: runItem(
+        updated,
+        scopedIdempotencyKey(updated.input || {}, updated.idempotency_key),
+        state.config.retentionDays
+      ),
+      ConditionExpression: '#status = :queued',
+      ExpressionAttributeNames: { '#status': 'status' },
+      ExpressionAttributeValues: { ':queued': s('queued') }
+    }));
+    return { claimed: true, run: updated };
+  } catch (error) {
+    if (!isConditionalCheckFailed(error)) throw error;
+    return {
+      claimed: false,
+      run: await getDynamoDbRun({ state, id: run.id })
+    };
   }
 }
 
@@ -792,6 +822,8 @@ async function listDynamoDbConversations({ state, input = {} }) {
       requestId,
       limit,
       cursor,
+      authContext,
+      exactIdentityScope,
       scopeKeys: [exactScopeKey],
       readBudget
     });
@@ -807,6 +839,8 @@ async function listDynamoDbConversations({ state, input = {} }) {
         requestId,
         limit,
         cursor,
+        authContext,
+        exactIdentityScope,
         scopeKeys,
         readBudget
       });
@@ -955,6 +989,8 @@ async function listDynamoDbConversationsFromIndex({
   requestId,
   limit,
   cursor,
+  authContext,
+  exactIdentityScope,
   scopeKeys,
   readBudget
 }) {
@@ -977,7 +1013,30 @@ async function listDynamoDbConversationsFromIndex({
       seen.add(id);
       return true;
     });
-  const page = conversations.slice(0, limit);
+  const page = [];
+  for (const conversation of conversations.slice(0, limit)) {
+    const detail = await getDynamoDbConversation({
+      state,
+      input: {
+        conversation_id: conversation.conversation_id,
+        request_id: requestId,
+        auth_context: authContext,
+        exact_identity_scope: exactIdentityScope
+      },
+      maxScannedTurns: MAX_CONVERSATION_SUMMARY_SCAN_TURNS,
+      readBudget
+    });
+    if (!detail?.turns?.length) continue;
+    const authorizedSummary = conversationHistorySummary(detail.turns);
+    page.push({
+      ...conversation,
+      ...authorizedSummary,
+      list_sort_key: conversationListIndexSortKey(
+        `TURN#${authorizedSummary.updated_at}#${authorizedSummary.id}`,
+        authorizedSummary.conversation_id
+      )
+    });
+  }
   const hasMore = conversations.length > limit;
   const nextCursor = hasMore && page.length > 0
     ? encodeConversationCursor(page.at(-1))

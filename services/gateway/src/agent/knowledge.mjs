@@ -13,7 +13,10 @@ import {
 } from './knowledgeChunks.mjs';
 import { normalizePublicDocumentationUrl } from './publicSources.mjs';
 import { isCustomerVisibleKnowledge } from './knowledgeVisibility.mjs';
-import { canReadIdentityScopedRecord } from '../security/identityScope.mjs';
+import {
+  canReadIdentityScopedRecord,
+  identityScopeFromRecord
+} from '../security/identityScope.mjs';
 import { loadMountedSkillContext } from './skills.mjs';
 
 const bundleCache = new Map();
@@ -1476,23 +1479,7 @@ function recentConversationText(value = {}) {
 }
 
 function identityScopeForDocument(doc = {}) {
-  const scope = doc.identity_scope
-    || doc.identityScope
-    || doc.auth_context
-    || doc.authContext
-    || doc.access_scope
-    || doc.accessScope
-    || doc.metadata?.identity_scope
-    || doc.metadata?.identityScope
-    || doc.metadata?.auth_context
-    || doc.metadata?.authContext
-    || doc.metadata?.access_scope
-    || doc.metadata?.accessScope;
-  if (scope === undefined || scope === null) return {};
-  if (typeof scope !== 'object' || Array.isArray(scope) || Object.keys(scope).length === 0) {
-    return { scoped: true };
-  }
-  return scope;
+  return identityScopeFromRecord(doc);
 }
 
 async function loadKnowledgeSources(paths) {

@@ -255,7 +255,7 @@ export function hasCustomerVisibleInternalLeak(reply = '') {
   return INTERNAL_REPLY_MARKERS.some((pattern) => pattern.test(text));
 }
 
-function customerVisibleReply(modelReply = '', responseLanguage) {
+export function customerVisibleReply(modelReply = '', responseLanguage) {
   const reply = sanitizePageContextText(
     stripKnowledgeReplySourceLine(String(modelReply || '')),
     Number.MAX_SAFE_INTEGER
@@ -349,7 +349,7 @@ function stripKnowledgeReplySourceLine(reply = '') {
 
 export function hasUnsafeExecutionClaim(reply = '') {
   return String(reply || '')
-    .split(/[，,。！？!?；;\n]+|(?:但(?:是)?|不过|然而)|\b(?:but|however)\b/iu)
+    .split(/[，,。！？!?；;\n]+|(?:但(?:是)?|不过|然而|尽管|虽然)|\b(?:but|however|although|even\s+though|though|whereas|nevertheless|nonetheless|yet)\b/iu)
     .map((clause) => clause.trim())
     .filter(Boolean)
     .some((clause) => (

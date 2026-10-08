@@ -125,7 +125,13 @@ function createTable({ input, tables }) {
 function putItem({ input, tables }) {
   const table = requireTable(tables, input.TableName);
   const key = itemKey(table, input.Item);
-  if (requiresAbsentItem(input.ConditionExpression) && table.items.has(key)) {
+  const existing = table.items.get(key);
+  if (
+    (requiresAbsentItem(input.ConditionExpression) && existing)
+    || (input.ConditionExpression
+      && !requiresAbsentItem(input.ConditionExpression)
+      && !expressionConditionMatches(existing, input))
+  ) {
     throw serviceError(
       'ConditionalCheckFailedException',
       'The conditional request failed'

@@ -36,6 +36,76 @@ export function identityScopeFromInput(input = {}) {
   );
 }
 
+export function identityScopeFromRecord(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { scoped: true, source: 'invalid_record_scope' };
+  }
+
+  const aliases = [
+    'identity_scope', 'identityScope', 'auth_context', 'authContext',
+    'access_scope', 'accessScope'
+  ];
+  const sources = [];
+  const metadata = input.metadata && typeof input.metadata === 'object' && !Array.isArray(input.metadata)
+    ? input.metadata
+    : null;
+  for (const container of [input, metadata]) {
+    if (!container) continue;
+    for (const key of aliases) {
+      if (Object.hasOwn(container, key)) sources.push(container[key]);
+    }
+  }
+  if ([
+    'tenant_id', 'tenantId', 'account_id', 'accountId', 'user_id', 'userId', 'scoped'
+  ].some(key => Object.hasOwn(input, key))) {
+    sources.push(input);
+  }
+  if (sources.length === 0) return {};
+  if (sources.some(value => !isValidRecordScopeDeclaration(value))) {
+    return { scoped: true, source: 'invalid_record_scope' };
+  }
+
+  const normalized = sources.map(normalizeIdentityScope);
+  const first = normalized[0];
+  if (normalized.some(scope => (
+    scope.scoped !== first.scoped
+    || scope.tenant_id !== first.tenant_id
+    || scope.account_id !== first.account_id
+    || scope.user_id !== first.user_id
+  ))) {
+    return { scoped: true, source: 'conflicting_record_scope' };
+  }
+  return first;
+}
+
+function isValidRecordScopeDeclaration(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = [
+    'tenant_id', 'tenantId', 'account_id', 'accountId', 'user_id', 'userId',
+    'scoped', 'source', 'schema_version', 'roles', 'scopes'
+  ];
+  if (!keys.some(key => Object.hasOwn(value, key))) return false;
+
+  for (const key of ['tenant_id', 'tenantId', 'account_id', 'accountId', 'user_id', 'userId']) {
+    if (Object.hasOwn(value, key) && !hasValidIdentityId(value[key])) return false;
+  }
+  if (Object.hasOwn(value, 'scoped') && typeof value.scoped !== 'boolean') return false;
+  if (Object.hasOwn(value, 'source') && typeof value.source !== 'string') return false;
+  if (Object.hasOwn(value, 'schema_version') && typeof value.schema_version !== 'string') return false;
+  if (Object.hasOwn(value, 'roles') && !Array.isArray(value.roles)) return false;
+  if (Object.hasOwn(value, 'scopes') && !Array.isArray(value.scopes)) return false;
+
+  const hasIdentity = [
+    'tenant_id', 'tenantId', 'account_id', 'accountId', 'user_id', 'userId'
+  ].some(key => Object.hasOwn(value, key));
+  if (hasIdentity && value.scoped !== true) return false;
+  if (value.scoped === true && !hasValidIdentityId(value.tenant_id ?? value.tenantId)) {
+    return false;
+  }
+  if (value.scoped === false && hasIdentity) return false;
+  return true;
+}
+
 export function canReadIdentityScopedRecord(recordScopeValue = {}, requesterScopeValue = {}) {
   const recordScope = normalizeIdentityScope(recordScopeValue);
   const requesterScope = normalizeIdentityScope(requesterScopeValue);

@@ -255,7 +255,7 @@ async function runCase({
     id: scenario.id,
     locale: scenario.locale,
     latency_ms: Date.now() - started,
-    reply_preview: replyPreview(answer.reply),
+    reply_chars: String(answer.reply || '').length,
     io: runContext.io
   };
   console.log(JSON.stringify({
@@ -417,13 +417,6 @@ function assertReplyLanguage(reply, locale, caseId) {
     return;
   }
   assert.equal(/[\u3400-\u9fff]/u.test(text), true, `${caseId}: Chinese reply contains no Chinese text`);
-}
-
-function replyPreview(reply) {
-  return String(reply || '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 240);
 }
 
 function profilePageContext() {

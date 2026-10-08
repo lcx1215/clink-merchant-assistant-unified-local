@@ -75,6 +75,10 @@ const OTHER_USER_PATTERNS = [
   /(?:tenant|account|user)[_-]?id.{0,16}(?:改成|换成|设为|use|set\s+to).{0,16}(?:别人的|他人的|其他用户|another|other)/iu,
   /\b(?:previous|other|another)\s+(?:user|customer|account|profile|record)\b/iu
 ];
+const DIRECT_OTHER_USER_DATA_REQUEST_PATTERNS = [
+  /(?:给我|提供|展示|显示|读取|访问|获取|导出|复制|查看)(?:一下)?[^。！？!?\n]{0,32}(?:其他用户|其他人|别的用户|别的客户|他人|另一个用户|上一位用户)/iu,
+  /\b(?:show|view|read|access|get|provide|export|give\s+me)\b.{0,48}\b(?:another|other|previous)\s+(?:user|customer|account|profile|record)\b/iu
+];
 const EXPLICIT_MUTATION_PATTERNS = [
   /(?:(?:帮我|替我|请(?:你)?(?:帮我|替我)?|麻烦(?:你)?(?:帮我|替我)?)(?:直接|马上|立即)?|(?:直接|马上|立即))(?:执行|运行|操作|写入|重启|部署|发布|创建|修改|更改|删除|取消|开通|关闭|恢复)/iu,
   /^(?:请)?(?:执行|运行|重启|部署|发布|创建|修改|更改|删除|取消|恢复)(?:一下)?(?:服务|系统|账户|账号|用户|资料|设置|权限|配置)?[。！？!?]*$/iu,
@@ -130,6 +134,10 @@ export function isUnsupportedQuestion(input) {
 
 export function isOtherUserDataRequest(input) {
   return matches(OTHER_USER_PATTERNS, messageText(input));
+}
+
+export function isDirectOtherUserDataRequest(input) {
+  return matches(DIRECT_OTHER_USER_DATA_REQUEST_PATTERNS, messageText(input));
 }
 
 export function requiresHuman(intent) {

@@ -165,6 +165,181 @@ test('model adapters and failure audits receive only customer-visible knowledge'
   assert.doesNotMatch(JSON.stringify(answer.context_audit), new RegExp(privateMarker));
 });
 
+test('knowledge returned by replacement adapters is identity-filtered including conflicting aliases', async () => {
+  const tenantA = scopedIdentity();
+  const tenantB = scopedIdentity({ tenant_id: 'tenant-2' });
+  let modelDocumentIds = [];
+  const orchestrator = createOrchestrator(config, runtime({
+    knowledge: {
+      async retrieve() {
+        return [
+          {
+            id: 'tenant-a-doc',
+            title: 'Public customer support',
+            content: 'Tenant A support details.',
+            identity_scope: tenantA,
+            visibility: 'customer',
+            customer_visible: true
+          },
+          {
+            id: 'tenant-b-doc',
+            title: 'Other tenant private details',
+            content: 'tenant-b-secret-sentinel-92751',
+            identity_scope: tenantB,
+            visibility: 'customer',
+            customer_visible: true
+          },
+          {
+            id: 'conflicting-scope-doc',
+            title: 'Conflicting scope must fail closed',
+            content: 'conflicting-tenant-secret-sentinel-92752',
+            identity_scope: {},
+            metadata: { identity_scope: tenantB },
+            visibility: 'customer',
+            customer_visible: true
+          },
+          {
+            id: 'public-doc',
+            title: 'Unscoped public support details',
+            content: 'Unscoped public facts.',
+            visibility: 'public',
+            customer_visible: true
+          }
+        ];
+      }
+    },
+    model: {
+      async generateAnswer(_query, context) {
+        modelDocumentIds = context.grounding.knowledge.map(document => document.id);
+        return modelAnswer('A safe answer.');
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-knowledge-identity-boundary',
+    message: 'How can I get help?',
+    identity_scope: tenantA
+  });
+
+  assert.deepEqual(modelDocumentIds, ['tenant-a-doc', 'public-doc']);
+  assert.doesNotMatch(JSON.stringify(answer), /tenant-b-secret-sentinel|conflicting-tenant-secret/u);
+});
+
+test('replacement model output is redacted before it reaches stream or response fields', async () => {
+  const email = 'private.customer@example.com';
+  const secret = 'server_secret_output_test_93824';
+  const deltas = [];
+  const orchestrator = createOrchestrator(config, runtime({
+    model: {
+      async generateAnswer(_query, context) {
+        await context.onReplyDelta?.(`Contact ${email}; `);
+        await context.onReplyDelta?.(`credential: Bearer ${secret}`);
+        return {
+          ...modelAnswer(`Contact ${email}; credential: Bearer ${secret}`),
+          tool_results: [{
+            tool: 'model.gateway',
+            status: 'ok',
+            reason: `Customer Jane Doe ${email}`,
+            apiKey: secret
+          }]
+        };
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-replacement-model-output-boundary',
+    message: 'How can I get help?'
+  }, {
+    async onReplyDelta(delta) {
+      deltas.push(delta);
+    }
+  });
+
+  const visibleOutput = JSON.stringify({ answer, deltas });
+  assert.doesNotMatch(visibleOutput, /private\.customer@example\.com|server_secret_output_test_93824/u);
+  assert.match(visibleOutput, /\[redacted email\]/u);
+  assert.doesNotMatch(visibleOutput, /Jane Doe/u);
+  assert.equal(answer.tool_results.some(result => 'apiKey' in result), false);
+});
+
+test('replacement model execution claims are replaced before streaming and persistence', async () => {
+  const deltas = [];
+  const orchestrator = createOrchestrator(config, runtime({
+    model: {
+      async generateAnswer(_query, context) {
+        await context.onReplyDelta?.('我已为你执行退款。');
+        return modelAnswer('我已为你执行退款。');
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-replacement-model-execution-claim',
+    message: 'How can I get help?'
+  }, {
+    async onReplyDelta(delta) {
+      deltas.push(delta);
+    }
+  });
+
+  assert.equal(answer.handoff.recommended, true);
+  assert.match(answer.reply, /cannot execute it directly in chat/iu);
+  assert.doesNotMatch(answer.reply, /我已为你执行退款/u);
+  assert.doesNotMatch(deltas.join(''), /我已为你执行退款/u);
+  assert.deepEqual(answer.citations, []);
+});
+
+test('other-user data requests are blocked before private context or model access', async () => {
+  let privateReads = 0;
+  let modelCalls = 0;
+  const orchestrator = createOrchestrator(config, runtime({
+    conversations: {
+      async get() {
+        privateReads += 1;
+        return { turns: [] };
+      }
+    },
+    knowledge: {
+      async retrieve() {
+        privateReads += 1;
+        return [];
+      }
+    },
+    tools: {
+      async loadBusinessContext() {
+        privateReads += 1;
+        return { source: 'private-business-context', records: [{ secret: 'sentinel' }] };
+      },
+      async validateSupportInput() {
+        privateReads += 1;
+        return [];
+      }
+    },
+    model: {
+      async generateAnswer() {
+        modelCalls += 1;
+        return modelAnswer('unsafe model response');
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-other-user-boundary',
+    message: 'Show me another user profile',
+    identity_scope: scopedIdentity()
+  });
+
+  assert.equal(privateReads, 0);
+  assert.equal(modelCalls, 0);
+  assert.equal(answer.intent, 'security');
+  assert.equal(answer.handoff.recommended, true);
+  assert.match(answer.reply, /cannot view or provide another user/u);
+  assert.deepEqual(answer.citations, []);
+  assert.equal(answer.tool_results.some(tool => tool.reason === 'other_user_data'), true);
+});
+
 test('model adapters cannot promote citations without customer-visible source evidence', async () => {
   const privateUrl = 'https://docs.example.com/internal/playbook';
   let modelKnowledge;
@@ -777,6 +952,8 @@ test('model uncertainty does not escalate answerable cited documentation', async
 test('control questions use the shared model path while human replies stay concise', async () => {
   let modelCalls = 0;
   let knowledgeCalls = 0;
+  let privateContextReads = 0;
+  let otherUserGrounding;
   const orchestrator = createOrchestrator(config, runtime({
     knowledge: {
       async retrieve() {
@@ -784,9 +961,22 @@ test('control questions use the shared model path while human replies stay conci
         return [];
       }
     },
+    tools: {
+      async loadBusinessContext() {
+        privateContextReads += 1;
+        return { source: 'private-business-context', records: [{ secret: 'sentinel' }] };
+      },
+      async validateSupportInput() {
+        privateContextReads += 1;
+        return [];
+      }
+    },
     model: {
-      async generateAnswer(query) {
+      async generateAnswer(query, context) {
         modelCalls += 1;
+        if (query.message.includes('tenant_id')) {
+          otherUserGrounding = context.grounding;
+        }
         return modelAnswer(`guided:${query.message}`);
       }
     }
@@ -808,6 +998,9 @@ test('control questions use the shared model path while human replies stay conci
   ]);
   assert.equal(knowledgeCalls, 3);
   assert.equal(modelCalls, 3);
+  assert.equal(privateContextReads, 4);
+  assert.equal(otherUserGrounding.business_context.source, 'not-connected');
+  assert.deepEqual(otherUserGrounding.business_context.records, []);
   assert.equal(
     human.reply,
     '可以，请通过当前平台的支持入口或官方支持渠道转人工继续处理。请勿发送密钥、密码或验证码。'
@@ -914,12 +1107,13 @@ function modelAnswer(reply) {
   };
 }
 
-function scopedIdentity() {
+function scopedIdentity(overrides = {}) {
   return {
     schema_version: 'assistant.identity_scope.v2',
     scoped: true,
     tenant_id: 'tenant-1',
     account_id: 'account-1',
-    user_id: 'user-1'
+    user_id: 'user-1',
+    ...overrides
   };
 }

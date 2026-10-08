@@ -2127,13 +2127,64 @@ test('DynamoDB broad conversation list migrates legacy turns once then reads the
   assert.equal(updateInputs.some(input => input.UpdateExpression.includes('first_turn_json =')), false);
   assert.ok(updateInputs.some(input => input.UpdateExpression.includes('REMOVE first_turn_json')));
 
+  turns.splice(turns.findIndex(turn => turn.id === 'turn_cached_first'), 1);
+  client.setIndexedTurnCount('conversation_cached', 99);
   queryInputs.length = 0;
   const second = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: false });
   assert.equal(second.conversations[0].title, 'Latest question');
   assert.equal(second.conversations[0].summary, 'Latest answer');
-  assert.equal(second.conversations[0].turn_count, 2);
+  assert.equal(second.conversations[0].turn_count, 1);
   assert.equal(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVS#')), false);
   assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVL#')));
+  assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONV#')));
+});
+
+test('DynamoDB broad conversation list rebuilds summaries from authorized turns after index collisions', async () => {
+  const foreignIdentity = scopedIdentity({
+    tenant_id: 'acme',
+    account_id: 'shop#u=other',
+    user_id: 'victim'
+  });
+  const requesterIdentity = scopedIdentity({
+    tenant_id: 'acme',
+    account_id: 'shop',
+    user_id: 'other#u=victim'
+  });
+  const turns = [
+    conversationTurn({
+      conversation_id: 'shared-conversation',
+      id: 'foreign-latest',
+      received_at: '2026-08-03T10:00:00.000Z',
+      identity_scope: foreignIdentity,
+      question: 'Other customer secret question',
+      answer: 'Other customer secret answer'
+    }),
+    conversationTurn({
+      conversation_id: 'shared-conversation',
+      id: 'requester-turn',
+      received_at: '2026-08-03T09:00:00.000Z',
+      identity_scope: requesterIdentity,
+      question: 'My support question',
+      answer: 'My support answer'
+    })
+  ];
+  const client = createConversationListFakeClient(turns);
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => client,
+    ensure: async () => {}
+  });
+
+  const listed = await conversations.list({
+    auth_context: requesterIdentity,
+    exact_identity_scope: false
+  });
+
+  assert.equal(listed.conversations.length, 1);
+  assert.equal(listed.conversations[0].question, 'My support question');
+  assert.equal(listed.conversations[0].answer_preview, 'My support answer');
+  assert.equal(listed.conversations[0].turn_count, 1);
+  assert.doesNotMatch(JSON.stringify(listed), /Other customer secret/u);
 });
 
 test('DynamoDB exact conversation list does not trust colliding summary-index or marker keys', async () => {
@@ -2186,7 +2237,7 @@ test('DynamoDB exact conversation list does not trust colliding summary-index or
   assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVS#')));
 });
 
-test('DynamoDB exact conversation list pages from a collision-safe summary index without reading histories', async () => {
+test('DynamoDB exact conversation list reconciles retained turn counts with collision-safe summaries', async () => {
   const queryInputs = [];
   const summaries = Array.from({ length: 51 }, (_, index) => {
     const receivedAt = new Date(Date.UTC(2026, 7, 3, 0, index)).toISOString();
@@ -2219,9 +2270,24 @@ test('DynamoDB exact conversation list pages from a collision-safe summary index
         assert.ok(command instanceof QueryCommand);
         const pk = command.input.ExpressionAttributeValues[':pk'].S;
         queryInputs.push(command.input);
-        assert.match(pk, /^CONVL#x=v2=/u);
-        assert.equal(command.input.Limit, 51);
-        return { Items: summaries };
+        if (pk.startsWith('CONVL#')) {
+          assert.match(pk, /^CONVL#x=v2=/u);
+          assert.equal(command.input.Limit, 51);
+          return { Items: summaries };
+        }
+        assert.match(pk, /^CONV#conversation_\d+(?:#|$)/u);
+        const conversationId = pk.split('#')[1];
+        const summary = summaries.find(item => item.conversation_id.S === conversationId);
+        const summaryValue = JSON.parse(summary.summary_json.S);
+        const turn = {
+          ...summaryValue,
+          conversation_id: conversationId,
+          received_at: summaryValue.updated_at,
+          identity_scope: scopedIdentity(),
+          question: summaryValue.question,
+          answer: summaryValue.summary
+        };
+        return { Items: [{ turn_json: { S: JSON.stringify(turn) } }] };
       }
     }),
     ensure: async () => {}
@@ -2235,7 +2301,9 @@ test('DynamoDB exact conversation list pages from a collision-safe summary index
 
   assert.equal(listed.conversations.length, 50);
   assert.equal(listed.pagination.has_more, true);
-  assert.equal(queryInputs.length, 1);
+  assert.equal(queryInputs.filter(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVL#')).length, 1);
+  assert.equal(queryInputs.filter(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONV#')).length, 100);
+  assert.equal(listed.conversations.every(conversation => conversation.turn_count === 1), true);
 });
 
 test('DynamoDB run idempotency keys preserve delimiter-containing identity boundaries', async () => {
@@ -2362,7 +2430,7 @@ test('DynamoDB conversation writes keep the bounded list summary current', async
   assert.equal(listed.conversations[0].summary, 'Current answer');
   assert.equal(listed.conversations[0].turn_count, 2);
   assert.equal(listed.conversations[0].id, 'turn_written_latest');
-  assert.equal(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONV#')), false);
+  assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONV#')));
   assert.equal(updateInputs.some(input => input.UpdateExpression.includes('first_turn_json =')), false);
   assert.ok(updateInputs.some(input => input.UpdateExpression.includes('REMOVE first_turn_json')));
 });
@@ -2719,6 +2787,45 @@ test('runtime DynamoDB battery persists runs, events, conversations, and scoped 
   assert.equal(executedRunInput.request_id, 'req_dynamodb_runtime');
   assert.deepEqual(executedRunInput.auth_context, first.run.identity_scope);
   assert.deepEqual(executedRunInput.identity_scope, first.run.identity_scope);
+
+  const duplicateCandidate = await firstRuntime.runs.create({
+    ...input,
+    request_id: 'req_dynamodb_duplicate_run',
+    idempotency_key: 'dynamodb-duplicate-run-idempotency-key'
+  });
+  let duplicateExecutionCalls = 0;
+  let markExecutionStarted;
+  let finishExecution;
+  const executionStarted = new Promise(resolve => { markExecutionStarted = resolve; });
+  const executionGate = new Promise(resolve => { finishExecution = resolve; });
+  const firstExecution = firstRuntime.runs.execute(duplicateCandidate.run, {
+    async askAssistant(runInput) {
+      duplicateExecutionCalls += 1;
+      markExecutionStarted();
+      await executionGate;
+      return { request_id: runInput.request_id, reply: 'single execution result' };
+    }
+  });
+  await executionStarted;
+  const duplicateExecution = await firstRuntime.runs.execute(duplicateCandidate.run, {
+    async askAssistant() {
+      duplicateExecutionCalls += 1;
+      return { reply: 'duplicate execution must not run' };
+    }
+  });
+  assert.equal(duplicateExecution.status, 'running');
+  finishExecution();
+  const completedDuplicate = await firstExecution;
+  assert.equal(completedDuplicate.status, 'succeeded');
+  const repeatedExecution = await firstRuntime.runs.execute(duplicateCandidate.run, {
+    async askAssistant() {
+      duplicateExecutionCalls += 1;
+      return { reply: 'completed runs must not rerun' };
+    }
+  });
+  assert.equal(repeatedExecution.status, 'succeeded');
+  assert.equal(duplicateExecutionCalls, 1);
+
   await firstRuntime.events.record({
     caller: 'node-test',
     auth_context: scopedIdentity(),
@@ -2931,6 +3038,16 @@ function createConversationListFakeClient(turns = [], queryInputs = [], updateIn
   const countedTurns = new Set();
   const indexItems = new Map();
   return {
+    setIndexedTurnCount(conversationId, count) {
+      for (const [key, item] of indexItems) {
+        if (item.conversation_id?.S !== conversationId || !item.summary_json?.S) continue;
+        const summary = JSON.parse(item.summary_json.S);
+        indexItems.set(key, {
+          ...item,
+          summary_json: { S: JSON.stringify({ ...summary, turn_count: count }) }
+        });
+      }
+    },
     async send(command) {
       if (command instanceof TransactWriteItemsCommand) {
         const countMarker = command.input.TransactItems

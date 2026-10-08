@@ -1,6 +1,10 @@
 import { normalizePublicDocumentationUrl } from '../../agent/publicSources.mjs';
 import { sanitizeKnowledgeText, sanitizePageContextText } from '../../agent/contextAudit.mjs';
 import { isCustomerVisibleKnowledge } from '../../agent/knowledgeVisibility.mjs';
+import {
+  canReadIdentityScopedRecord,
+  identityScopeFromRecord
+} from '../../security/identityScope.mjs';
 
 export const KNOWLEDGE_TOOL_LIMITS = Object.freeze({
   maxRounds: 4,
@@ -164,7 +168,7 @@ export function createKnowledgeToolSession({
           identity_scope: identityScope,
           signal
         });
-        result = projectCustomerVisibleToolResult(name, result);
+        result = projectCustomerVisibleToolResult(name, result, identityScope);
       } catch (error) {
         return recoverableToolErrorResult({
           error,
@@ -284,10 +288,15 @@ function hasKnowledgeTools(port) {
   );
 }
 
-function projectCustomerVisibleToolResult(name, value = {}) {
+function projectCustomerVisibleToolResult(name, value = {}, identityScope = {}) {
+  const canRead = (document) => isCustomerVisibleKnowledge(document)
+    && canReadIdentityScopedRecord(
+      identityScopeFromRecord(document),
+      identityScope
+    );
   if (name === 'list_knowledge_mounts') {
     const mounts = (Array.isArray(value.mounts) ? value.mounts : [])
-      .filter(isCustomerVisibleKnowledge)
+      .filter(canRead)
       .map((mount) => ({
         id: sanitizePageContextText(mount.id, 160),
         name: sanitizePageContextText(mount.name, 160),
@@ -303,7 +312,7 @@ function projectCustomerVisibleToolResult(name, value = {}) {
   }
   if (name === 'search_knowledge') {
     const results = (Array.isArray(value.results) ? value.results : [])
-      .filter(isCustomerVisibleKnowledge)
+      .filter(canRead)
       .map(safeCustomerVisibleDocument);
     return {
       schema_version: sanitizePageContextText(value.schema_version, 80),
@@ -313,11 +322,11 @@ function projectCustomerVisibleToolResult(name, value = {}) {
     };
   }
   if (name === 'load_knowledge_document') {
-    const document = isCustomerVisibleKnowledge(value.document)
+    const document = canRead(value.document)
       ? safeCustomerVisibleDocument(value.document)
       : null;
     const adjacentDocuments = (Array.isArray(value.adjacent_documents) ? value.adjacent_documents : [])
-      .filter(isCustomerVisibleKnowledge)
+      .filter(canRead)
       .map(safeCustomerVisibleDocument);
     return {
       schema_version: sanitizePageContextText(value.schema_version, 80),

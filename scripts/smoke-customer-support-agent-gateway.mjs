@@ -67,7 +67,7 @@ async function postJson(path, headers, body) {
     try {
       parsed = text ? JSON.parse(text) : null;
     } catch {
-      throw new Error(`${path} did not return JSON: ${text.slice(0, 120).replace(/\s+/g, ' ')}`);
+      throw new Error(`${path} did not return JSON`);
     }
     return { status: response.status, body: parsed };
   } finally {
@@ -77,7 +77,7 @@ async function postJson(path, headers, body) {
 
 function assertStatus(label, response, expected) {
   if (response.status !== expected) {
-    throw new Error(`${label} expected HTTP ${expected}, got ${response.status}: ${JSON.stringify(response.body).slice(0, 240)}`);
+    throw new Error(`${label} expected HTTP ${expected}, got ${response.status}`);
   }
 }
 

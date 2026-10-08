@@ -17,7 +17,7 @@ echo "Checking forbidden secret-bearing files..."
 if find "$ROOT" \
   \( -path "$ROOT/.git" -o -path "$ROOT/node_modules" -o -path "*/node_modules" \) -prune -o \
   \( -name ".agent.env" -o -name ".agent.env.*" -o -path "*/.run/agent.env" -o -path "*/.run/agent.env.*" \) \
-  -type f -print | grep -q .; then
+  -type f -print | awk 'END { exit (NR == 0) }'; then
   find "$ROOT" \
     \( -path "$ROOT/.git" -o -path "$ROOT/node_modules" -o -path "*/node_modules" \) -prune -o \
     \( -name ".agent.env" -o -name ".agent.env.*" -o -path "*/.run/agent.env" -o -path "*/.run/agent.env.*" \) \
@@ -28,7 +28,7 @@ fi
 if find "$ROOT" \
   \( -path "$ROOT/.git" -o -path "$ROOT/.run" -o -path "$ROOT/.tmp" -o -path "$ROOT/node_modules" -o -path "*/node_modules" \) -prune -o \
   \( -name ".env" -o \( -name ".env.*" ! -name ".env.example" \) -o -name "auth.json" -o -name "*.pem" -o -name "*.key" -o -name "*.token" -o -name "*.secret" \) \
-  -type f -print | grep -q .; then
+  -type f -print | awk 'END { exit (NR == 0) }'; then
   find "$ROOT" \
     \( -path "$ROOT/.git" -o -path "$ROOT/.run" -o -path "$ROOT/.tmp" -o -path "$ROOT/node_modules" -o -path "*/node_modules" \) -prune -o \
     \( -name ".env" -o \( -name ".env.*" ! -name ".env.example" \) -o -name "auth.json" -o -name "*.pem" -o -name "*.key" -o -name "*.token" -o -name "*.secret" \) \
@@ -40,7 +40,7 @@ echo "Checking archive/build/runtime artifacts..."
 if find "$ROOT" \
   \( -path "$ROOT/.git" -o -path "$ROOT/.run" -o -path "$ROOT/.tmp" -o -path "$ROOT/node_modules" -o -path "*/node_modules" \) -prune -o \
   \( -name "*.tar.gz" -o -name "*.tgz" -o -name "*.zip" -o -name "*.log" -o -name "*.pid" \) \
-  -type f -print | grep -q .; then
+  -type f -print | awk 'END { exit (NR == 0) }'; then
   find "$ROOT" \
     \( -path "$ROOT/.git" -o -path "$ROOT/.run" -o -path "$ROOT/.tmp" -o -path "$ROOT/node_modules" -o -path "*/node_modules" \) -prune -o \
     \( -name "*.tar.gz" -o -name "*.tgz" -o -name "*.zip" -o -name "*.log" -o -name "*.pid" \) \

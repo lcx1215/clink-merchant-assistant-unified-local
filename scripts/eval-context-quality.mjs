@@ -330,7 +330,8 @@ function checkReplyIncludes({ failures, reply, expected }) {
       failures.push({
         field: 'reply_includes',
         expected: item,
-        actual: text.slice(0, 240)
+        actual_present: Boolean(text),
+        actual_chars: text.length
       });
     }
   }
@@ -440,11 +441,15 @@ function weakestContextQuality(labels) {
 }
 
 function portablePath(filePath) {
-  const normalized = path.resolve(filePath).replaceAll(path.sep, '/');
-  const marker = '/';
-  const index = normalized.indexOf(marker);
-  if (index >= 0) return `${normalized.slice(index + marker.length)}`;
-  return path.basename(filePath);
+  const absolutePath = path.resolve(filePath);
+  const relativePath = path.relative(packageRoot, absolutePath);
+  if (
+    relativePath === '' ||
+    (relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath))
+  ) {
+    return relativePath.replaceAll(path.sep, '/') || '.';
+  }
+  return '[external scenario file]';
 }
 
 async function main() {
