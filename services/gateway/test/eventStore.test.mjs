@@ -136,13 +136,14 @@ test('event persistence minimizes PII identifiers and sensitive metadata keys', 
         ssn: pii[2],
         date_of_birth: pii[3],
         social_security_number: pii[2],
-        notes: `SSN: ${pii[2]}; DOB: ${pii[3]}`,
+        notes: `SSN: ${pii[2]}; DOB: ${pii[3]}; Social_Security_Number: ${pii[2]}`,
         safe_status: 'open'
       },
       metadata: {
         dob: pii[3],
         ssn: pii[2],
-        status: 'active'
+        status: 'active',
+        note: 'date_of_birth: 1984年2月3日'
       }
     }]
   }).events;
@@ -153,5 +154,7 @@ test('event persistence minimizes PII identifiers and sensitive metadata keys', 
   assert.equal(event.payload.date_of_birth, '[redacted]');
   assert.equal(event.payload.social_security_number, '[redacted]');
   assert.equal(event.metadata.dob, '[redacted]');
+  assert.doesNotMatch(event.payload.notes, /123-45-6789/u);
+  assert.doesNotMatch(event.metadata.note, /1984年2月3日/u);
   assert.equal(event.metadata.status, 'active');
 });

@@ -7,6 +7,8 @@
     "example_knowledge": "knowledge/support-knowledge.example.json",
     "web_integration": "integrations/web-widget/",
     "deployment_notes": "deploy/DEPLOY.md",
+    "public_api_contract": "docs/api/openapi.json",
+    "retention_backfill": "scripts/backfill-dynamodb-retention.mjs",
     "verification_scenarios": "verification/context-scenarios.json"
   },
   "local_profile": {
@@ -26,7 +28,8 @@
     "runtime-injected model credentials",
     "reviewed organization-specific knowledge",
     "network restrictions and request limits",
-    "durable runtime storage when conversation persistence is required"
+    "durable runtime storage when conversation persistence is required",
+    "explicit DynamoDB retention and active TTL when DynamoDB storage is enabled"
   ],
   "secret_policy": "No live credentials or customer records are included. Inject secrets at runtime and never expose them to browser code.",
   "deployment_boundary": "The package does not include host login, customer data systems, cloud credentials, or production infrastructure.",

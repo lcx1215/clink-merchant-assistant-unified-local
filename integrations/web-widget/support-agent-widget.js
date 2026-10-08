@@ -25,6 +25,8 @@ const widgetStyles = `
   .error { color: #a33a40; }
 `;
 
+import { publicWidgetPageContext } from './publicPageContext.mjs';
+
 class CustomerSupportAgentWidget extends HTMLElement {
   #conversationId = globalThis.crypto?.randomUUID?.() || `conversation-${Date.now()}`;
   #busy = false;
@@ -69,11 +71,7 @@ class CustomerSupportAgentWidget extends HTMLElement {
           request_id: globalThis.crypto?.randomUUID?.() || `request-${Date.now()}`,
           conversation: { conversation_id: this.#conversationId },
           message,
-          page_context: {
-            url: globalThis.location?.pathname || '',
-            title: globalThis.document?.title || '',
-            product_area: this.getAttribute('product-area') || ''
-          }
+          page_context: publicWidgetPageContext(config)
         })
       });
       const body = await response.json().catch(() => ({}));

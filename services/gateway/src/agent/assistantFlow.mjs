@@ -11,6 +11,7 @@ import {
   localizedText,
   resolveResponseLanguage
 } from './language.mjs';
+import { firstNonEmptyString, safeCorrelationId } from '../shared/strings.mjs';
 
 const REQUEST_FIELD_LIMITS = Object.freeze({
   request_id: 120,
@@ -68,6 +69,7 @@ export function assertAssistantRequestEnvelope(input, {
   validateOptionalStringAliases(input, ['quick_question'], 'quick_question');
   validateOptionalObjectAliases(input, ['page_context', 'pageContext'], 'page_context');
   validateOptionalObjectAliases(input, ['conversation'], 'conversation');
+  validateConversationIds(input);
   validateOptionalObjectAliases(input, ['metadata'], 'metadata');
   validateOptionalObjectAliases(input, ['user'], 'user');
 
@@ -118,7 +120,7 @@ export function normalizeAssistantQuery(input = {}) {
   const conversation = normalizeConversation(input.conversation || {});
 
   return {
-    request_id: input.request_id || input.requestId || crypto.randomUUID(),
+    request_id: safeCorrelationId(firstNonEmptyString(input.request_id, input.requestId)),
     idempotency_key: input.idempotency_key || input.idempotencyKey || '',
     caller: input.caller || '',
     experiment: input.experiment || null,
@@ -167,10 +169,6 @@ function validateOptionalObjectAliases(input, aliases, field) {
   }
 }
 
-function firstNonEmptyString(...values) {
-  return values.find(value => typeof value === 'string' && value.trim()) || '';
-}
-
 function isPlainObject(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
@@ -188,6 +186,25 @@ function requestValidationError(code) {
   return error;
 }
 
+function validateConversationIds(input) {
+  const aliases = [
+    ['conversation_id', input.conversation_id],
+    ['conversationId', input.conversationId],
+    ['id', input.conversation?.id],
+    ['conversation.conversation_id', input.conversation?.conversation_id],
+    ['conversation.conversationId', input.conversation?.conversationId]
+  ];
+  for (const [field, value] of aliases) {
+    if (value === undefined || value === null || value === '') continue;
+    if (typeof value !== 'string') {
+      throw requestValidationError('conversation_id_must_be_string');
+    }
+    if (!/^[a-z0-9][a-z0-9._:-]{0,179}$/iu.test(value)) {
+      throw requestValidationError('conversation_id_invalid');
+    }
+  }
+}
+
 function normalizeScrollPercent(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return null;
@@ -200,8 +217,8 @@ function normalizeModality(value) {
 
 function normalizeConversation(conversation = {}) {
   return {
-    session_id: sanitizeContextText(conversation.session_id || conversation.sessionId, 120),
-    conversation_id: sanitizeContextText(conversation.conversation_id || conversation.conversationId || conversation.id, 180),
+    session_id: sanitizeContextText(firstNonEmptyString(conversation.session_id, conversation.sessionId), 120),
+    conversation_id: sanitizeContextText(firstNonEmptyString(conversation.conversation_id, conversation.conversationId, conversation.id), 180),
     last_intent: sanitizeContextText(conversation.last_intent || conversation.lastIntent, 80),
     unresolved_issue: sanitizeContextText(conversation.unresolved_issue || conversation.unresolvedIssue, 240),
     last_answer_summary: sanitizeContextText(conversation.last_answer_summary || conversation.lastAnswerSummary, 500),

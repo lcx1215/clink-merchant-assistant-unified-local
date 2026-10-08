@@ -15,6 +15,8 @@ RUN npm ci --omit=dev --ignore-scripts
 COPY services/gateway/src services/gateway/src
 COPY knowledge /workspace/knowledge
 COPY config /workspace/config
+COPY docs/api/openapi.json /workspace/docs/api/openapi.json
+COPY scripts/backfill-dynamodb-retention.mjs /workspace/scripts/backfill-dynamodb-retention.mjs
 COPY deploy/start.sh /workspace/deploy/start.sh
 COPY deploy/env /workspace/deploy/env
 

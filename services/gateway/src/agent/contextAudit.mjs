@@ -27,6 +27,13 @@ const SENSITIVE_KEY_RE = /(?:secret|token|password|passwd|cookie|authorization|a
 const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk-proj-[a-z0-9_-]{12,}|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
 const SENSITIVE_TEXT_REPLACEMENTS = [
   [
+    /((?:["']?(?:set-cookie|cookie|proxy-authorization|authorization|session[\s_-]?(?:id|token)|sid|api[_-]?key|access[_-]?token|token|secret|password|otp|signing[_-]?key|credential|private[_-]?key)["']?)\s*[:=]\s*)(?:basic\s+[a-z0-9+/]+={0,2}|bearer\s+[a-z0-9._~+/-]+=*|(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&?#}\]]+))/giu,
+    (match, prefix) => {
+      const value = match.slice(prefix.length);
+      return `${prefix}${/^['"]/.test(value) ? `${value[0]}[redacted]${value[0]}` : '[redacted]'}`;
+    }
+  ],
+  [
     /((?:(?:my|your|the|account|login)\s+)?(?:password|passcode|passphrase|access[\s_-]?token|session[\s_-]?(?:id|token)|sid|token|api[\s_-]?key|secret[\s_-]?key|one[\s_-]?time[\s_-]?code|otp)\s+(?:is|was|equals?|[:=])\s*)(?!(?:sk|pk)_(?:live|test)_|server_secret_)(?:"[^"]*"|'[^']*'|[^\s,;，；。&?#]+)/gi,
     '$1[redacted]'
   ],
@@ -45,6 +52,10 @@ const SENSITIVE_TEXT_REPLACEMENTS = [
   [/((?:api[_-]?key|session[\s_-]?(?:id|token)|sid|token|secret|password|otp|authorization|signing[_-]?key|credential)\s*[:=]\s*)[^\s,;&?#]+/gi, '$1[redacted]']
 ];
 const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
+  [
+    /(^|[^\w-])((?:proxy-authorization|authorization)\s*[:=]\s*)(?:basic\s+[a-z0-9+/]+={0,2}|bearer\s+[a-z0-9._~+/-]+=*)/gim,
+    '$1$2[redacted]'
+  ],
   [
     /((?:["']?(?:cookie|set-cookie|session[\s_-]?(?:id|token)|sid|authorization|proxy-authorization|api[_-]?key|token|secret|password|otp|signing[_-]?key|credential)["']?)\s*[:=]\s*)(?!\$\{[^}]+\}|process\.env\.|env:)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&?#}\]]+)/giu,
     (match, prefix, value) => `${prefix}${/^['"]/.test(value) ? `${value[0]}[redacted]${value[0]}` : '[redacted]'}`
@@ -66,8 +77,8 @@ const PRIVATE_DATA_TEXT_REPLACEMENTS = [
   [/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi, '[redacted email]'],
   [/(?<!\d)(?:\+?86[\s-]?)?1[3-9](?:[\s-]?\d){9}(?!\d)/g, '[redacted phone]'],
   [/\b(?:\+?1[\s-]?)?\(?\d{3}\)?[\s-]\d{3}[\s-]\d{4}\b/g, '[redacted phone]'],
-  [/\b((?:ssn|social\s+security(?:\s+(?:number|no\.?))?)\s*[:：=#]\s*)\d{3}[ -]?\d{2}[ -]?\d{4}\b/gi, '$1[redacted identifier]'],
-  [/(^|[^\w])((?:date\s+of\s+birth|birth\s+date|dob|出生日期|生日)\s*[:：=]\s*)(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{8})\b/gi, '$1$2[redacted date]'],
+  [/(^|[^\w])((?:ssn|social[\s_-]+security(?:[\s_-]+(?:number|no\.?))?)\s*[:：=#]\s*)\d{3}[ -]?\d{2}[ -]?\d{4}(?!\d)/gi, '$1$2[redacted identifier]'],
+  [/(^|[^\w])((?:date[\s_-]+of[\s_-]+birth|birth[\s_-]+date|dob|出生日期|生日)\s*[:：=]\s*)(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{8}|\d{4}年\d{1,2}月\d{1,2}日?)(?!\d)/gi, '$1$2[redacted date]'],
   [/(^|[|,;，；]\s*)((?:customer\s+name|user\s+name|full\s+name|contact\s+name|name|用户姓名|联系人|姓名)\s*[:：=]\s*)[^|,;，；]{2,80}/gi, '$1$2[redacted name]'],
   [/((?:tenant|account|user|profile|case|request|record|order|transaction)\s*(?:id|no\.?|number)|租户编号|账户(?:编号|id)|用户(?:编号|id)|记录编号|请求编号|工单号|订单号|交易号)\s*[:：=#]\s*[a-z0-9][a-z0-9_.:-]{3,}/gi, '$1: [redacted identifier]'],
   [/((?:tenant|account|user|profile|case|request|record|order|transaction)\s*(?:id|no\.?|number)|租户编号|账户(?:编号|id)|用户(?:编号|id)|记录编号|请求编号|工单号|订单号|交易号)\s+([a-z0-9_.:-]*\d[a-z0-9_.:-]{3,})/gi, '$1 [redacted identifier]'],

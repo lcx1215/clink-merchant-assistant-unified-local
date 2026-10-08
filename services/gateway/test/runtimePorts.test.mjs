@@ -370,6 +370,7 @@ test('local memory is the default runtime store and explicit DynamoDB configurat
     ASSISTANT_RUNTIME_STORE: 'dynamodb',
     DYNAMODB_ENDPOINT: 'http://127.0.0.1:8000',
     DYNAMODB_RUNTIME_TABLE: 'assistant-runtime-test',
+    DYNAMODB_RETENTION_DAYS: '30',
     AWS_ACCESS_KEY_ID: 'test-access-key',
     AWS_SECRET_ACCESS_KEY: 'test-secret-must-not-leak'
   });

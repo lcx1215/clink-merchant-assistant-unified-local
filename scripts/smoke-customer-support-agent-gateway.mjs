@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { normalizeGatewayBaseUrl } from './gateway-url.mjs';
+import { readBoundedResponseText } from '../services/gateway/src/http/readBoundedResponseText.mjs';
 
 const baseUrl = normalizeGatewayBaseUrl(
   process.env.ASSISTANT_GATEWAY_BASE_URL || 'http://127.0.0.1:19950'
 );
 const timeoutMs = Number(process.env.ASSISTANT_GATEWAY_SMOKE_TIMEOUT_MS || 80) * 1000;
+const MAX_GATEWAY_RESPONSE_BYTES = 65_536;
 const gatewayHeaders = {
   'content-type': 'application/json',
   Authorization: requiredEnv('ASSISTANT_GATEWAY_SMOKE_AUTHORIZATION'),
@@ -60,7 +62,7 @@ async function postJson(path, headers, body) {
       redirect: 'error',
       signal: controller.signal
     });
-    const text = await response.text();
+    const text = await readBoundedResponseText(response, MAX_GATEWAY_RESPONSE_BYTES);
     let parsed = null;
     try {
       parsed = text ? JSON.parse(text) : null;

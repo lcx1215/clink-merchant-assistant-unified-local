@@ -17,8 +17,16 @@ else
   echo "origin/test is unavailable; skipped outgoing range check"
 fi
 
-echo "==> cleanup generated temporary artifacts"
-rm -rf .tmp
+echo "==> local credential environment file scan"
+credential_env_hits="$(find . \
+  -path './.git' -prune -o -path './node_modules' -prune -o \
+  -type f \( -name '.agent.env' -o -name '.agent.env.*' -o -path '*/.run/agent.env' -o -path '*/.run/agent.env.*' \) \
+  -print)"
+if [[ -n "$credential_env_hits" ]]; then
+  echo "Local credential environment files block upload:" >&2
+  printf '%s\n' "$credential_env_hits" >&2
+  exit 1
+fi
 
 echo "==> redacted secret scan"
 secret_hits=""

@@ -31,6 +31,27 @@ test('gateway smoke script refuses a redirect before credentials reach another o
   }
 });
 
+test('gateway smoke script rejects oversized JSON responses', async () => {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({
+      schema_version: 'assistant.response.v1',
+      reply: 'A valid-looking reply.',
+      padding: 'x'.repeat(70 * 1024)
+    }));
+  });
+  await listen(server);
+
+  try {
+    const result = await runSmoke(serverOrigin(server));
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /response_body_too_large/u);
+  } finally {
+    await close(server);
+  }
+});
+
 function runSmoke(baseUrl) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [smokePath], {

@@ -27,7 +27,8 @@ the runtime can be inspected and evaluated before deployment wiring exists.
 
 ## Consequences
 
-- Host applications integrate through `/v1/*` and the OpenAPI contract.
+- Host applications integrate through the implemented `/v1/*` routes and
+  schemas documented in the repository API overview and tests.
 - A model and a knowledge base are sufficient for grounded answers; account
   lookups, durable memory, and UI-specific context are optional integrations.
 - Local conversations are not persisted across process restarts.

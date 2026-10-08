@@ -948,6 +948,7 @@ function productionConfig(overrides = {}) {
     LLM_API_KEY: 'fixture-model-key',
     KNOWLEDGE_PATH: '/tmp/customer-support-test-knowledge.json',
     DYNAMODB_RUNTIME_TABLE: 'fixture-assistant-runtime',
+    DYNAMODB_RETENTION_DAYS: '30',
     AWS_REGION: 'us-west-2',
     ...overrides
   });

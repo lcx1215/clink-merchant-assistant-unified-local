@@ -905,6 +905,7 @@ function productionConfig() {
     LLM_API_KEY: 'fixture-model-key',
     KNOWLEDGE_PATH: '/tmp/customer-support-nacos-test-knowledge.json',
     DYNAMODB_RUNTIME_TABLE: 'fixture-runtime-table',
+    DYNAMODB_RETENTION_DAYS: '30',
     AWS_REGION: 'us-west-2',
     NACOS_ENABLED: 'true',
     NACOS_SERVER_ADDR: 'test-nacos.internal:8848',

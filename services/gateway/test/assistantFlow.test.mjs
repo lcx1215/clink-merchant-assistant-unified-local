@@ -16,6 +16,8 @@ test('assistant request validation rejects malformed aliases and oversized field
     [{ request_id: 'x'.repeat(121), message: 'help' }, 'request_id_too_long'],
     [{ pageContext: [], message: 'help' }, 'page_context_must_be_object'],
     [{ conversation: 'invalid', message: 'help' }, 'conversation_must_be_object'],
+    [{ conversation: { conversation_id: 'not/a/route-id' }, message: 'help' }, 'conversation_id_invalid'],
+    [{ conversation: { id: 42 }, message: 'help' }, 'conversation_id_must_be_string'],
     [{ metadata: null, message: 'help' }, 'metadata_must_be_object'],
     [{ user: [], message: 'help' }, 'user_must_be_object'],
     [{ message: '   ' }, 'message_required']
@@ -37,6 +39,14 @@ test('assistant query uses the first non-empty question alias and bounds nested 
     message: '   ',
     question: '  How do I update my profile?  '
   }).message, 'How do I update my profile?');
+  assert.equal(normalizeAssistantQuery({
+    message: '   ',
+    quick_question: '  Can I change my email?  '
+  }).message, 'Can I change my email?');
+  assert.doesNotMatch(
+    normalizeAssistantQuery({ request_id: 'alice.customer@example.com', message: 'Help' }).request_id,
+    /alice\.customer@example\.com/u
+  );
 
   let deeplyNested = { value: 'bounded' };
   for (let index = 0; index < 70; index += 1) {

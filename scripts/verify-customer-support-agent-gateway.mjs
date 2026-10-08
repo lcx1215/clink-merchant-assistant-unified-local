@@ -107,10 +107,15 @@ async function readTimedSse(response, { startedAt, headersMs }) {
   let buffer = '';
   let byteCount = 0;
 
-  while (byteCount < MAX_STREAM_BYTES) {
+  while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    byteCount += value?.byteLength || 0;
+    const chunkBytes = value?.byteLength || 0;
+    if (byteCount + chunkBytes > MAX_STREAM_BYTES) {
+      await cancelReader(reader);
+      throw new Error(`query-stream exceeded ${MAX_STREAM_BYTES} bytes`);
+    }
+    byteCount += chunkBytes;
     buffer += decoder.decode(value, { stream: true });
 
     const extracted = extractCompleteSseEvents(buffer);
@@ -126,11 +131,11 @@ async function readTimedSse(response, { startedAt, headersMs }) {
       await cancelReader(reader);
       break;
     }
-  }
 
-  if (byteCount >= MAX_STREAM_BYTES) {
-    await cancelReader(reader);
-    throw new Error(`query-stream exceeded ${MAX_STREAM_BYTES} bytes`);
+    if (byteCount === MAX_STREAM_BYTES) {
+      await cancelReader(reader);
+      throw new Error(`query-stream exceeded ${MAX_STREAM_BYTES} bytes`);
+    }
   }
 
   const startIndex = events.findIndex((event) => event.event === 'start');

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '../src/config.mjs';
+import { assertRuntimeConfigReady } from '../src/server.mjs';
 
 const packageRoot = path.resolve(import.meta.dirname, '../../..');
 
@@ -44,6 +45,8 @@ test('the local profile starts from replaceable knowledge with no external ident
   assert.equal(fs.existsSync(config.knowledgePath), true);
   assert.deepEqual(delivery.local_profile.external_dependencies, []);
   assert.equal(delivery.local_profile.runtime_store, 'process-local memory; cleared on restart');
+  assert.equal(fs.existsSync(path.join(packageRoot, delivery.contains.public_api_contract)), true);
+  assert.equal(fs.existsSync(path.join(packageRoot, delivery.contains.retention_backfill)), true);
   assert.equal(agent.id, 'customer-support/default');
   assert.equal(agent.knowledge_base, 'Support Knowledge');
   assert.equal(agent.safety.suggest_human_support_when.length > 0, true);
@@ -91,6 +94,43 @@ test('host profiles auto-select a supplied model and knowledge without default c
     assert.match(template, /ASSISTANT_KNOWLEDGE_MODE:=retrieval/);
     assert.match(template, /DYNAMODB_RUNTIME_TABLE:=/);
   }
+});
+
+test('DynamoDB production storage requires an explicit valid retention period', () => {
+  const base = {
+    NODE_ENV: 'production',
+    AGENT_MODEL_PROVIDER: 'openai-compatible',
+    LLM_API_KEY: 'synthetic-test-key',
+    KNOWLEDGE_PATH: '/tmp/customer-support-knowledge.json',
+    ASSISTANT_RUNTIME_STORE: 'dynamodb',
+    DYNAMODB_RUNTIME_TABLE: 'assistant-runtime-test',
+    DYNAMODB_REGION: 'us-east-1'
+  };
+  assert.throws(
+    () => assertRuntimeConfigReady(loadConfig(base)),
+    error => error.code === 'dynamodb_retention_days_not_configured'
+  );
+  for (const value of ['0', '-1', '1.5', '36501', 'abc']) {
+    assert.throws(
+      () => assertRuntimeConfigReady(loadConfig({ ...base, DYNAMODB_RETENTION_DAYS: value })),
+      error => error.code === 'dynamodb_retention_days_invalid'
+    );
+  }
+  assert.doesNotThrow(() => assertRuntimeConfigReady(loadConfig({
+    ...base,
+    DYNAMODB_RETENTION_DAYS: '30'
+  })));
+});
+
+test('DynamoDB storage requires explicit retention outside production too', () => {
+  assert.throws(
+    () => assertRuntimeConfigReady(loadConfig({
+      NODE_ENV: 'test',
+      ASSISTANT_RUNTIME_STORE: 'dynamodb',
+      DYNAMODB_RUNTIME_TABLE: 'assistant-runtime-test'
+    })),
+    error => error.code === 'dynamodb_retention_days_not_configured'
+  );
 });
 
 test('production configuration never falls back to bundled example knowledge', () => {
@@ -156,24 +196,36 @@ test('production requirements are injected by the host and never bundled as cred
   assert.match(delivery.secret_policy, /never expose them to browser code/i);
 });
 
-test('upload verification cleanup preserves the supported local runtime config', () => {
+test('upload verification preserves local runtime state and blocks credential env files', () => {
   const verification = read('scripts/verify-upload-ready.sh');
   const launcher = read('deploy/start.sh');
 
   assert.match(launcher, /\.run\/agent\.env/);
-  assert.match(verification, /rm -rf \.tmp\s*$/m);
-  assert.doesNotMatch(verification, /rm\s+-rf[^\n]*\.run/);
+  assert.doesNotMatch(verification, /rm\s+-rf[^\n]*\.(?:tmp|run)/);
+  assert.match(verification, /-name '\.agent\.env' -o -name '\.agent\.env\.\*'/);
+  assert.match(verification, /Upload-blocking transient files found/);
 });
 
 test('the public API is versioned and transport-neutral', () => {
   const server = read('services/gateway/src/server.mjs');
   const delivery = readJson('production-manifest.json');
+  const api = readJson('docs/api/openapi.json');
 
   assert.deepEqual(delivery.required_routes, [
     'POST /v1/assistant/query',
     'POST /v1/assistant/query-stream',
     'POST /v1/assistant/context-cards'
   ]);
+  assert.equal(api.openapi, '3.1.0');
+  assert.deepEqual(Object.keys(api.paths).sort(), [
+    '/v1/assistant/context-cards',
+    '/v1/assistant/conversations',
+    '/v1/assistant/conversations/{conversationId}',
+    '/v1/assistant/query',
+    '/v1/assistant/query-stream'
+  ]);
+  assert.equal('user' in api.components.schemas.SupportQueryRequest.properties, false);
+  assert.equal('auth_context' in api.components.schemas.SupportQueryRequest.properties, false);
   assert.match(server, /requestPath === '\/v1' \|\| requestPath\.startsWith\('\/v1\/'\)/);
   assert.doesNotMatch(server, /prod-api|COMPANY_GATEWAY_PREFIX/iu);
 });
@@ -186,6 +238,8 @@ test('deployment image stays stateless, non-root, and limited to the agent packa
     assert.match(dockerfile, /EXPOSE 19950/);
     assert.match(dockerfile, /COPY .*services\/gateway\/src/);
     assert.match(dockerfile, /COPY .*knowledge/);
+    assert.match(dockerfile, /COPY .*docs\/api\/openapi\.json/);
+    assert.match(dockerfile, /COPY .*backfill-dynamodb-retention\.mjs/);
     assert.doesNotMatch(dockerfile, /docker[.]sock|argocd|kubectl|helm/i);
   }
   assert.match(read('deploy/start.sh'), /local-full/);

@@ -78,6 +78,22 @@ test('gateway verifier rejects a stream without delta', async () => {
   });
 });
 
+test('gateway verifier rejects an oversized response chunk before processing it', async () => {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(Buffer.alloc(70 * 1024, 0x61));
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const result = await runVerifier(baseUrl);
+    const report = JSON.parse(result.stdout);
+
+    assert.equal(result.code, 1);
+    assert.equal(report.status, 'failed');
+    assert.match(report.failures.join(' '), /exceeded 65536 bytes/u);
+  });
+});
+
 test('gateway verifier rejects degraded model output', async () => {
   const server = createMockGateway({ mode: 'degraded' });
 

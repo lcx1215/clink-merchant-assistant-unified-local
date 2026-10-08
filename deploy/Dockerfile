@@ -15,6 +15,8 @@ RUN npm ci --omit=dev --ignore-scripts
 COPY code-clone/services/gateway/src services/gateway/src
 COPY code-clone/knowledge knowledge
 COPY code-clone/config config
+COPY code-clone/docs/api/openapi.json docs/api/openapi.json
+COPY code-clone/scripts/backfill-dynamodb-retention.mjs scripts/backfill-dynamodb-retention.mjs
 COPY code-clone/deploy/start.sh deploy/start.sh
 COPY code-clone/deploy/env deploy/env
 

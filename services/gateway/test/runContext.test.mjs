@@ -31,6 +31,12 @@ test('RunContext advances through the fixed state sequence and stays frozen', ()
   assert.equal(Object.isFrozen(authorized), true);
 });
 
+test('RunContext replaces unsafe caller correlation IDs before logging', () => {
+  const context = createRunContext({ requestId: 'alice.customer@example.com' });
+  assert.doesNotMatch(context.request_id, /alice\.customer@example\.com/u);
+  assert.match(context.request_id, /^[a-z0-9][a-z0-9._:-]{0,119}$/iu);
+});
+
 test('RunContext rejects skipped, repeated, and reverse transitions', () => {
   const received = createRunContext({ requestId: 'req-invalid-transition' });
   const authorized = advanceRunContext(received, 'authorized');

@@ -11,6 +11,24 @@ import {
 } from '../security/identityScope.mjs';
 import { attachPortMethods, createPortDescriptor } from './ports.mjs';
 import { interactionEndpointDomain } from './interactionIdentity.mjs';
+import {
+  compareTurns,
+  decodeTurnCursor,
+  encodeTurnCursor,
+  firstNonEmptyString,
+  isRouteSafeConversationId
+} from '../shared/strings.mjs';
+
+const MAX_LOCAL_RECORDS = 20_000;
+const MAX_LOCAL_RECORDS_PER_SCOPE = 2_000;
+const MAX_LOCAL_MAP_RECORDS = 20_000;
+const MAX_LOCAL_RECORD_BYTES = 128 * 1024;
+const MAX_LOCAL_COLLECTION_BYTES = 16 * 1024 * 1024;
+const MAX_LOCAL_MAP_BYTES = 16 * 1024 * 1024;
+const MAX_LOCAL_INTERACTION_RESPONSE_BYTES = 256 * 1024;
+const MAX_LOCAL_INTERACTION_CACHE_BYTES = 8 * 1024 * 1024;
+const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key)/iu;
+const PRIVATE_KEY_RE = /(?:^name$|email|phone|mobile|telephone|address|ssn|social[_-]?security(?:[_-]?number)?|dob|date[_-]?of[_-]?birth|(?:tenant|account|user|customer|client|contact|case|request|record|order|transaction|profile|subscription)[_-]?(?:id|no|number)|identity[_-]?scope|auth[_-]?context)/iu;
 
 // This adapter is deliberately process-local. It makes the complete Agent
 // package runnable on a laptop without silently pretending to be DynamoDB.
@@ -19,9 +37,17 @@ export function createLocalRuntimeStorePorts(config = {}) {
   const state = {
     config,
     runs: new Map(),
+    runsBytes: 0,
+    runBytesByRecord: new WeakMap(),
     events: [],
+    eventsBytes: 0,
+    eventCountsByScope: new Map(),
     turns: [],
-    interactions: new Map()
+    turnsBytes: 0,
+    turnCountsByScope: new Map(),
+    recordBytesByObject: new WeakMap(),
+    interactions: new Map(),
+    interactionResponseBytes: 0
   };
 
   return {
@@ -50,8 +76,13 @@ function createLocalRunStorePort(state) {
       },
       async create(input = {}) {
         const idempotencyKey = String(input.idempotency_key || input.idempotencyKey || '').trim();
+        const identityScope = identityScopeFromInput(input);
+        const scopeKey = JSON.stringify(identityScope);
         const existing = idempotencyKey
-          ? [...state.runs.values()].find(run => run.idempotency_key === idempotencyKey)
+          ? [...state.runs.values()].find(run => (
+              run.idempotency_key === idempotencyKey
+              && JSON.stringify(run.identity_scope || {}) === scopeKey
+            ))
           : null;
         if (existing) return { run: existing, reused: true };
         const now = new Date().toISOString();
@@ -62,34 +93,40 @@ function createLocalRunStorePort(state) {
           created_at: now,
           updated_at: now,
           idempotency_key: idempotencyKey || null,
+          identity_scope: identityScope,
           input: safeValue(input),
           result: null,
           error: null
         };
-        state.runs.set(run.id, run);
+        setBoundedMap(state, run.id, run);
         return { run, reused: false };
       },
-      async get(id) {
-        return state.runs.get(String(id || '')) || null;
+      async get(id, options = {}) {
+        const run = state.runs.get(String(id || '')) || null;
+        const authContext = options.auth_context || options.authContext || {};
+        return run && canReadExactRuntimeScopedRecord(run.identity_scope, authContext)
+          ? run
+          : null;
       },
       async execute(run, orchestrator) {
-        const current = state.runs.get(run?.id) || run;
+        const current = structuredClone(state.runs.get(run?.id) || run);
         try {
           current.status = 'running';
-          current.result = await orchestrator.askAssistant(current.input);
+          current.result = safeValue(await orchestrator.askAssistant(current.input));
           current.status = 'succeeded';
           current.updated_at = new Date().toISOString();
+          setBoundedMap(state, current.id, current);
           return current;
         } catch (error) {
           return this.fail(current, error);
         }
       },
       async fail(run, error) {
-        const current = state.runs.get(run?.id) || run;
+        const current = structuredClone(state.runs.get(run?.id) || run);
         current.status = 'failed';
-        current.error = { message: error?.message || 'assistant_run_execute_failed' };
+        current.error = { message: sanitizePageContextText(error?.message || 'assistant_run_execute_failed', 500) };
         current.updated_at = new Date().toISOString();
-        state.runs.set(current.id, current);
+        setBoundedMap(state, current.id, current);
         return current;
       }
     }
@@ -108,7 +145,7 @@ function createLocalEventStorePort(state) {
     {
       async record(input = {}) {
         const normalized = normalizeAssistantEvents(input);
-        state.events.push(...normalized.events);
+        appendScopedRecords(state, 'events', 'eventCountsByScope', normalized.events);
         return { ...normalized, source: 'local-memory-event-store' };
       },
       async list(input = {}) {
@@ -132,6 +169,8 @@ function createLocalEventStorePort(state) {
       },
       async clear() {
         state.events.length = 0;
+        state.eventsBytes = 0;
+        state.eventCountsByScope.clear();
       }
     }
   );
@@ -149,7 +188,7 @@ function createLocalConversationStorePort(state) {
     {
       async recordTurn(input = {}) {
         const turn = normalizeConversationTurn(input);
-        state.turns.push(turn);
+        appendScopedRecords(state, 'turns', 'turnCountsByScope', [turn]);
         return {
           ok: true,
           source: 'local-memory-conversation-store',
@@ -207,19 +246,29 @@ function createLocalConversationStorePort(state) {
         const exact = input.exact_identity_scope === true || input.exactIdentityScope === true;
         const canRead = exact ? canReadExactRuntimeScopedRecord : canReadRuntimeScopedRecord;
         const conversationId = String(input.conversation_id || input.conversationId || '').trim();
+        const limit = clamp(input.limit, 1, 100, 50);
+        const cursor = decodeTurnCursor(input.cursor || '');
         const turns = state.turns
           .filter(turn => turn.conversation_id === conversationId)
           .filter(turn => canRead(turn.identity_scope, authContext))
-          .sort((left, right) => String(left.received_at).localeCompare(String(right.received_at)));
-        const requestedLimit = Number(input.limit);
-        const selectedTurns = Number.isInteger(requestedLimit) && requestedLimit > 0
-          ? turns.slice(-Math.min(requestedLimit, 100))
-          : turns;
+          .sort(compareTurns);
+        const paginated = input.page_direction === 'forward' || cursor !== null;
+        const candidates = paginated
+          ? turns.filter(turn => !cursor || compareTurns(turn, cursor) > 0).slice(0, limit + 1)
+          : turns.slice(-limit);
+        const selectedTurns = candidates.slice(0, limit);
+        const hasMore = paginated && candidates.length > limit;
         return {
           schema_version: 'assistant.conversation.detail.v1',
           request_id: String(input.request_id || input.requestId || crypto.randomUUID()),
           conversation_id: conversationId,
           turns: selectedTurns.map(publicConversationTurn),
+          pagination: {
+            limit,
+            returned: selectedTurns.length,
+            has_more: hasMore,
+            next_cursor: hasMore ? encodeTurnCursor(selectedTurns.at(-1)) : null
+          },
           source: 'local-memory-conversation-store'
         };
       },
@@ -275,7 +324,7 @@ function createLocalInteractionStorePort(state) {
           token: crypto.randomUUID(),
           requestHash
         };
-        state.interactions.set(key, {
+        setBoundedInteraction(state, key, {
           status: 'processing',
           requestHash,
           reservation,
@@ -290,19 +339,20 @@ function createLocalInteractionStorePort(state) {
         if (key && reservation && reservation.interactionKey !== key) {
           throw new Error('local_interaction_reservation_required');
         }
+        if (key) assertBoundedInteractionResponse(conversation.public_response ?? {});
         const turn = normalizeConversationTurn(conversation);
-        state.turns.push(turn);
+        appendScopedRecords(state, 'turns', 'turnCountsByScope', [turn]);
         const normalizedEvents = normalizeAssistantEvents(input.event || {});
-        state.events.push(...normalizedEvents.events);
+        appendScopedRecords(state, 'events', 'eventCountsByScope', normalizedEvents.events);
         if (key) {
-          state.interactions.set(key, {
+          setBoundedInteraction(state, key, {
             status: conversation.terminal_status || 'completed',
             requestHash: reservation?.requestHash || interactionRequestHash({
               endpoint: conversation.endpoint,
               input: conversation.input
             }),
             reservation: null,
-            response: conversation.public_response || {},
+            response: conversation.public_response ?? {},
             http_status: Number(conversation.http_status) || 200
           });
         }
@@ -322,7 +372,7 @@ function createLocalInteractionStorePort(state) {
         if (current?.reservation?.token !== reservation.token) {
           return { ok: true, skipped: true, reason: 'reservation_not_owned' };
         }
-        state.interactions.delete(reservation.interactionKey);
+        deleteBoundedInteraction(state, reservation.interactionKey);
         return { ok: true, released: true };
       }
     }
@@ -336,8 +386,20 @@ function normalizeConversationTurn(input = {}) {
   const receivedAt = input.received_at || new Date().toISOString();
   const requestId = String(answer.request_id || rawInput.request_id || rawInput.requestId || crypto.randomUUID());
   const conversation = rawInput.conversation || {};
-  const sessionId = String(rawInput.session_id || rawInput.sessionId || conversation.session_id || '').trim();
-  const conversationId = String(rawInput.conversation_id || rawInput.conversationId || conversation.conversation_id || conversation.id || sessionId || requestId).trim();
+  const sessionId = firstNonEmptyString(rawInput.session_id, rawInput.sessionId, conversation.session_id, conversation.sessionId).trim();
+  const explicitConversationId = firstNonEmptyString(
+    rawInput.conversation_id,
+    rawInput.conversationId,
+    conversation.conversation_id,
+    conversation.conversationId,
+    conversation.id
+  ).trim();
+  const fallbackConversationId = isRouteSafeConversationId(sessionId)
+    ? sessionId
+    : isRouteSafeConversationId(requestId)
+      ? requestId
+      : crypto.randomUUID();
+  const conversationId = explicitConversationId || fallbackConversationId;
   return {
     schema_version: 'assistant.conversation_turn.v1',
     id: input.id || `turn_${crypto.randomUUID()}`,
@@ -353,8 +415,8 @@ function normalizeConversationTurn(input = {}) {
       product_area: sanitizePageContextText(rawInput.page_context?.product_area, 80),
       visible_section: sanitizePageContextText(rawInput.page_context?.visible_section, 120)
     },
-    question: clean(rawInput.message || rawInput.question || '', 4_000),
-    answer: clean(answer.reply || '', 4_000),
+    question: sanitizePageContextText(firstNonEmptyString(rawInput.message, rawInput.question, rawInput.quick_question), 4_000),
+    answer: sanitizePageContextText(answer.reply || '', 4_000),
     intent: String(answer.intent || ''),
     mode: String(answer.mode || 'answer'),
     fallback: Array.isArray(answer.tool_results) && answer.tool_results.some(item => item?.fallback),
@@ -362,6 +424,113 @@ function normalizeConversationTurn(input = {}) {
     answer_source: String(answer.source || ''),
     knowledge: collectEvidence(answer)
   };
+}
+
+function appendScopedRecords(state, recordsKey, countsKey, records) {
+  const collection = state[recordsKey];
+  const counts = state[countsKey];
+  const bytesKey = `${recordsKey}Bytes`;
+  const sizedRecords = records.map(record => ({ record, bytes: serializedBytes(record) }));
+  if (sizedRecords.some(({ bytes }) => bytes > MAX_LOCAL_RECORD_BYTES)) {
+    throw localStoreError('local_record_too_large', 413);
+  }
+  for (const { record, bytes } of sizedRecords) {
+    const scopeKey = JSON.stringify(record.identity_scope || {});
+    collection.push(record);
+    state[bytesKey] += bytes;
+    state.recordBytesByObject.set(record, bytes);
+    counts.set(scopeKey, (counts.get(scopeKey) || 0) + 1);
+    while ((counts.get(scopeKey) || 0) > MAX_LOCAL_RECORDS_PER_SCOPE) {
+      const index = collection.findIndex(item => JSON.stringify(item.identity_scope || {}) === scopeKey);
+      if (index < 0) break;
+      removeScopedRecord(state, collection, counts, bytesKey, index);
+    }
+    while (collection.length > MAX_LOCAL_RECORDS || state[bytesKey] > MAX_LOCAL_COLLECTION_BYTES) {
+      removeScopedRecord(state, collection, counts, bytesKey, 0);
+    }
+  }
+}
+
+function removeScopedRecord(state, collection, counts, bytesKey, index) {
+  const [removed] = collection.splice(index, 1);
+  state[bytesKey] = Math.max(0, state[bytesKey] - (state.recordBytesByObject.get(removed) || 0));
+  const scopeKey = JSON.stringify(removed?.identity_scope || {});
+  const remaining = (counts.get(scopeKey) || 1) - 1;
+  if (remaining > 0) counts.set(scopeKey, remaining);
+  else counts.delete(scopeKey);
+}
+
+function setBoundedMap(state, key, value) {
+  const map = state.runs;
+  const bytes = serializedBytes(value);
+  if (bytes > MAX_LOCAL_RECORD_BYTES) {
+    throw localStoreError('local_record_too_large', 413);
+  }
+  const existing = map.get(key);
+  if (existing) {
+    state.runsBytes = Math.max(0, state.runsBytes - (state.runBytesByRecord.get(existing) || 0));
+  }
+  map.delete(key);
+  map.set(key, value);
+  state.runBytesByRecord.set(value, bytes);
+  state.runsBytes += bytes;
+  while (map.size > MAX_LOCAL_MAP_RECORDS || state.runsBytes > MAX_LOCAL_MAP_BYTES) {
+    const oldestKey = map.keys().next().value;
+    const oldest = map.get(oldestKey);
+    state.runsBytes = Math.max(0, state.runsBytes - (state.runBytesByRecord.get(oldest) || 0));
+    map.delete(oldestKey);
+  }
+}
+
+function serializedBytes(value) {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? 'null', 'utf8');
+  } catch {
+    throw localStoreError('local_record_not_serializable', 413);
+  }
+}
+
+function setBoundedInteraction(state, key, value) {
+  const responseBytes = assertBoundedInteractionResponse(value.response);
+
+  deleteBoundedInteraction(state, key);
+  const stored = { ...value, responseBytes };
+  while (
+    state.interactions.size >= MAX_LOCAL_MAP_RECORDS
+    || state.interactionResponseBytes + responseBytes > MAX_LOCAL_INTERACTION_CACHE_BYTES
+  ) {
+    const oldestKey = state.interactions.keys().next().value;
+    if (oldestKey === undefined) break;
+    deleteBoundedInteraction(state, oldestKey);
+  }
+  state.interactions.set(key, stored);
+  state.interactionResponseBytes += responseBytes;
+}
+
+function assertBoundedInteractionResponse(response) {
+  if (response === null || response === undefined) return 0;
+  let serialized;
+  try {
+    serialized = JSON.stringify(response);
+  } catch {
+    throw localStoreError('interaction_response_not_serializable', 413);
+  }
+  const bytes = Buffer.byteLength(serialized ?? 'null', 'utf8');
+  if (bytes > MAX_LOCAL_INTERACTION_RESPONSE_BYTES) {
+    throw localStoreError('interaction_response_too_large', 413);
+  }
+  return bytes;
+}
+
+function deleteBoundedInteraction(state, key) {
+  const entry = state.interactions.get(key);
+  if (!entry) return false;
+  state.interactions.delete(key);
+  state.interactionResponseBytes = Math.max(
+    0,
+    state.interactionResponseBytes - Number(entry.responseBytes || 0)
+  );
+  return true;
 }
 
 function latestModel(answer) {
@@ -562,11 +731,15 @@ function localStoreError(code, statusCode) {
   return error;
 }
 
-function safeValue(value) {
+function safeValue(value, depth = 0) {
+  if (depth > 64) return '[truncated]';
   if (value === null || value === undefined) return null;
-  if (Array.isArray(value)) return value.slice(0, 50).map(safeValue);
-  if (typeof value === 'object') return Object.fromEntries(Object.entries(value).slice(0, 120).map(([key, item]) => [key, safeValue(item)]));
-  return typeof value === 'string' ? clean(value, 4_000) : value;
+  if (Array.isArray(value)) return value.slice(0, 50).map(item => safeValue(item, depth + 1));
+  if (typeof value === 'object') return Object.fromEntries(Object.entries(value).slice(0, 120).map(([key, item]) => [
+    key,
+    SENSITIVE_KEY_RE.test(key) || PRIVATE_KEY_RE.test(key) ? '[redacted]' : safeValue(item, depth + 1)
+  ]));
+  return typeof value === 'string' ? sanitizePageContextText(value, 4_000) : value;
 }
 
 function clean(value, maxLength) {

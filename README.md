@@ -38,7 +38,7 @@ KNOWLEDGE_PATH=/path/to/support-knowledge.json
 
 Use `documents: [{ "title": "Returns policy", "visibility": "customer", "content": "…", "url": "https://help.example.com/returns" }]`. `content` is required; `id`, `title`, and `url` are optional. Only documents marked `visibility: "customer"`/`"public"` or `customer_visible: true` enter customer-facing model context; citations additionally require a valid public HTTPS URL. Add knowledge files with `KNOWLEDGE_ADDITIONAL_PATHS`; the bundled example is not an organization's policy.
 
-The model drafts an answer; the backend owns identity, authorization, safety decisions, citation validation, and the final response contract. The default runtime store is process memory, including on self-hosted profiles; opt into DynamoDB explicitly with `ASSISTANT_RUNTIME_STORE=dynamodb`, `DYNAMODB_RUNTIME_TABLE`, and `DYNAMODB_REGION`. Production identity, durable storage, and business-data tools are optional adapters supplied by the host platform—not prerequisites for grounded support answers.
+The model drafts an answer; the backend owns identity, authorization, safety decisions, citation validation, and the final response contract. The default runtime store is process memory, including on self-hosted profiles; opt into DynamoDB with an explicit `DYNAMODB_RETENTION_DAYS`, a table configured for TTL on `expires_at`, `DYNAMODB_RUNTIME_TABLE`, and `DYNAMODB_REGION`. Production identity and business-data tools remain host-owned adapters.
 
 ## API
 
@@ -53,6 +53,8 @@ GET  /v1/assistant/conversations/:conversationId
 ```
 
 The browser demo uses `POST /v1/assistant/query`. Any frontend can use the same versioned API; the host application must authenticate users and pass trusted identity through its server-side gateway. Never trust tenant or user identity supplied by an unauthenticated browser.
+
+Typed-client contract: [OpenAPI 3.1](docs/api/openapi.json). It is a shipped repository artifact; the server does not expose an `/openapi.json` route.
 
 Production `/health` and `/readyz` also verify the identity adapter. A custom resolver must expose a bounded `assertReady()` method; the built-in HTTP resolver uses `IDENTITY_PROVIDER_HEALTH_PATH` for an unauthenticated health request. Per-request identity resolution still uses the caller's authenticated session.
 

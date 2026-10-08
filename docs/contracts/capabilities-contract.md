@@ -1,8 +1,9 @@
 # Capabilities Contract
 
 This document describes a proposed high-level capabilities manifest. The
-package does not currently implement a capabilities endpoint. Use `/openapi.json`
-for the API contract and the versioned `/v1/assistant/*` routes for invocation.
+package does not expose a capabilities endpoint. The implemented HTTP API has a
+shipped [OpenAPI 3.1 contract](../api/openapi.json); the high-level discovery
+manifest described here remains a proposal.
 
 ## Planned endpoint (not implemented)
 
@@ -35,7 +36,6 @@ same `agent.capabilities.v1` envelope. Do not call either path today.
   "public_contract": {
     "api_version": "v1",
     "transport": "HTTP JSON",
-    "openapi_url": "/openapi.json",
     "runtime_bundle_schema": "assistant.runtime_bundle.v1"
   },
   "invocation_modes": [],
@@ -54,29 +54,10 @@ same `agent.capabilities.v1` envelope. Do not call either path today.
 
 ## Purpose
 
-Use this endpoint before integrating a new TypeScript, Java, Python, QA,
-workflow, experiment, or internal-agent caller. A caller should be able to
-discover:
-
-- whether it should use synchronous query or tracked runs;
-- whether page-aware context cards are available;
-- which stable endpoints and OpenAPI contract define the wire shape;
-- which runtime adapters are currently active;
-- where model, knowledge, tools, handoff, events, runs, and future internal
-  agents can be replaced without changing the public API;
-- whether a future enterprise frontend or enterprise knowledge base can connect
-  through the same contract without depending on the local UI or local JSON
-  knowledge layout;
-- which model gateway and provider-adapter boundary is active, without tying
-  callers to CC Switch, OpenAI, Anthropic, a local enterprise model, or any
-  provider-specific request/response shape;
-- which context fields are allowed and which data must never be sent;
-- whether `assistant.context_audit.v1` is available for context quality,
-  provenance, and redaction debugging;
-- whether optional read-only validation and context tools are active;
-- whether protected support operator planning is active, and which CLI/secret
-  actions can be planned without default runtime execution;
-- which files and scripts keep the package movable.
+This file is a design note, not a live integration contract. Integrators
+should use the [OpenAPI contract](../api/openapi.json) for wire-level API
+details. The shape and capabilities below are proposals for a future discovery
+endpoint only.
 
 ## Compatibility Rules
 
@@ -92,9 +73,9 @@ discover:
 - Add optional fields instead of renaming or removing existing fields.
 - Callers may cache the manifest briefly, but should refresh it before running
   QA suites, experiments, migrations, or a new integration.
-- Callers must still use `/openapi.json` for request and response schemas.
-  Capabilities explain the architecture; OpenAPI defines the exact wire
-  contract.
+- Keep the capabilities document explicitly marked as planned until the
+  endpoint and its schema are implemented. The OpenAPI file documents only
+  routes that exist today.
 - Frontend replacement and knowledge-base replacement must remain independent.
   A real enterprise frontend should call the same `/v1/*` APIs, and a real
   enterprise knowledge adapter should continue returning structured evidence
@@ -105,7 +86,7 @@ discover:
   callers.
 - Runtime bundle replacement is additive and slot-scoped. A model, knowledge,
   tool, handoff, event, or run-store battery can change only behind its runtime
-  slot. It must preserve `/v1/assistant/*`, `/v1/agent/*`, `/openapi.json`,
+  slot. It must preserve the implemented `/v1/assistant/*` routes,
   orchestrator behavior, identity policy, and `assistant.response.v1`.
 
 ## Safety

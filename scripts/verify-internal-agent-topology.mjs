@@ -101,6 +101,7 @@ export async function runInternalTopologyVerification({
       DYNAMODB_ENDPOINT: dynamoDb.endpoint,
       DYNAMODB_REGION: 'us-east-1',
       DYNAMODB_RUNTIME_TABLE: runtimeTable,
+      DYNAMODB_RETENTION_DAYS: '30',
       DYNAMODB_ACCESS_KEY_ID: 'local',
       DYNAMODB_SECRET_ACCESS_KEY: 'local',
       AGENT_SERVICE_NAME: 'customer-support-agent-gateway',
@@ -329,6 +330,7 @@ export async function runInternalTopologyVerification({
 
     const secondConversationId = `conversation-nested-${suffix}`;
     const secondRequestId = `query-nested-${suffix}`;
+    const secondRunLogStart = runLogs.length;
     const secondQuery = await postGatewaySessionJson({
       baseUrl: agentBaseUrl,
       body: {
@@ -346,6 +348,12 @@ export async function runInternalTopologyVerification({
     assert.equal(secondQuery.response.status, 200);
     assert.equal(secondQuery.json.schema_version, 'assistant.response.v1');
     assert.equal(modelCalls, 3);
+    const secondRunCorrelationId = runLogs
+      .slice(secondRunLogStart)
+      .find(entry => entry.event === 'assistant_run_step')
+      ?.request_id;
+    assert.match(secondRunCorrelationId || '', /^[0-9a-f-]{36}$/iu);
+    assert.notEqual(secondRunCorrelationId, secondRequestId);
 
     const conversationPageOne = await getGatewaySessionJson({
       baseUrl: agentBaseUrl,
@@ -419,14 +427,14 @@ export async function runInternalTopologyVerification({
       answer: secondQuery.json,
       ioLogs: runLogs.filter(entry => (
         entry.event === 'assistant_run_io'
-        && entry.request_id === secondRequestId
+        && entry.request_id === secondRunCorrelationId
       )),
       requiredOperations: queryRunIoOperations(),
       slowOperationMs: timeoutMs,
       stallThresholdMs: timeoutMs,
       stepLogs: runLogs.filter(entry => (
         entry.event === 'assistant_run_step'
-        && entry.request_id === secondRequestId
+        && entry.request_id === secondRunCorrelationId
       ))
     });
     assert.equal(ioAudit.status, 'pass', JSON.stringify(ioAudit));

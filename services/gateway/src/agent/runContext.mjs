@@ -1,3 +1,5 @@
+import { safeCorrelationId } from '../shared/strings.mjs';
+
 const RUN_STATES = Object.freeze([
   'received',
   'authorized',
@@ -61,7 +63,7 @@ export function createRunContext({
   const timestamp = finiteTime(now());
   return freezeRunContext({
     schema_version: 'assistant.run_context.v1',
-    request_id: String(requestId || ''),
+    request_id: safeCorrelationId(requestId),
     state: RUN_STATES[0],
     previous_state: null,
     step: 1,

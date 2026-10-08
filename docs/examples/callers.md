@@ -9,7 +9,6 @@ credentials or product-specific assumptions.
 const answer = await assistantClient.query({
   request_id: crypto.randomUUID(),
   caller: "sample-web-app",
-  user: { email: currentUserEmail },
   page_context: {
     title: document.title,
     product_area: "profile",
@@ -33,7 +32,6 @@ import requests
 payload = {
     "caller": "qa-regression",
     "experiment": {"name": "support-answer-quality", "variant": "baseline"},
-    "user": {"email": "customer@example.test"},
     "page_context": {
         "title": "Profile settings",
         "product_area": "profile",
@@ -53,7 +51,7 @@ answer = response.json()
 
 ## Backend and workflow callers
 
-Use `/v1/assistant/query` for synchronous answers and `/v1/assistant/runs` when
-the operation must be retried, audited, or evaluated. Generate typed clients
-from `/openapi.json`; authenticate server-to-server and never accept identity
-claims from a browser as authorization.
+Use `/v1/assistant/query` for synchronous answers. The runtime run store is an
+internal adapter, not a public HTTP endpoint. Generate typed clients from the
+shipped [OpenAPI contract](../api/openapi.json). Authenticate through the host
+gateway and never accept identity claims from a browser as authorization.

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL, URL } from 'node:url';
@@ -45,6 +46,7 @@ import {
   isRequestAbort,
   withOptionalAbortSignal
 } from './shared/abort.mjs';
+import { safeCorrelationId } from './shared/strings.mjs';
 
 const DOCUMENTATION_HOME_SOURCE = Object.freeze({
   title: 'Documentation',
@@ -116,7 +118,7 @@ export function createGatewayServer(options = {}) {
   const server = http.createServer(async (req, res) => {
     let requestAbort = createRequestAbortContext();
     let requestActivity = null;
-    let requestId = '';
+    let requestId = crypto.randomUUID();
     let workflowIo = null;
     try {
       if (config.localDemo?.enabled && !isAllowedLocalDemoRequest(req, server)) {
@@ -220,9 +222,14 @@ export function createGatewayServer(options = {}) {
           identityResolver
         }, requestAbort.signal));
         if (!auth.ok) {
+          logGatewayAuthRejection(runLogger, route.path, auth);
           return sendJson(res, auth.statusCode || 401, authErrorResponse(auth));
         }
         if (!hasCompleteIdentityScope(auth.authContext)) {
+          logGatewayAuthRejection(runLogger, route.path, {
+            statusCode: 401,
+            reason: 'identity_rejected'
+          });
           return sendJson(res, 401, authErrorResponse({
             reason: 'identity_rejected',
             message: 'The authenticated identity was rejected.'
@@ -245,6 +252,11 @@ export function createGatewayServer(options = {}) {
 
         const conversation = await runtime.conversations.get({
           conversation_id: route.path.slice('/assistant/conversations/'.length),
+          limit: url.searchParams.get('limit') || undefined,
+          cursor: url.searchParams.get('cursor') || '',
+          ...(url.searchParams.has('limit') || url.searchParams.has('cursor')
+            ? { page_direction: 'forward' }
+            : {}),
           exact_identity_scope: true,
           auth_context: auth.authContext
         });
@@ -265,11 +277,11 @@ export function createGatewayServer(options = {}) {
         stripBrowserIdentityFields(json),
         { requireMessage: route.path !== '/assistant/context-cards' }
       );
-      requestId = String(requestInput.request_id || '');
+      requestInput.request_id = safeCorrelationId(requestInput.request_id || requestInput.requestId);
       workflowIo = tracksRunContext
         ? createWorkflowIoTracker({
             runContext: createRunContext({
-              requestId: requestInput.request_id,
+              requestId,
               ioDetailEnabled: config.workflowEnhancements?.ioDetailEnabled
             }),
             ioLogger: runLogger,
@@ -293,6 +305,7 @@ export function createGatewayServer(options = {}) {
             identityResolver
           }, requestAbort.signal));
       if (!auth.ok) {
+        if (!workflowIo) logGatewayAuthRejection(runLogger, route.path, auth);
         return sendWorkflowJson(res, auth.statusCode || 401, authErrorResponse(auth), workflowIo);
       }
       if (workflowIo) {
@@ -486,7 +499,6 @@ export function createGatewayServer(options = {}) {
 }
 
 export function assertRuntimeConfigReady(config = {}) {
-  if (config.gatewayAuth?.production !== true) return;
   const runtimeTable = String(
     config.dynamoDb?.runtimeTable
       || config.runStore?.dynamoDb?.runtimeTable
@@ -502,6 +514,21 @@ export function assertRuntimeConfigReady(config = {}) {
   if (runtimeStoreProvider === 'dynamodb' && !runtimeTable) {
     throw runtimeConfigError('dynamodb_runtime_table_not_configured');
   }
+  if (runtimeStoreProvider === 'dynamodb') {
+    const retentionDays = Number(
+      config.dynamoDb?.retentionDays ?? config.runStore?.dynamoDb?.retentionDays
+    );
+    const retentionConfigured = config.dynamoDb?.retentionDaysConfigured
+      ?? config.runStore?.dynamoDb?.retentionDaysConfigured
+      ?? Number.isInteger(retentionDays);
+    if (!retentionConfigured) {
+      throw runtimeConfigError('dynamodb_retention_days_not_configured');
+    }
+    if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 36_500) {
+      throw runtimeConfigError('dynamodb_retention_days_invalid');
+    }
+  }
+  if (config.gatewayAuth?.production !== true) return;
 
   const configuredKnowledgePaths = (Array.isArray(config.knowledgePaths)
     ? config.knowledgePaths
@@ -1082,6 +1109,34 @@ function isConversationHistoryRoute(routePath) {
   if (!routePath.startsWith(detailPrefix)) return false;
   const conversationId = routePath.slice(detailPrefix.length);
   return /^[a-z0-9][a-z0-9._:-]{0,179}$/i.test(conversationId);
+}
+
+function logGatewayAuthRejection(runLogger, routePath, auth = {}) {
+  if (typeof runLogger !== 'function') return;
+  const route = routePath === '/assistant/conversations'
+    ? '/assistant/conversations'
+    : isConversationHistoryRoute(routePath)
+      ? '/assistant/conversations/:conversationId'
+      : routePath === '/assistant/context-cards'
+        ? '/assistant/context-cards'
+        : routePath === '/assistant/query'
+          ? '/assistant/query'
+          : routePath === '/assistant/query-stream'
+            ? '/assistant/query-stream'
+            : '/assistant/unknown';
+  const status = Number(auth.statusCode);
+  const reason = String(auth.reason || 'gateway_auth_failed');
+
+  try {
+    runLogger(JSON.stringify({
+      event: 'gateway_auth_rejected',
+      route,
+      status: Number.isInteger(status) && status >= 400 && status < 600 ? status : 401,
+      reason: /^[a-z0-9_]{1,80}$/iu.test(reason) ? reason : 'gateway_auth_failed'
+    }));
+  } catch {
+    // Audit logging must never replace the fail-closed authorization response.
+  }
 }
 
 function securityHeaders() {
@@ -1787,7 +1842,15 @@ function publicConversationDetailProjection(envelope = {}) {
     request_id: envelope.request_id || null,
     conversation_id: envelope.conversation_id || '',
     turns: (Array.isArray(envelope.turns) ? envelope.turns : [])
-      .map(publicConversationTurnProjection)
+      .map(publicConversationTurnProjection),
+    ...(envelope.pagination && typeof envelope.pagination === 'object'
+      ? { pagination: {
+          limit: envelope.pagination.limit,
+          returned: envelope.pagination.returned,
+          has_more: Boolean(envelope.pagination.has_more),
+          next_cursor: envelope.pagination.next_cursor || null
+        } }
+      : {})
   };
 }
 

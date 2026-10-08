@@ -41,6 +41,28 @@ test('runtime text sanitization removes complete Basic and Proxy-Authorization v
   }
 });
 
+test('runtime text sanitization redacts credentials inside JSON-like strings', () => {
+  const secrets = [
+    'json-password-secret-74219',
+    'json-api-key-secret-74219',
+    'json-cookie-secret-74219',
+    'dXNlcjpwYXNz'
+  ];
+  const text = JSON.stringify({
+    password: secrets[0],
+    api_key: secrets[1],
+    cookie: secrets[2],
+    authorization: `Basic ${secrets[3]}`
+  });
+  const sanitized = sanitizeContextText(text, 1_000);
+
+  assert.match(sanitized, /"password":"\[redacted\]"/u);
+  assert.match(sanitized, /"api_key":"\[redacted\]"/u);
+  assert.match(sanitized, /"cookie":"\[redacted\]"/u);
+  assert.match(sanitized, /"authorization":"\[redacted\]"/u);
+  assert.doesNotMatch(sanitized, new RegExp(secrets.join('|'), 'u'));
+});
+
 test('assistant response includes context audit without echoing full visible text', async () => {
   const orchestrator = createOrchestrator(config);
   const answer = await orchestrator.askAssistant({
@@ -237,7 +259,8 @@ test('knowledge text redacts OAuth and provider credential values in embedded UR
 });
 
 test('knowledge redaction removes Basic, cookie, and slash-or-plus credential values', () => {
-  const basic = 'YWJj+ZGVm/2hp==';
+  const basic = 'dXNlcjpwYXNz';
+  const bearer = 'bearer_secret+slash/value==';
   const apiKey = 'api+key/with+symbols==';
   const session = 'session+/token==';
   const sessionId = 'id+/value==';
@@ -245,6 +268,8 @@ test('knowledge redaction removes Basic, cookie, and slash-or-plus credential va
   const sid = 'sid+/value==';
   const sanitized = sanitizeKnowledgeText([
     `Authorization: Basic ${basic}`,
+    `Authorization: Bearer ${bearer}`,
+    `Proxy-Authorization: Basic ${basic}`,
     `Cookie: session=${session}; theme=dark`,
     `session_id=${sessionId} session_token=${sessionToken} sid=${sid}`,
     `api_key=${apiKey}`,
@@ -257,7 +282,7 @@ test('knowledge redaction removes Basic, cookie, and slash-or-plus credential va
   assert.match(sanitized, /api_key=\$\{API_KEY\}/u);
   assert.doesNotMatch(
     sanitized,
-    new RegExp(`${basic}|${apiKey}|${session}|${sessionId}|${sessionToken}|${sid}`, 'u')
+    new RegExp(`${basic}|${bearer}|${apiKey}|${session}|${sessionId}|${sessionToken}|${sid}`, 'u')
   );
 });
 
@@ -296,9 +321,9 @@ test('knowledge text redacts explicitly labeled customer record fields', () => {
 });
 
 test('page context redacts labeled SSN and date-of-birth values in free text', () => {
-  const values = ['123-45-6789', '1984-02-03', '02031984'];
+  const values = ['123-45-6789', '1984-02-03', '02031984', '123-45-6789', '1984年2月3日'];
   const sanitized = sanitizePageContextText(
-    `SSN: ${values[0]}; DOB: ${values[1]}; 出生日期：${values[2]}`,
+    `SSN: ${values[0]}; DOB: ${values[1]}; 出生日期：${values[2]}; Social_Security_Number: ${values[3]}; date_of_birth: ${values[4]}`,
     2_000
   );
 
@@ -306,6 +331,8 @@ test('page context redacts labeled SSN and date-of-birth values in free text', (
   assert.match(sanitized, /SSN: \[redacted identifier\]/u);
   assert.match(sanitized, /DOB: \[redacted date\]/u);
   assert.match(sanitized, /出生日期：\[redacted date\]/u);
+  assert.match(sanitized, /Social_Security_Number: \[redacted identifier\]/u);
+  assert.match(sanitized, /date_of_birth: \[redacted date\]/u);
 });
 
 test('assistant query normalization redacts free-text password and token disclosures', () => {

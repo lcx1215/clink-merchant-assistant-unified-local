@@ -47,3 +47,25 @@ test('frontend context redaction covers compound keys and multiline template val
   assert.match(redacted, /AWS_SECRET_ACCESS_KEY = "\[redacted\]"/u);
   assert.match(redacted, /credential = `\[redacted\]`/u);
 });
+
+test('frontend context redaction removes YAML literal and folded secret blocks', () => {
+  const input = [
+    'database:',
+    '  password: |-2',
+    '    block-secret-value',
+    '    second-secret-line',
+    '  authorization: >-',
+    '    Basic dXNlcjpwYXNz',
+    '  public_note: |',
+    '    keep this public explanation',
+    '  status: enabled',
+    ''
+  ].join('\n');
+
+  const redacted = redactSecrets(input);
+  assert.match(redacted, /password: \[redacted\]/u);
+  assert.match(redacted, /authorization: \[redacted\]/u);
+  assert.match(redacted, /public_note: \|\n    keep this public explanation/u);
+  assert.match(redacted, /status: enabled/u);
+  assert.doesNotMatch(redacted, /block-secret-value|second-secret-line|dXNlcjpwYXNz/u);
+});

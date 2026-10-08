@@ -408,6 +408,7 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
 });
 
 test('assistant API conversation history rejects authentication failures before runtime reads', async () => {
+  const logs = [];
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => assert.fail('unauthenticated list reached runtime');
   runtime.conversations.get = async () => assert.fail('unauthenticated detail reached runtime');
@@ -416,6 +417,9 @@ test('assistant API conversation history rejects authentication failures before 
     runtime,
     orchestrator: {
       askAssistant: async () => assert.fail('conversation GET reached query orchestration')
+    },
+    runLogger(line) {
+      logs.push(JSON.parse(line));
     }
   });
 
@@ -436,9 +440,17 @@ test('assistant API conversation history rejects authentication failures before 
       });
     }
   });
+
+  assert.deepEqual(logs.map(event => event.route).sort(), [
+    '/assistant/conversations',
+    '/assistant/conversations/:conversationId'
+  ].sort());
+  assert.equal(JSON.stringify(logs).includes('conv-auth'), false);
+  assert.equal(logs.every(event => event.event === 'gateway_auth_rejected' && event.status === 401), true);
 });
 
 test('assistant API conversation history rejects incomplete authenticated identity', async () => {
+  const logs = [];
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => assert.fail('incomplete identity reached runtime');
   const server = createGatewayServer({
@@ -454,6 +466,9 @@ test('assistant API conversation history rejects incomplete authenticated identi
     runtime,
     orchestrator: {
       askAssistant: async () => assert.fail('conversation GET reached query orchestration')
+    },
+    runLogger(line) {
+      logs.push(JSON.parse(line));
     }
   });
 
@@ -472,6 +487,13 @@ test('assistant API conversation history rejects incomplete authenticated identi
       }
     });
   });
+
+  assert.deepEqual(logs, [{
+    event: 'gateway_auth_rejected',
+    route: '/assistant/conversations',
+    status: 401,
+    reason: 'identity_rejected'
+  }]);
 });
 
 test('assistant API conversation history passes authContext to list and detail reads', async () => {
@@ -536,6 +558,8 @@ test('assistant API conversation history passes authContext to list and detail r
         operation: 'get',
         input: {
           conversation_id: 'conv-auth-context',
+          limit: undefined,
+          cursor: '',
           exact_identity_scope: true,
           auth_context: authContext
         }
@@ -634,6 +658,12 @@ test('assistant API conversation detail returns only public history fields', asy
     schema_version: 'assistant.conversation.detail.v1',
     request_id: 'req-detail-history',
     conversation_id: 'conv-detail',
+    pagination: {
+      limit: 1,
+      returned: 1,
+      has_more: true,
+      next_cursor: 'next-turn-cursor'
+    },
     turns: [
       {
         request_id: 'req-detail-turn',
@@ -662,8 +692,11 @@ test('assistant API conversation detail returns only public history fields', asy
     ]
   };
   const runtime = createRuntimeStub();
-  runtime.conversations.get = async ({ conversation_id: conversationId }) => {
+  runtime.conversations.get = async ({ conversation_id: conversationId, limit, cursor, page_direction }) => {
     assert.equal(conversationId, 'conv-detail');
+    assert.equal(limit, '1');
+    assert.equal(cursor, 'first-turn-cursor');
+    assert.equal(page_direction, 'forward');
     return {
       ...expected,
       turns: [
@@ -707,7 +740,7 @@ test('assistant API conversation detail returns only public history fields', asy
 
   await withListeningServer(server, async (baseUrl) => {
     const response = await fetch(
-      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-detail`,
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-detail?limit=1&cursor=first-turn-cursor`,
       { headers: sessionHeaders() }
     );
 
@@ -1355,7 +1388,9 @@ test('assistant API query logs the eight RunContext stages and records completio
     'interaction_commit',
     'response_write'
   ]);
-  assert.equal(ioLogs.every(item => item.request_id === 'req-run-context-http'), true);
+  assert.equal(ioLogs.every(item => item.request_id === stepLogs[0].request_id), true);
+  assert.match(stepLogs[0].request_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu);
+  assert.notEqual(stepLogs[0].request_id, 'req-run-context-http');
 });
 
 test('human support requests remain inside all eight monitored RunContext stages', async () => {
@@ -1825,18 +1860,10 @@ test('assistant API query records one failed terminal receipt without releasing 
       ok: false,
       error: 'provider_failed'
     });
-    assert.deepEqual(
-      ioLogs
-        .filter(item => item.operation === 'interaction_commit')
-        .map(item => ({
-          request_id: item.request_id,
-          status: item.status
-        })),
-      [{
-        request_id: 'req_failed_query',
-        status: 'ok'
-      }]
-    );
+    const interactionCommit = ioLogs.find(item => item.operation === 'interaction_commit');
+    assert.equal(interactionCommit?.status, 'ok');
+    assert.match(interactionCommit?.request_id || '', /^[0-9a-f-]{36}$/iu);
+    assert.notEqual(interactionCommit.request_id, 'req_failed_query');
   });
 });
 
@@ -1967,18 +1994,10 @@ test('assistant API cancellation aborts one model call, releases the reservation
       assert.equal(records, 1);
       assert.equal(releases, 1);
       assert.equal(cancellationMetrics, 1);
-      assert.deepEqual(
-        ioLogs
-          .filter(item => item.operation === 'interaction_release')
-          .map(item => ({
-            request_id: item.request_id,
-            status: item.status
-          })),
-        [{
-          request_id: 'req-cancel-retry',
-          status: 'ok'
-        }]
-      );
+      const interactionRelease = ioLogs.find(item => item.operation === 'interaction_release');
+      assert.equal(interactionRelease?.status, 'ok');
+      assert.match(interactionRelease?.request_id || '', /^[0-9a-f-]{36}$/iu);
+      assert.notEqual(interactionRelease.request_id, 'req-cancel-retry');
     } finally {
       releaseFirstModel?.();
       firstRequest.destroy();
@@ -2501,27 +2520,16 @@ test('assistant API query-stream hides candidate deltas and completes late failu
       });
       assert.equal(records, 1);
       assert.equal(releases, 0);
-      assert.deepEqual(
-        ioLogs
-          .filter(item => ['interaction_commit', 'response_write'].includes(item.operation))
-          .map(item => ({
-            operation: item.operation,
-            request_id: item.request_id,
-            status: item.status
-          })),
-        [
-          {
-            operation: 'interaction_commit',
-            request_id: `req-${failure.code}`,
-            status: 'ok'
-          },
-          {
-            operation: 'response_write',
-            request_id: `req-${failure.code}`,
-            status: 'ok'
-          }
-        ]
-      );
+      const terminalIo = ioLogs
+        .filter(item => ['interaction_commit', 'response_write'].includes(item.operation));
+      assert.deepEqual(terminalIo.map(item => item.operation), [
+        'interaction_commit',
+        'response_write'
+      ]);
+      assert.ok(terminalIo.every(item => item.status === 'ok'));
+      assert.equal(new Set(terminalIo.map(item => item.request_id)).size, 1);
+      assert.match(terminalIo[0]?.request_id || '', /^[0-9a-f-]{36}$/iu);
+      assert.notEqual(terminalIo[0]?.request_id, `req-${failure.code}`);
     });
   }
 });
@@ -2717,6 +2725,38 @@ test('public answer projection normalizes model degradation and source kinds saf
   });
 });
 
+test('assistant API context-cards records a safe audit event for rejected authentication', async () => {
+  const logs = [];
+  const server = createGatewayServer({
+    config: testConfig(),
+    runtime: createRuntimeStub(),
+    runLogger(line) {
+      logs.push(JSON.parse(line));
+    },
+    orchestrator: {
+      suggestContextCards: async () => assert.fail('unauthenticated request reached context cards')
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/context-cards`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ page_context: { visible_text: 'private-context-not-to-log' } })
+    });
+
+    assert.equal(response.status, 401);
+  });
+
+  assert.deepEqual(logs, [{
+    event: 'gateway_auth_rejected',
+    route: '/assistant/context-cards',
+    status: 401,
+    reason: 'gateway_login_headers_missing'
+  }]);
+  assert.doesNotMatch(JSON.stringify(logs), /private-context-not-to-log|Authorization|ClientID/u);
+});
+
 test('assistant API context-cards returns only public card fields', async () => {
   const server = createGatewayServer({
     config: testConfig(),
@@ -2798,6 +2838,7 @@ function testConfig(env = {}) {
     NODE_ENV: 'production',
     AGENT_MODEL_PROVIDER: 'openai-compatible',
     DYNAMODB_RUNTIME_TABLE: 'fixture-runtime-table',
+    DYNAMODB_RETENTION_DAYS: '30',
     AWS_REGION: 'us-west-2',
     LLM_API_KEY: 'fixture-model-key',
     KNOWLEDGE_PATH: '/tmp/customer-support-server-test-knowledge.json',

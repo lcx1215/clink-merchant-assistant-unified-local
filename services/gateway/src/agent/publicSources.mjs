@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 
-const SENSITIVE_URL_QUERY_KEY_RE = /^(?:session(?:[\s_.-]?(?:id|token))?|sid|token|access[\s_.-]?token|refresh[\s_.-]?token|id[\s_.-]?token|client[\s_.-]?secret|oauth2?[\s_.-]?(?:(?:access[\s_.-]?)?token(?:[\s_.-]?secret)?|secret|verifier)|x[\s_.-]?api[\s_.-]?key|x[\s_.-]?auth[\s_.-]?(?:token|key)|api[\s_.-]?(?:key|token)|secret|password|passwd|authorization|cookie|sig|signature|auth|code|jwt|assertion|x-amz-(?:credential|signature|security-token)|x-goog-(?:credential|signature))$/iu;
+const SENSITIVE_URL_QUERY_KEY_RE = /^(?:key|access[\s_.-]?(?:key|token|secret)|private[\s_.-]?key|session(?:[\s_.-]?(?:id|token))?|sid|token|refresh[\s_.-]?token|id[\s_.-]?token|client[\s_.-]?secret|oauth2?[\s_.-]?(?:(?:access[\s_.-]?)?token(?:[\s_.-]?secret)?|secret|verifier)|x[\s_.-]?api[\s_.-]?key|x[\s_.-]?auth[\s_.-]?(?:token|key)|api[\s_.-]?(?:key|token)|secret|password|passwd|authorization|cookie|sig|signature|auth|code|jwt|assertion|x-amz-(?:credential|signature|security-token)|x-goog-(?:credential|signature))$/iu;
 
 export function isSensitiveCredentialParameterName(value) {
   return SENSITIVE_URL_QUERY_KEY_RE.test(String(value ?? '').trim());

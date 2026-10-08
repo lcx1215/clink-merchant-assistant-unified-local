@@ -2,6 +2,7 @@ import {
   BatchWriteItemCommand,
   CreateTableCommand,
   DescribeTableCommand,
+  DescribeTimeToLiveCommand,
   DynamoDBClient,
   GetItemCommand,
   PutItemCommand,
@@ -42,12 +43,18 @@ export function normalizeDynamoDbConfig(input = {}, env = process.env) {
   const accessKeyId = text(input.accessKeyId || input.access_key_id || env.DYNAMODB_ACCESS_KEY_ID || env.AWS_ACCESS_KEY_ID || '');
   const secretAccessKey = text(input.secretAccessKey || input.secret_access_key || env.DYNAMODB_SECRET_ACCESS_KEY || env.AWS_SECRET_ACCESS_KEY || '');
   const sessionToken = text(input.sessionToken || input.session_token || env.DYNAMODB_SESSION_TOKEN || env.AWS_SESSION_TOKEN || '');
+  const retentionDaysRaw = String(input.retentionDays ?? env.DYNAMODB_RETENTION_DAYS ?? '').trim();
+  const retentionDays = /^\d+$/u.test(retentionDaysRaw)
+    ? Number(retentionDaysRaw)
+    : null;
   const local = isLocalDynamoEndpoint(endpoint);
 
   return {
     endpoint,
     region,
     runtimeTable,
+    retentionDays,
+    retentionDaysConfigured: Boolean(retentionDaysRaw),
     accessKeyId,
     secretAccessKey,
     sessionToken,
@@ -97,6 +104,7 @@ export async function ensureRuntimeTable({ client, tableName, allowCreate = fals
 export async function assertRuntimeTableReady({
   client,
   tableName,
+  ttlAttribute = '',
   now = Date.now(),
   probeId = randomUUID(),
   transactionConflictRetry = {}
@@ -131,6 +139,19 @@ export async function assertRuntimeTableReady({
     || attributeTypes.get('sk') !== 'S'
   ) {
     throw dynamoStoreError('dynamodb_runtime_table_schema_invalid');
+  }
+
+  if (ttlAttribute) {
+    let ttlDescription;
+    try {
+      ttlDescription = await client.send(new DescribeTimeToLiveCommand({ TableName: tableName }));
+    } catch {
+      throw dynamoStoreError('dynamodb_runtime_ttl_unavailable');
+    }
+    const ttl = ttlDescription?.TimeToLiveDescription;
+    if (ttl?.TimeToLiveStatus !== 'ENABLED' || ttl?.AttributeName !== ttlAttribute) {
+      throw dynamoStoreError('dynamodb_runtime_ttl_not_enabled');
+    }
   }
 
   const updatedAt = Math.floor(Number(now) || Date.now());
@@ -285,6 +306,7 @@ function normalizeRetryNumber(value, fallback, minimum, maximum) {
 export function createDynamoDbRuntimeReadiness({
   client,
   tableName,
+  ttlAttribute = '',
   cacheMs = 30_000,
   now = () => Date.now()
 }) {
@@ -301,6 +323,7 @@ export function createDynamoDbRuntimeReadiness({
       readinessPromise = assertRuntimeTableReady({
         client,
         tableName,
+        ttlAttribute,
         now: currentTime
       }).then((result) => {
         readinessResult = result;

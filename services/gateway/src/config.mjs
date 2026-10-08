@@ -62,6 +62,14 @@ export function loadConfig(env = process.env) {
     env.DYNAMODB_REGION || env.AWS_REGION || env.AWS_DEFAULT_REGION || ''
   ).trim();
   const runtimeTable = env.DYNAMODB_RUNTIME_TABLE || env.ASSISTANT_DYNAMODB_RUNTIME_TABLE || '';
+  const runtimeStoreProvider = String(
+    env.ASSISTANT_RUNTIME_STORE
+      || (boolean(env.AGENT_LOCAL_DEMO_ENABLED, false) ? 'memory' : (runtimeTable ? 'dynamodb' : 'memory'))
+  ).trim().toLowerCase();
+  const retentionDaysRaw = String(env.DYNAMODB_RETENTION_DAYS || '').trim();
+  const retentionDays = /^\d+$/u.test(retentionDaysRaw)
+    ? Number(retentionDaysRaw)
+    : null;
   const localDemoEnabled = boolean(env.AGENT_LOCAL_DEMO_ENABLED, false);
   const knowledgeEnabled = boolean(env.ASSISTANT_KNOWLEDGE_ENABLED, true);
   const knowledgePath = env.KNOWLEDGE_PATH
@@ -117,6 +125,8 @@ export function loadConfig(env = process.env) {
       region: configuredDynamoDbRegion || 'us-east-1',
       regionConfigured: Boolean(configuredDynamoDbRegion),
       runtimeTable,
+      retentionDays,
+      retentionDaysConfigured: Boolean(retentionDaysRaw),
       accessKeyId: env.DYNAMODB_ACCESS_KEY_ID || env.AWS_ACCESS_KEY_ID || '',
       secretAccessKey: env.DYNAMODB_SECRET_ACCESS_KEY || env.AWS_SECRET_ACCESS_KEY || '',
       sessionToken: env.DYNAMODB_SESSION_TOKEN || env.AWS_SESSION_TOKEN || ''
@@ -224,10 +234,7 @@ export function loadConfig(env = process.env) {
       production: env.NODE_ENV === 'production'
     },
     runtimeStore: {
-      provider: String(
-        env.ASSISTANT_RUNTIME_STORE
-          || (localDemoEnabled ? 'memory' : (runtimeTable ? 'dynamodb' : 'memory'))
-      ).trim().toLowerCase()
+      provider: runtimeStoreProvider
     },
     localDemo: {
       enabled: localDemoEnabled,
@@ -247,6 +254,8 @@ export function loadConfig(env = process.env) {
         region: configuredDynamoDbRegion || 'us-east-1',
         regionConfigured: Boolean(configuredDynamoDbRegion),
         runtimeTable,
+        retentionDays,
+        retentionDaysConfigured: Boolean(retentionDaysRaw),
         accessKeyId: env.DYNAMODB_ACCESS_KEY_ID || env.AWS_ACCESS_KEY_ID || '',
         secretAccessKey: env.DYNAMODB_SECRET_ACCESS_KEY || env.AWS_SECRET_ACCESS_KEY || '',
         sessionToken: env.DYNAMODB_SESSION_TOKEN || env.AWS_SESSION_TOKEN || ''

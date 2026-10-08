@@ -4,12 +4,14 @@ import {
   BatchWriteItemCommand,
   CreateTableCommand,
   DescribeTableCommand,
+  DescribeTimeToLiveCommand,
   ResourceInUseException,
   ResourceNotFoundException,
   ScanCommand
 } from '@aws-sdk/client-dynamodb';
 import {
   batchDeleteKeys,
+  assertRuntimeTableReady,
   createDynamoDbClient,
   deleteRuntimeEntityItems,
   dynamoStoreError,
@@ -19,6 +21,37 @@ import {
   scanAll
 } from '../src/runtime/dynamodbClient.mjs';
 
+test('runtime readiness fails closed unless the configured TTL attribute is active', async () => {
+  const client = {
+    async send(command) {
+      if (command instanceof DescribeTableCommand) {
+        return {
+          Table: {
+            TableName: 'runtime-test',
+            TableStatus: 'ACTIVE',
+            AttributeDefinitions: [
+              { AttributeName: 'pk', AttributeType: 'S' },
+              { AttributeName: 'sk', AttributeType: 'S' }
+            ],
+            KeySchema: [
+              { AttributeName: 'pk', KeyType: 'HASH' },
+              { AttributeName: 'sk', KeyType: 'RANGE' }
+            ]
+          }
+        };
+      }
+      if (command instanceof DescribeTimeToLiveCommand) {
+        return { TimeToLiveDescription: { TimeToLiveStatus: 'ENABLED', AttributeName: 'other' } };
+      }
+      assert.fail(`unexpected command ${command.constructor.name}`);
+    }
+  };
+  await assert.rejects(
+    () => assertRuntimeTableReady({ client, tableName: 'runtime-test', ttlAttribute: 'expires_at' }),
+    error => error.code === 'dynamodb_runtime_ttl_not_enabled'
+  );
+});
+
 test('DynamoDB configuration recognizes loopback endpoints and explicit credential aliases', () => {
   const local = normalizeDynamoDbConfig({
     endpoint: 'localhost:8000',
@@ -27,6 +60,7 @@ test('DynamoDB configuration recognizes loopback endpoints and explicit credenti
   }, {});
   assert.equal(local.local, true);
   assert.equal(local.runtimeTable, 'runtime-local');
+  assert.equal(local.retentionDays, null);
 
   const explicit = normalizeDynamoDbConfig({
     endpoint: 'https://dynamodb.example',
@@ -84,7 +118,7 @@ test('ensureTable handles existing tables, races, and unexpected describe errors
     allowCreate: true,
     client: {
       async send(command) {
-        if (command instanceof DescribeTableCommand) {
+      if (command instanceof DescribeTableCommand) {
           throw new ResourceNotFoundException({
             $metadata: {},
             message: 'missing'

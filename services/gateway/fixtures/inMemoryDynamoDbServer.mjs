@@ -71,6 +71,14 @@ function handleRequest({ target, input, tables }) {
       return {
         Table: publicTable(requireTable(tables, input.TableName))
       };
+    case 'DescribeTimeToLive':
+      requireTable(tables, input.TableName);
+      return {
+        TimeToLiveDescription: {
+          TimeToLiveStatus: 'ENABLED',
+          AttributeName: 'expires_at'
+        }
+      };
     case 'PutItem':
       return putItem({ input, tables });
     case 'UpdateItem':
@@ -137,6 +145,16 @@ function updateItem({ input, tables }) {
   const table = requireTable(tables, input.TableName);
   const key = itemKey(table, input.Key);
   const existing = table.items.get(key) || structuredClone(input.Key || {});
+  if (
+    input.ConditionExpression
+    && /migration_complete|last_sort_key/u.test(input.ConditionExpression)
+    && !expressionConditionMatches(existing, input)
+  ) {
+    throw serviceError(
+      'ConditionalCheckFailedException',
+      'The conditional request failed'
+    );
+  }
   const latestSortKey = input.ExpressionAttributeValues?.[':latest_sort_key'];
   const existingSortKey = existing.latest_sort_key;
   if (
@@ -161,8 +179,10 @@ function queryItems({ input, tables }) {
   const hashKey = table.KeySchema.find((entry) => entry.KeyType === 'HASH')?.AttributeName;
   const rangeKey = table.KeySchema.find((entry) => entry.KeyType === 'RANGE')?.AttributeName;
   const expectedHash = input.ExpressionAttributeValues?.[':pk'];
-  const rangePrefix = input.ExpressionAttributeValues?.[':turn'];
+  const rangePrefix = input.ExpressionAttributeValues?.[':turn']
+    || input.ExpressionAttributeValues?.[':prefix'];
   const beforeSortKey = input.ExpressionAttributeValues?.[':before'];
+  const afterSortKey = input.ExpressionAttributeValues?.[':after'];
   const exactSortKey = input.ExpressionAttributeValues?.[':sk'];
 
   let items = [...table.items.values()]
@@ -175,6 +195,10 @@ function queryItems({ input, tables }) {
     .filter((item) => (
       !beforeSortKey
       || attributeText(item[rangeKey]) < attributeText(beforeSortKey)
+    ))
+    .filter((item) => (
+      !afterSortKey
+      || attributeText(item[rangeKey]) > attributeText(afterSortKey)
     ))
     .filter((item) => (
       !exactSortKey
@@ -243,6 +267,15 @@ function transactWriteItems({ input, tables }) {
         key: itemKey(table, update.Key)
       };
     }
+    if (entry.Delete) {
+      const deletion = entry.Delete;
+      const table = requireTable(tables, deletion.TableName);
+      return {
+        kind: 'delete',
+        table,
+        key: itemKey(table, deletion.Key)
+      };
+    }
     return { kind: 'unsupported' };
   });
 
@@ -275,6 +308,9 @@ function transactWriteItems({ input, tables }) {
         applyUpdateExpression(current, operation.update)
       );
     }
+    if (operation.kind === 'delete') {
+      operation.table.items.delete(operation.key);
+    }
   }
   return {};
 }
@@ -298,7 +334,13 @@ function expressionConditionMatches(item, input = {}) {
   if (!expression) return true;
   if (!item) return false;
   return expression.split(/\s+AND\s+/i).every((clause) => {
-    const match = clause.trim().match(/^([#A-Za-z0-9_.-]+)\s*=\s*(:[A-Za-z0-9_.-]+)$/);
+    const normalizedClause = clause.trim().replace(/^\(+|\)+$/gu, '').trim();
+    const absent = normalizedClause.match(/^attribute_not_exists\(([^)]+)\)?$/iu);
+    if (absent) {
+      const attributeName = resolveAttributeName(absent[1], input.ExpressionAttributeNames);
+      return item[attributeName] === undefined;
+    }
+    const match = normalizedClause.match(/^([#A-Za-z0-9_.-]+)\s*=\s*(:[A-Za-z0-9_.-]+)$/u);
     if (!match) return false;
     const attributeName = resolveAttributeName(match[1], input.ExpressionAttributeNames);
     const expected = input.ExpressionAttributeValues?.[match[2]];
