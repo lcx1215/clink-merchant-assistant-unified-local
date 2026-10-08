@@ -281,17 +281,22 @@ test('upload secret scanner checks ignored files without printing secret values'
   const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-ignored-files-'));
   const scanner = path.join(packageRoot, 'scripts/scan-secrets.sh');
   const fakeSecret = ['ghp_', '12345678901234567890123456789012'].join('');
-  const ignoredDirectory = path.join(temporaryDirectory, 'dist');
-  fs.mkdirSync(ignoredDirectory);
-  fs.writeFileSync(path.join(temporaryDirectory, '.gitignore'), 'dist/\n');
-  fs.writeFileSync(path.join(ignoredDirectory, 'runtime-config.json'), `${fakeSecret}\n`);
+  const ignoredDirectories = ['dist', '.run', '.tmp'];
+  fs.writeFileSync(path.join(temporaryDirectory, '.gitignore'), `${ignoredDirectories.join('/\n')}/\n`);
+  for (const directory of ignoredDirectories) {
+    const ignoredDirectory = path.join(temporaryDirectory, directory);
+    fs.mkdirSync(ignoredDirectory);
+    fs.writeFileSync(path.join(ignoredDirectory, 'runtime-config.json'), `${fakeSecret}\n`);
+  }
 
   try {
     const scan = spawnSync('/bin/bash', [scanner, temporaryDirectory], { encoding: 'utf8' });
     const output = `${scan.stdout}${scan.stderr}`;
 
     assert.equal(scan.status, 1, output);
-    assert.match(output, /dist\/runtime-config\.json/u);
+    for (const directory of ignoredDirectories) {
+      assert.ok(output.includes(`${directory}/runtime-config.json`), output);
+    }
     assert.doesNotMatch(output, new RegExp(fakeSecret, 'u'));
   } finally {
     fs.rmSync(temporaryDirectory, { recursive: true, force: true });

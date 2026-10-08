@@ -19,8 +19,6 @@ do
   if hits="$(rg -I -n --with-filename --no-heading --hidden --no-ignore \
     --glob '!**/.git/**' \
     --glob '!**/node_modules/**' \
-    --glob '!**/.tmp/**' \
-    --glob '!**/.run/**' \
     -e "$pattern" . | awk -F: '{ print $1 ":" $2 }' | sort -u)"; then
     :
   else
