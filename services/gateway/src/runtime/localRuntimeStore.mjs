@@ -357,8 +357,17 @@ function createLocalInteractionStorePort(state) {
         const conversation = input.conversation || {};
         const reservation = input.reservation?.reserved ? input.reservation : null;
         const key = interactionKey(conversation.endpoint, conversation.input);
-        if (key && reservation && reservation.interactionKey !== key) {
-          throw new Error('local_interaction_reservation_required');
+        if (key) {
+          const active = state.interactions.get(key);
+          if (
+            !reservation
+            || reservation.interactionKey !== key
+            || active?.status !== 'processing'
+            || active.reservation?.token !== reservation.token
+            || active.requestHash !== reservation.requestHash
+          ) {
+            throw localStoreError('local_interaction_reservation_required', 409);
+          }
         }
         if (key) assertBoundedInteractionResponse(conversation.public_response ?? {});
         const turn = normalizeConversationTurn(conversation);

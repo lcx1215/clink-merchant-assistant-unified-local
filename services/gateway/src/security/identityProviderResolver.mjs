@@ -117,11 +117,17 @@ export function identityFromResponse(value = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw identityError(503, IDENTITY_UNAVAILABLE, 'Identity provider returned an invalid response.');
   }
-  if (value.ok === false || value.authenticated === false) {
+  if (isRejectedIdentityEnvelope(value)) {
     throw identityError(401, IDENTITY_REJECTED, 'The authenticated user could not be verified.');
   }
   const envelope = objectValue(value.data) || value;
+  if (isRejectedIdentityEnvelope(envelope)) {
+    throw identityError(401, IDENTITY_REJECTED, 'The authenticated user could not be verified.');
+  }
   const identity = objectValue(envelope.identity) || envelope;
+  if (isRejectedIdentityEnvelope(identity)) {
+    throw identityError(401, IDENTITY_REJECTED, 'The authenticated user could not be verified.');
+  }
   const tenantId = identityValue(identity.tenant_id ?? identity.tenantId);
   const accountId = identityValue(identity.account_id ?? identity.accountId);
   const userId = identityValue(identity.user_id ?? identity.userId ?? identity.sub);
@@ -179,6 +185,10 @@ function identityValue(value) {
 
 function objectValue(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+function isRejectedIdentityEnvelope(value) {
+  return value?.ok === false || value?.authenticated === false;
 }
 
 function identityError(statusCode, code, message) {

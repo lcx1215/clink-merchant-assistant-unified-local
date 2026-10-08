@@ -9,6 +9,7 @@ import {
   stripBrowserIdentityFields
 } from './agent/assistantFlow.mjs';
 import { localizedText } from './agent/language.mjs';
+import { sanitizePageContextText } from './agent/contextAudit.mjs';
 import { createDefaultRuntime } from './runtime/defaultRuntime.mjs';
 import { createEventLoopMonitor } from './runtime/eventLoopMonitor.mjs';
 import { createNacosRegistrar } from './runtime/nacosRegistration.mjs';
@@ -1799,8 +1800,8 @@ function normalizePublicSourceUrl(value) {
 
 function publicContextCardsProjection(envelope = {}) {
   return {
-    schema_version: envelope.schema_version || 'assistant.context_cards.v1',
-    request_id: envelope.request_id || null,
+    schema_version: 'assistant.context_cards.v1',
+    request_id: publicContextCardText(envelope.request_id, 120) || null,
     cards: (Array.isArray(envelope.cards) ? envelope.cards : [])
       .slice(0, 4)
       .map(publicContextCardProjection)
@@ -1808,17 +1809,24 @@ function publicContextCardsProjection(envelope = {}) {
 }
 
 function publicContextCardProjection(card = {}) {
+  const label = publicContextCardText(card.label || card.question, 120, '建议问题');
+  const question = publicContextCardText(card.question || card.label, 500, label);
   return {
-    id: card.id || '',
-    label: card.label || card.question || '建议问题',
-    question: card.question || card.label || '',
+    id: publicContextCardText(card.id, 120),
+    label,
+    question,
     intent: 'general_support',
     action: {
       type: 'ask_assistant',
-      label: card.action?.label || card.label || card.question || '建议问题',
-      question: card.action?.question || card.question || card.label || ''
+      label: publicContextCardText(card.action?.label || card.label || card.question, 120, label),
+      question: publicContextCardText(card.action?.question || card.question || card.label, 500, question)
     }
   };
+}
+
+function publicContextCardText(value, maxLength, fallback = '') {
+  if (typeof value !== 'string') return fallback;
+  return sanitizePageContextText(value, maxLength) || fallback;
 }
 
 function publicConversationListProjection(envelope = {}) {

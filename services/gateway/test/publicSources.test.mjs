@@ -10,6 +10,10 @@ test('public citation URLs require credential-free HTTPS on public hostnames', (
     normalizePublicDocumentationUrl('https://docs.example.com/guide'),
     'https://docs.example.com/guide'
   );
+  assert.equal(
+    normalizePublicDocumentationUrl('https://docs.example.com/guide?percent=100%25'),
+    'https://docs.example.com/guide?percent=100%25'
+  );
   for (const value of [
     'http://docs.example.com/guide',
     'https://user:pass@docs.example.com/guide',
@@ -32,6 +36,13 @@ test('public citation URLs require credential-free HTTPS on public hostnames', (
     'https://docs.example.com/guide?X-API-Key=synthetic-api-key',
     'https://docs.example.com/guide?client%5Fsecret=synthetic-encoded-client-secret',
     'https://docs.example.com/guide?X-Amz-Credential=synthetic-key%2Fscope&X-Amz-Signature=synthetic-signature',
+    'https://docs.example.com/sk_live_path-secret',
+    'https://docs.example.com/guide?download=sk_live_query-secret',
+    'https://docs.example.com/guide?download=%2573k_live_double-encoded-secret',
+    'https://docs.example.com/guide#section/sk_test_fragment-secret',
+    'https://docs.example.com/guide?%2561ccess_token=double-encoded-sensitive-key',
+    'https://docs.example.com/guide#section?%2561ccess_token=double-encoded-sensitive-fragment-key',
+    'https://docs.example.com/guide?download=Bearer%20synthetic.bearer.token',
     'https://docs.example.com/guide#access_token=synthetic-fragment-token',
     'https://docs.example.com/guide#/section?refresh_token=synthetic-fragment-refresh-token',
     'https://docs.example.com/guide#/section?signature=synthetic-fragment-signature'

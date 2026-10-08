@@ -3129,6 +3129,56 @@ test('assistant API context-cards returns only public card fields', async () => 
   });
 });
 
+test('assistant API sanitizes and bounds every replacement context-card string', async () => {
+  const secret = 'sk_live_context_card_secret_123456';
+  const email = 'context-card-customer@example.com';
+  const oversized = 'q'.repeat(2_000);
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      suggestContextCards: async () => ({
+        schema_version: `unsafe-${secret}`,
+        request_id: `request-${email}-${secret}-${oversized}`,
+        cards: [{
+          id: `card-${secret}-${oversized}`,
+          label: `Support for ${email} ${secret} ${oversized}`,
+          question: `Help this customer: ${email}; token ${secret}. ${oversized}`,
+          action: {
+            label: `Open ${email} ${secret} ${oversized}`,
+            question: `Ask about ${email} ${secret} ${oversized}`
+          }
+        }]
+      })
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/context-cards`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({ page_context: { title: 'Dashboard' } })
+    });
+    const body = await response.json();
+    const [card] = body.cards;
+
+    assert.equal(response.status, 200);
+    assert.doesNotMatch(JSON.stringify(body), /context-card-customer@example\.com|sk_live_context_card_secret_123456/u);
+    assert.equal(body.schema_version, 'assistant.context_cards.v1');
+    assert.ok(body.request_id.length <= 120);
+    assert.ok(card.id.length <= 120);
+    assert.ok(card.label.length <= 120);
+    assert.ok(card.question.length <= 500);
+    assert.ok(card.action.label.length <= 120);
+    assert.ok(card.action.question.length <= 500);
+    assert.match(card.label, /\[redacted\]/u);
+  });
+});
+
 function createGatewayServer(options = {}) {
   const identityResolver = async () => resolvedIdentity();
   identityResolver.assertReady = async () => {};

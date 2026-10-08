@@ -1014,18 +1014,31 @@ async function listDynamoDbConversationsFromIndex({
       return true;
     });
   const page = [];
+  let budgetLimited = false;
   for (const conversation of conversations.slice(0, limit)) {
-    const detail = await getDynamoDbConversation({
-      state,
-      input: {
-        conversation_id: conversation.conversation_id,
-        request_id: requestId,
-        auth_context: authContext,
-        exact_identity_scope: exactIdentityScope
-      },
-      maxScannedTurns: MAX_CONVERSATION_SUMMARY_SCAN_TURNS,
-      readBudget
-    });
+    let detail;
+    try {
+      detail = await getDynamoDbConversation({
+        state,
+        input: {
+          conversation_id: conversation.conversation_id,
+          request_id: requestId,
+          auth_context: authContext,
+          exact_identity_scope: exactIdentityScope
+        },
+        maxScannedTurns: MAX_CONVERSATION_SUMMARY_SCAN_TURNS,
+        readBudget
+      });
+    } catch (error) {
+      if (
+        error?.code !== 'conversation_history_query_too_large'
+        || page.length === 0
+      ) {
+        throw error;
+      }
+      budgetLimited = true;
+      break;
+    }
     if (!detail?.turns?.length) continue;
     const authorizedSummary = conversationHistorySummary(detail.turns);
     page.push({
@@ -1037,7 +1050,7 @@ async function listDynamoDbConversationsFromIndex({
       )
     });
   }
-  const hasMore = conversations.length > limit;
+  const hasMore = budgetLimited || conversations.length > limit;
   const nextCursor = hasMore && page.length > 0
     ? encodeConversationCursor(page.at(-1))
     : null;

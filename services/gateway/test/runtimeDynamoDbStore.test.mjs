@@ -2306,6 +2306,99 @@ test('DynamoDB exact conversation list reconciles retained turn counts with coll
   assert.equal(listed.conversations.every(conversation => conversation.turn_count === 1), true);
 });
 
+test('DynamoDB exact conversation list paginates before the shared read budget is exhausted', async () => {
+  const summaries = Array.from({ length: 51 }, (_, index) => {
+    const receivedAt = new Date(Date.UTC(2026, 7, 4, 0, index)).toISOString();
+    const id = `turn_${index}`;
+    const conversationId = `conversation_${index}`;
+    const latestSortKey = `TURN#${receivedAt}#${id}`;
+    return {
+      conversation_id: { S: conversationId },
+      sk: { S: `CONV#${latestSortKey}#${encodeURIComponent(conversationId)}` },
+      summary_json: { S: JSON.stringify({
+        id,
+        title: `Question ${index}`,
+        question: `Question ${index}`,
+        summary: `Answer ${index}`,
+        answer_preview: `Answer ${index}`,
+        updated_at: receivedAt,
+        created_at: receivedAt,
+        turn_count: 200
+      }) }
+    };
+  }).reverse();
+  const reads = [];
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        if (command instanceof GetItemCommand) {
+          assert.match(command.input.Key.pk.S, /^CONVMIG#x=v2=/u);
+          return { Item: { ...command.input.Key, migration_complete: { S: 'true' } } };
+        }
+        assert.ok(command instanceof QueryCommand);
+        const partition = command.input.ExpressionAttributeValues[':pk'].S;
+        if (partition.startsWith('CONVL#')) {
+          assert.equal(command.input.Limit, 51);
+          const before = command.input.ExpressionAttributeValues[':before']?.S;
+          const candidates = before
+            ? summaries.filter(item => item.sk.S < before)
+            : summaries;
+          return { Items: candidates.slice(0, command.input.Limit) };
+        }
+        reads.push(partition);
+        const conversationId = partition.match(/^CONV#(conversation_\d+)/u)?.[1];
+        assert.ok(conversationId, partition);
+        const summary = summaries.find(item => item.conversation_id.S === conversationId);
+        const latest = JSON.parse(summary.summary_json.S);
+        const turns = Array.from({ length: 200 }, (_, turnIndex) => ({
+          ...latest,
+          id: turnIndex === 199 ? latest.id : `turn_${conversationId}_${turnIndex}`,
+          conversation_id: conversationId,
+          received_at: new Date(Date.parse(latest.updated_at) - (199 - turnIndex) * 1_000).toISOString(),
+          identity_scope: scopedIdentity(),
+          question: `Question ${conversationId}`,
+          answer: `Answer ${conversationId}`
+        }));
+        const offset = Number(command.input.ExclusiveStartKey?.sk?.S) || 0;
+        const end = Math.min(turns.length, offset + command.input.Limit);
+        return {
+          Items: turns.slice(offset, end).map(turn => ({ turn_json: { S: JSON.stringify(turn) } })),
+          ...(end < turns.length ? {
+            LastEvaluatedKey: {
+              pk: { S: partition },
+              sk: { S: String(end) }
+            }
+          } : {})
+        };
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  const pages = [];
+  let cursor;
+  for (let pageIndex = 0; pageIndex < 3; pageIndex += 1) {
+    const listed = await conversations.list({
+      auth_context: scopedIdentity(),
+      exact_identity_scope: true,
+      limit: 50,
+      ...(cursor ? { cursor } : {})
+    });
+    pages.push(listed);
+    if (!listed.pagination.has_more) break;
+    cursor = listed.pagination.next_cursor;
+  }
+
+  assert.deepEqual(pages.map(page => page.conversations.length), [24, 24, 3]);
+  assert.equal(pages.every(page => page.conversations.every(conversation => conversation.turn_count === 200)), true);
+  assert.deepEqual(pages.map(page => page.pagination.has_more), [true, true, false]);
+  const ids = pages.flatMap(page => page.conversations.map(conversation => conversation.conversation_id));
+  assert.equal(new Set(ids).size, 51);
+  assert.equal(ids.length, 51);
+  assert.equal(reads.filter(partition => partition.startsWith('CONV#')).length, 106);
+});
+
 test('DynamoDB run idempotency keys preserve delimiter-containing identity boundaries', async () => {
   const items = new Map();
   const client = {

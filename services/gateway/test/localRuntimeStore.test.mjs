@@ -46,6 +46,42 @@ test('local interaction store replays the same payload and rejects a changed pay
   );
 });
 
+test('local interaction store requires the active reservation owner to record a keyed turn', async () => {
+  const interactions = createLocalRuntimeStorePorts().interactions;
+  const request = {
+    endpoint: '/v1/assistant/query',
+    input: {
+      request_id: 'request-local-reservation-owner',
+      idempotency_key: 'idem-local-reservation-owner',
+      message: 'reservation ownership fixture'
+    }
+  };
+  const reservation = await interactions.reserve(request);
+  const record = activeReservation => interactions.record({
+    reservation: activeReservation,
+    conversation: {
+      ...request,
+      public_response: { ok: true, reply: 'committed once' },
+      answer: { request_id: request.input.request_id, reply: 'committed once' }
+    }
+  });
+
+  await assert.rejects(
+    () => interactions.record({ conversation: request }),
+    error => error?.code === 'local_interaction_reservation_required'
+  );
+  await assert.rejects(
+    () => record({ ...reservation, token: 'stale-token' }),
+    error => error?.code === 'local_interaction_reservation_required'
+  );
+  assert.equal((await interactions.reserve(request)).in_progress, true);
+
+  await record(reservation);
+  const replay = await interactions.reserve(request);
+  assert.equal(replay.replay, true);
+  assert.deepEqual(replay.response, { ok: true, reply: 'committed once' });
+});
+
 test('local interaction response cache is bounded by entry and total bytes', async () => {
   const interactions = createLocalRuntimeStorePorts().interactions;
   const largeResponse = { reply: 'x'.repeat(250 * 1024) };

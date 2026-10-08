@@ -101,6 +101,20 @@ test('identity response supports a canonical scope envelope and rejects incomple
   for (const value of [{}, { ok: false }, { identity: { tenant_id: 'tenant_demo' } }]) {
     assert.throws(() => identityFromResponse(value), { code: 'identity_rejected' });
   }
+
+  const completeIdentity = {
+    tenant_id: 'tenant_demo',
+    account_id: 'account_demo',
+    user_id: 'user_demo'
+  };
+  for (const value of [
+    { data: { authenticated: false, identity: completeIdentity } },
+    { data: { ok: false, identity: completeIdentity } },
+    { data: { identity: { ...completeIdentity, authenticated: false } } },
+    { identity: { ...completeIdentity, ok: false } }
+  ]) {
+    assert.throws(() => identityFromResponse(value), { code: 'identity_rejected' });
+  }
 });
 
 test('identity provider maps unauthorized responses separately from service failures', async () => {
