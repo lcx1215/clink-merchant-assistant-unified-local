@@ -380,6 +380,36 @@ test('production readiness rejects an unknown model provider instead of degradin
   );
 });
 
+test('production readiness rejects evaluation-only models and bundled example knowledge', () => {
+  assert.throws(
+    () => assertRuntimeConfigReady(productionConfig({
+      AGENT_MODEL_PROVIDER: 'auto'
+    })),
+    error => error.code === 'production_model_provider_not_supported'
+  );
+
+  assert.throws(
+    () => assertRuntimeConfigReady(productionConfig({
+      KNOWLEDGE_PATH: path.join(repositoryRoot, 'knowledge/support-knowledge.example.json')
+    })),
+    error => error.code === 'example_knowledge_not_allowed_in_production'
+  );
+
+  assert.throws(
+    () => assertRuntimeConfigReady(productionConfig({
+      KNOWLEDGE_PATH: ''
+    })),
+    error => error.code === 'knowledge_source_not_configured'
+  );
+
+  assert.doesNotThrow(() => assertRuntimeConfigReady(productionConfig({
+    AGENT_MODEL_PROVIDER: 'anthropic-compatible',
+    ANTHROPIC_BASE_URL: 'https://api.anthropic.example',
+    ANTHROPIC_API_KEY: 'fixture-anthropic-key',
+    KNOWLEDGE_PATH: '/tmp/customer-support-test-knowledge.json'
+  })));
+});
+
 test('local demo gateway binds only to loopback', async () => {
   const server = startGatewayServer({
     config: loadConfig({
@@ -576,6 +606,67 @@ test('production readiness does not depend on an unconfirmed identity adapter UR
   });
 });
 
+test('production readiness follows the identity adapter health signal and recovers', async () => {
+  let identityAvailable = false;
+  const identityResolver = Object.assign(async () => resolvedIdentity(), {
+    async assertReady() {
+      if (!identityAvailable) {
+        const error = new Error('identity_unavailable');
+        error.code = 'identity_unavailable';
+        error.statusCode = 503;
+        throw error;
+      }
+    }
+  });
+  const server = createGatewayServer({
+    config: productionConfig(),
+    identityResolver,
+    runtime: createRuntimeStub(),
+    configureRunStore: false
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    assert.equal((await fetch(`${baseUrl}/readyz`)).status, 503);
+    identityAvailable = true;
+    assert.equal((await fetch(`${baseUrl}/readyz`)).status, 200);
+  });
+});
+
+test('production readiness rejects a resolver without a health signal', async () => {
+  let identityCalls = 0;
+  const server = createGatewayServer({
+    config: productionConfig(),
+    identityResolver: async () => {
+      identityCalls += 1;
+      return resolvedIdentity();
+    },
+    runtime: createRuntimeStub(),
+    configureRunStore: false,
+    orchestrator: {
+      askAssistant: async () => ({
+        schema_version: 'assistant.response.v1',
+        request_id: 'req_health_signal_missing',
+        mode: 'answer',
+        reply: 'Authenticated request remains available.',
+        intent: 'assistant_help',
+        confidence: 0.9,
+        citations: []
+      })
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const readiness = await fetch(`${baseUrl}/readyz`);
+    assert.equal(readiness.status, 503);
+    assert.equal((await fetch(`${baseUrl}/v1/assistant/query`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...sessionHeaders() },
+      body: JSON.stringify({ message: 'health check must not alter auth behavior' })
+    })).status, 200);
+    assert.equal(identityCalls, 1);
+  });
+});
+
 test('production readiness and assistant requests fail closed when no identity resolver is wired', async () => {
   const server = createGatewayServer({
     config: productionConfig(),
@@ -628,7 +719,8 @@ test('production startup resolves host identity through the configured provider 
 
   const server = createGatewayServer({
     config: productionConfig({
-      IDENTITY_PROVIDER_BASE_URL: identityBaseUrl
+      IDENTITY_PROVIDER_BASE_URL: identityBaseUrl,
+      IDENTITY_PROVIDER_HEALTH_PATH: '/health/identity'
     }),
     runtime: createRuntimeStub(),
     configureRunStore: false,
@@ -662,9 +754,13 @@ test('production startup resolves host identity through the configured provider 
       assert.equal(response.status, 200);
       assert.deepEqual(
         calls.map((call) => call.url),
-        ['/v1/identity/resolve']
+        ['/health/identity', '/v1/identity/resolve']
       );
-      for (const call of calls) {
+      const authenticatedCalls = calls.filter((call) => call.url === '/v1/identity/resolve');
+      assert.equal(authenticatedCalls.length, 1);
+      assert.equal(calls[0].authorization, undefined);
+      assert.equal(calls[0].clientId, undefined);
+      for (const call of authenticatedCalls) {
         assert.equal(call.authorization, 'Bearer fixture-access-token');
         assert.equal(call.clientId, 'fixture-client-id');
       }
@@ -827,6 +923,7 @@ test('customer-support-agent accepts an existing gateway session', async () => {
 async function fixtureIdentityResolver() {
   return resolvedIdentity();
 }
+fixtureIdentityResolver.assertReady = async () => {};
 
 function resolvedIdentity() {
   return {
@@ -849,6 +946,7 @@ function productionConfig(overrides = {}) {
     AGENT_ENGINE: 'local',
     AGENT_MODEL_PROVIDER: 'openai-compatible',
     LLM_API_KEY: 'fixture-model-key',
+    KNOWLEDGE_PATH: '/tmp/customer-support-test-knowledge.json',
     DYNAMODB_RUNTIME_TABLE: 'fixture-assistant-runtime',
     AWS_REGION: 'us-west-2',
     ...overrides
@@ -943,6 +1041,10 @@ function quietLogger() {
 function createIdentityFixtureServer() {
   return http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
+    if (req.method === 'GET' && req.url === '/health/identity') {
+      res.end(JSON.stringify({ status: 'UP' }));
+      return;
+    }
     if (req.method === 'POST' && req.url === '/v1/identity/resolve') {
       res.end(JSON.stringify({
         identity: {

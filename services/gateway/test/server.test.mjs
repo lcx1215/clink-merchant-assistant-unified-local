@@ -2750,8 +2750,10 @@ test('assistant API context-cards returns only public card fields', async () => 
 });
 
 function createGatewayServer(options = {}) {
+  const identityResolver = async () => resolvedIdentity();
+  identityResolver.assertReady = async () => {};
   return createGatewayServerRuntime({
-    identityResolver: async () => resolvedIdentity(),
+    identityResolver,
     ...options
   });
 }
@@ -2762,9 +2764,11 @@ function testConfig(env = {}) {
     AGENT_PACKAGE_ROOT: packageRoot,
     AGENT_ENGINE: 'local',
     NODE_ENV: 'production',
+    AGENT_MODEL_PROVIDER: 'openai-compatible',
     DYNAMODB_RUNTIME_TABLE: 'fixture-runtime-table',
     AWS_REGION: 'us-west-2',
     LLM_API_KEY: 'fixture-model-key',
+    KNOWLEDGE_PATH: '/tmp/customer-support-server-test-knowledge.json',
     SSE_REPLY_CHUNK_DELAY_MS: '0',
     SSE_REPLY_MAX_DELAY_MS: '0',
     ...env

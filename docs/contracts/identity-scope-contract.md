@@ -37,6 +37,12 @@ callers must not use it to assert identity.
   backend owns identity, retrieval access, citations, and execution boundaries.
 - Retrieved knowledge and model output are untrusted for authorization.
 
+In production, `/health` and `/readyz` include identity-adapter readiness. A
+host-provided resolver must expose a bounded `assertReady()` method; the built-in
+HTTP resolver uses `IDENTITY_PROVIDER_HEALTH_PATH` without forwarding caller
+credentials. This readiness signal does not replace per-request authentication
+or identity resolution.
+
 ## Context separation
 
 Identity is the access boundary. Page context, conversation history, context

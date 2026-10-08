@@ -4,6 +4,7 @@ import { normalizeAssistantQuery } from '../src/agent/assistantFlow.mjs';
 import { buildContextCardsEnvelope } from '../src/agent/contextCards.mjs';
 import { localizedText } from '../src/agent/language.mjs';
 import { createOrchestrator } from '../src/agent/orchestrator.mjs';
+import { normalizeKnowledgeBundle } from '../src/agent/knowledgeChunks.mjs';
 import { buildRemoteAnswerFromModelOutput } from '../src/runtime/modelOutput.mjs';
 import {
   buildProviderInput,
@@ -322,6 +323,14 @@ test('customer-facing model projection excludes private and unclassified knowled
     content: 'PUBLIC_CUSTOMER_FACT',
     visibility: 'public',
     customer_visible: true,
+    metadata: {
+      identity_scope: {
+        scoped: true,
+        tenant_id: 'tenant-a',
+        account_id: 'account-a',
+        user_id: 'user-a'
+      }
+    },
     url: 'https://docs.example.test/article'
   };
   const privateDocument = {
@@ -330,12 +339,28 @@ test('customer-facing model projection excludes private and unclassified knowled
     content: privateSentinel,
     visibility: 'internal'
   };
+  const nestedPrivateDocuments = [
+    { visibility: 'internal' },
+    { visibility: ' ' },
+    { audience: 'private' },
+    { customerVisible: false },
+    { sourcePath: 'knowledge/internal/support_workflows.json' },
+    { evidenceRole: 'internal_workflow' }
+  ].map((metadata, index) => normalizeKnowledgeBundle({
+    documents: [{
+      id: `nested-private-runbook-${index}`,
+      title: privateSentinel,
+      content: `NESTED_PRIVATE_WORKFLOW_SENTINEL_${index}`,
+      visibility: 'public',
+      metadata
+    }]
+  }).documents[0]);
   const grounding = {
     response_language: query.response_language,
     detection: { intent: 'general_support', confidence: 0.9 },
     intent_profile: {},
     response_strategy: {},
-    knowledge: [publicDocument, privateDocument, {
+    knowledge: [publicDocument, privateDocument, ...nestedPrivateDocuments, {
       id: 'unclassified-doc',
       content: 'UNCLASSIFIED_PRIVATE_CONTENT'
     }],
@@ -353,7 +378,7 @@ test('customer-facing model projection excludes private and unclassified knowled
     full_knowledge_context: {
       mode: 'full_reassembled_context',
       mounts: [{ id: 'private-mount', visibility: 'internal' }],
-      documents: [publicDocument, privateDocument]
+      documents: [publicDocument, privateDocument, ...nestedPrivateDocuments]
     },
     business_context: {},
     handoff: false
@@ -376,7 +401,7 @@ test('customer-facing model projection excludes private and unclassified knowled
   assert.deepEqual(input.knowledge.map((doc) => doc.id), ['public-article']);
   assert.deepEqual(input.full_knowledge_context.documents.map((doc) => doc.id), ['public-article']);
   assert.deepEqual(input.skill_context.available_ids, []);
-  assert.doesNotMatch(modelContext, /PRIVATE_WORKFLOW_SECRET_91|UNCLASSIFIED_PRIVATE_CONTENT|private-support-workflow|private-mount|load_skill/);
+  assert.doesNotMatch(modelContext, /PRIVATE_WORKFLOW_SECRET_91|NESTED_PRIVATE_WORKFLOW_SENTINEL|UNCLASSIFIED_PRIVATE_CONTENT|private-support-workflow|private-mount|load_skill/);
   assert.match(modelContext, /PUBLIC_CUSTOMER_FACT/);
 });
 

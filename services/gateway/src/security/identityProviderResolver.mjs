@@ -12,13 +12,15 @@ const IDENTITY_UNAVAILABLE = 'identity_unavailable';
 export function createIdentityProviderResolver({
   baseUrl,
   resolvePath = '/v1/identity/resolve',
+  healthPath = '',
   timeoutMs = 3_000,
   fetchImpl = globalThis.fetch
 } = {}) {
   const identityBaseUrl = normalizeBaseUrl(baseUrl);
   const path = normalizeResolvePath(resolvePath);
+  const readinessPath = normalizeResolvePath(healthPath);
 
-  return async function resolveIdentity({ authorization, clientId, signal } = {}) {
+  const resolveIdentity = async function resolveIdentity({ authorization, clientId, signal } = {}) {
     if (!identityBaseUrl || !path) {
       throw identityError(503, IDENTITY_UNAVAILABLE, 'Identity provider is not configured.');
     }
@@ -66,6 +68,38 @@ export function createIdentityProviderResolver({
       abortScope.close();
     }
   };
+
+  resolveIdentity.assertReady = async function assertReady() {
+    if (!identityBaseUrl || !readinessPath || typeof fetchImpl !== 'function') {
+      throw identityError(503, 'identity_provider_readiness_not_configured', 'Identity provider readiness is not configured.');
+    }
+    const abortScope = createLinkedAbortScope({
+      timeoutMs: Math.max(250, Number(timeoutMs) || 3_000),
+      timeoutCode: 'identity_timeout'
+    });
+    try {
+      const response = await fetchImpl(new URL(readinessPath, identityBaseUrl), {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal: abortScope.signal
+      });
+      if (!response.ok) {
+        throw identityError(503, IDENTITY_UNAVAILABLE, 'Identity provider is unavailable.');
+      }
+      return { ok: true };
+    } catch (error) {
+      if (error?.code && Number.isInteger(error?.statusCode)) throw error;
+      if (error?.name === 'AbortError') {
+        throw identityError(503, 'identity_timeout', 'Identity provider readiness timed out.');
+      }
+      throw identityError(503, IDENTITY_UNAVAILABLE, 'Identity provider is unavailable.');
+    } finally {
+      abortScope.close();
+    }
+  };
+
+  return resolveIdentity;
 }
 
 export function isIdentityProviderBaseUrl(value) {

@@ -17,8 +17,8 @@ else
   echo "origin/test is unavailable; skipped outgoing range check"
 fi
 
-echo "==> cleanup generated local runtime artifacts"
-rm -rf .tmp .run
+echo "==> cleanup generated temporary artifacts"
+rm -rf .tmp
 
 echo "==> redacted secret scan"
 secret_hits=""

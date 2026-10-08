@@ -9,6 +9,25 @@ const INTERNAL_SOURCE_NAMES = new Set([
 export function isCustomerVisibleKnowledge(item = {}) {
   if (!item || typeof item !== 'object') return false;
 
+  const metadata = item.metadata;
+  if (metadata !== undefined && metadata !== null && (
+    typeof metadata !== 'object'
+    || Array.isArray(metadata)
+    || hasConflictingClassification(metadata)
+  )) return false;
+  if (hasConflictingClassification(item)) return false;
+
+  const visibility = aliasValues(item, ['visibility', 'audience']);
+  const customerFlags = ['customer_visible', 'customerVisible']
+    .filter((key) => Object.hasOwn(item, key) && item[key] !== undefined);
+  const explicitlyCustomerVisible = visibility.some((value) => (
+    value === 'customer' || value === 'public'
+  ));
+
+  return customerFlags.some((key) => item[key] === true) || explicitlyCustomerVisible;
+}
+
+function hasConflictingClassification(item) {
   const source = aliasValues(item, ['source']);
   const sourcePath = aliasValues(item, ['source_path', 'sourcePath']);
   const sourceKind = aliasValues(item, ['source_kind', 'sourceKind']);
@@ -17,25 +36,28 @@ export function isCustomerVisibleKnowledge(item = {}) {
   const visibility = aliasValues(item, ['visibility', 'audience']);
   const customerFlags = ['customer_visible', 'customerVisible']
     .filter((key) => Object.hasOwn(item, key) && item[key] !== undefined);
-  const explicitlyCustomerVisible = visibility.some((value) => (
-    value === 'customer' || value === 'public'
-  ));
 
   if (
     [source, sourcePath, sourceKind, mountId, evidenceRole, visibility]
       .some((values) => values === null)
+    || hasBlankStringAlias(item, ['visibility', 'audience'])
     || customerFlags.some((key) => item[key] !== true)
-  ) return false;
+  ) return true;
 
-  if (
-    evidenceRole.some((value) => value !== 'public_reference')
+  return evidenceRole.some((value) => value !== 'public_reference')
     || [...source, ...sourcePath, ...sourceKind, ...mountId].some(isInternalSource)
     || (visibility.length > 0 && !visibility.every((value) => (
       value === 'customer' || value === 'public'
-    )))
-  ) return false;
+    )));
+}
 
-  return customerFlags.some((key) => item[key] === true) || explicitlyCustomerVisible;
+function hasBlankStringAlias(item, keys) {
+  return keys.some((key) => (
+    Object.hasOwn(item, key)
+    && item[key] !== undefined
+    && typeof item[key] === 'string'
+    && !item[key].trim()
+  ));
 }
 
 function aliasValues(item, keys) {

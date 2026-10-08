@@ -64,7 +64,10 @@ export function loadConfig(env = process.env) {
   const runtimeTable = env.DYNAMODB_RUNTIME_TABLE || env.ASSISTANT_DYNAMODB_RUNTIME_TABLE || '';
   const localDemoEnabled = boolean(env.AGENT_LOCAL_DEMO_ENABLED, false);
   const knowledgeEnabled = boolean(env.ASSISTANT_KNOWLEDGE_ENABLED, true);
-  const knowledgePath = env.KNOWLEDGE_PATH || path.join(packageRoot, 'knowledge/support-knowledge.example.json');
+  const knowledgePath = env.KNOWLEDGE_PATH
+    || (env.NODE_ENV === 'production'
+      ? ''
+      : path.join(packageRoot, 'knowledge/support-knowledge.example.json'));
   const documentationPath = env.ASSISTANT_DOCUMENTATION_PATH || '';
   const workflowKnowledgePath = env.ASSISTANT_WORKFLOWS_PATH || '';
   const skillProfilesPath = env.ASSISTANT_SKILL_PROFILES_PATH || '';
@@ -231,6 +234,7 @@ export function loadConfig(env = process.env) {
     identityProvider: {
       baseUrl: env.IDENTITY_PROVIDER_BASE_URL || '',
       resolvePath: env.IDENTITY_PROVIDER_RESOLVE_PATH || '/v1/identity/resolve',
+      healthPath: env.IDENTITY_PROVIDER_HEALTH_PATH || '',
       timeoutMs: Math.max(250, number(env.IDENTITY_PROVIDER_TIMEOUT_MS, 3_000))
     },
     runStore: {

@@ -47,6 +47,43 @@ test('identity provider resolver sends the authenticated session and normalizes 
   });
 });
 
+test('identity provider readiness uses a bounded unauthenticated health request', async () => {
+  let call;
+  const resolver = createIdentityProviderResolver({
+    baseUrl: 'https://identity.example.com',
+    healthPath: '/health/ready',
+    timeoutMs: 750,
+    fetchImpl: async (url, options) => {
+      call = { url: String(url), ...options };
+      return jsonResponse({ status: 'UP' });
+    }
+  });
+
+  assert.deepEqual(await resolver.assertReady(), { ok: true });
+  assert.equal(call.url, 'https://identity.example.com/health/ready');
+  assert.equal(call.method, 'GET');
+  assert.equal(call.redirect, 'error');
+  assert.equal('authorization' in call.headers, false);
+  assert.equal('ClientID' in call.headers, false);
+
+  const unconfigured = createIdentityProviderResolver({
+    baseUrl: 'https://identity.example.com'
+  });
+  await assert.rejects(unconfigured.assertReady(), {
+    code: 'identity_provider_readiness_not_configured'
+  });
+});
+
+test('identity provider readiness reports an unhealthy dependency', async () => {
+  const resolver = createIdentityProviderResolver({
+    baseUrl: 'https://identity.example.com',
+    healthPath: '/health/ready',
+    fetchImpl: async () => jsonResponse({}, 503)
+  });
+
+  await assert.rejects(resolver.assertReady(), { code: 'identity_unavailable' });
+});
+
 test('identity response supports a canonical scope envelope and rejects incomplete identities', () => {
   assert.equal(identityFromResponse({
     data: {

@@ -54,6 +54,8 @@ GET  /v1/assistant/conversations/:conversationId
 
 The browser demo uses `POST /v1/assistant/query`. Any frontend can use the same versioned API; the host application must authenticate users and pass trusted identity through its server-side gateway. Never trust tenant or user identity supplied by an unauthenticated browser.
 
+Production `/health` and `/readyz` also verify the identity adapter. A custom resolver must expose a bounded `assertReady()` method; the built-in HTTP resolver uses `IDENTITY_PROVIDER_HEALTH_PATH` for an unauthenticated health request. Per-request identity resolution still uses the caller's authenticated session.
+
 ## Verify
 
 ```sh

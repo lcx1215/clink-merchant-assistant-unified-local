@@ -861,7 +861,9 @@ function productionConfig() {
     WORKSPACE_ROOT: repositoryRoot,
     AGENT_PACKAGE_ROOT: repositoryRoot,
     AGENT_ENGINE: 'local',
+    AGENT_MODEL_PROVIDER: 'openai-compatible',
     LLM_API_KEY: 'fixture-model-key',
+    KNOWLEDGE_PATH: '/tmp/customer-support-nacos-test-knowledge.json',
     DYNAMODB_RUNTIME_TABLE: 'fixture-runtime-table',
     AWS_REGION: 'us-west-2',
     NACOS_ENABLED: 'true',
@@ -898,6 +900,7 @@ async function fixtureIdentityResolver() {
     source: 'identity_provider'
   };
 }
+fixtureIdentityResolver.assertReady = async () => {};
 
 function quietLogger() {
   return {

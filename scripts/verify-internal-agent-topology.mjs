@@ -90,7 +90,7 @@ export async function runInternalTopologyVerification({
       user_id: 'user_internal_topology_other'
     };
     const config = loadConfig({
-      NODE_ENV: 'production',
+      NODE_ENV: 'development',
       PORT: '0',
       WORKSPACE_ROOT: repositoryRoot,
       AGENT_PACKAGE_ROOT: repositoryRoot,

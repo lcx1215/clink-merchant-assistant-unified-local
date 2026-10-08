@@ -93,6 +93,23 @@ test('host profiles auto-select a supplied model and knowledge without default c
   }
 });
 
+test('production configuration never falls back to bundled example knowledge', () => {
+  const productionConfig = loadConfig({
+    NODE_ENV: 'production',
+    AGENT_PACKAGE_ROOT: packageRoot,
+    AGENT_MODEL_PROVIDER: 'openai-compatible',
+    LLM_API_KEY: 'synthetic-test-key'
+  });
+
+  assert.equal(productionConfig.knowledgePath, '');
+  assert.deepEqual(productionConfig.knowledgePaths, []);
+  assert.deepEqual(loadConfig({
+    NODE_ENV: 'production',
+    AGENT_PACKAGE_ROOT: packageRoot,
+    KNOWLEDGE_ADDITIONAL_PATHS: '/tmp/customer-support.json'
+  }).knowledgePaths, ['/tmp/customer-support.json']);
+});
+
 test('local profile defaults preserve explicit model selection and Compose forwards endpoints', () => {
   const selectedProvider = execFileSync('/bin/sh', [
     '-c', '. "$1"; printf "%s" "$AGENT_MODEL_PROVIDER"',
@@ -121,6 +138,15 @@ test('production requirements are injected by the host and never bundled as cred
   assert.match(envExample, /^KNOWLEDGE_PATH=/m);
   assert.match(dockerIgnore, /\.env/);
   assert.match(delivery.secret_policy, /never expose them to browser code/i);
+});
+
+test('upload verification cleanup preserves the supported local runtime config', () => {
+  const verification = read('scripts/verify-upload-ready.sh');
+  const launcher = read('deploy/start.sh');
+
+  assert.match(launcher, /\.run\/agent\.env/);
+  assert.match(verification, /rm -rf \.tmp\s*$/m);
+  assert.doesNotMatch(verification, /rm\s+-rf[^\n]*\.run/);
 });
 
 test('the public API is versioned and transport-neutral', () => {

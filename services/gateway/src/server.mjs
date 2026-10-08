@@ -100,6 +100,12 @@ export function createGatewayServer(options = {}) {
     if (typeof identityResolver !== 'function') {
       throw runtimeConfigError('identity_resolver_not_configured');
     }
+    if (config.gatewayAuth?.production === true) {
+      if (typeof identityResolver.assertReady !== 'function') {
+        throw runtimeConfigError('identity_provider_readiness_check_not_configured');
+      }
+      await identityResolver.assertReady();
+    }
   };
   let serviceDiscoveryReady = async () => {};
   const applicationReady = async () => {
@@ -497,11 +503,31 @@ export function assertRuntimeConfigReady(config = {}) {
     throw runtimeConfigError('dynamodb_runtime_table_not_configured');
   }
 
+  const configuredKnowledgePaths = (Array.isArray(config.knowledgePaths)
+    ? config.knowledgePaths
+    : [config.knowledgePath])
+    .map(value => String(value || '').trim())
+    .filter(Boolean)
+    .map(value => path.resolve(value));
+  const bundledExampleKnowledge = path.resolve(
+    config.packageRoot || process.cwd(),
+    'knowledge/support-knowledge.example.json'
+  );
+  if (configuredKnowledgePaths.includes(bundledExampleKnowledge)) {
+    throw runtimeConfigError('example_knowledge_not_allowed_in_production');
+  }
+  if (config.knowledge?.enabled === false || configuredKnowledgePaths.length === 0) {
+    throw runtimeConfigError('knowledge_source_not_configured');
+  }
+
   const modelProvider = String(config.model?.provider || 'openai-compatible')
     .trim()
     .toLowerCase();
   if (!supportedModelProviders().includes(modelProvider)) {
     throw runtimeConfigError('model_provider_not_supported');
+  }
+  if (!['openai-compatible', 'anthropic-compatible'].includes(modelProvider)) {
+    throw runtimeConfigError('production_model_provider_not_supported');
   }
   if (modelProvider === 'anthropic-compatible') {
     const anthropicBaseUrl = String(config.anthropic?.baseUrl || '').trim();
@@ -1888,6 +1914,7 @@ function createConfiguredIdentityProviderResolver(config = {}) {
   return createIdentityProviderResolver({
     baseUrl: identityConfig.baseUrl,
     resolvePath: identityConfig.resolvePath,
+    healthPath: identityConfig.healthPath,
     timeoutMs: identityConfig.timeoutMs
   });
 }
