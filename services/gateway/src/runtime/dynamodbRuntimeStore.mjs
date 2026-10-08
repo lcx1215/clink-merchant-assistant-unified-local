@@ -2223,22 +2223,14 @@ function eventScopeIndexItem(event, retentionDays) {
 }
 
 function conversationItems(turn, retentionDays) {
-  const primary = conversationItem(turn, { retentionDays });
-  const scopeKey = scopeIndexKey(identityScopeFromInput(turn));
-  if (!primary || !scopeKey) return [primary].filter(Boolean);
-  return [
-    conversationItem(turn, { retentionDays }),
-    conversationItem(turn, { legacy: true, retentionDays })
-  ].filter(Boolean);
+  return [conversationItem(turn, { retentionDays })];
 }
 
-function conversationItem(turn, { legacy = false, retentionDays } = {}) {
+function conversationItem(turn, { retentionDays } = {}) {
   const scope = identityScopeFromInput(turn);
   const scopeKey = scopeIndexKey(scope);
   return {
-    pk: s(legacy
-      ? `CONV#${turn.conversation_id}`
-      : scopeKey
+    pk: s(scopeKey
       ? `CONV#${turn.conversation_id}#${scopeKey}`
       : `CONV#${turn.conversation_id}`),
     sk: s(`TURN#${turn.received_at}#${turn.id}`),

@@ -568,7 +568,7 @@ test('DynamoDB event and conversation records write primary and scope index atom
   assert.equal(sent[1] instanceof TransactWriteItemsCommand, true);
   assert.equal(sent[2] instanceof TransactWriteItemsCommand, true);
   assert.equal(sent[0].input.TransactItems.filter(item => item.Put).length, 2);
-  assert.equal(sent[1].input.TransactItems.filter(item => item.Put).length, 3);
+  assert.equal(sent[1].input.TransactItems.filter(item => item.Put).length, 2);
   assert.equal(sent[2].input.TransactItems.filter(item => item.Put).length, 1);
   assert.equal(sent[2].input.TransactItems.filter(item => item.Update).length, 1);
   assert.equal(sent.slice(3, 6).every(command => command instanceof UpdateItemCommand), true);
@@ -578,14 +578,14 @@ test('DynamoDB event and conversation records write primary and scope index atom
   );
   assert.deepEqual(
     sent[1].input.TransactItems.map(item => item.Put.Item.entity_type.S).sort(),
-    ['conversation_turn', 'conversation_turn', 'conversation_turn_scope_index']
+    ['conversation_turn', 'conversation_turn_scope_index']
   );
   const persistedTurns = sent[1].input.TransactItems
     .map(item => item.Put.Item)
     .map(item => JSON.parse(item.turn_json.S));
   assert.deepEqual(
     persistedTurns.map(turn => turn.conversation_id),
-    ['conversation_atomic', 'conversation_atomic', 'conversation_atomic']
+    ['conversation_atomic', 'conversation_atomic']
   );
   assert.ok(persistedTurns.every(turn => turn.question.includes('Atomic conversation')));
   assert.doesNotMatch(JSON.stringify(persistedTurns), /alice\.customer@example\.com|4242 4242 4242 4242/u);
@@ -596,7 +596,7 @@ test('DynamoDB event and conversation records write primary and scope index atom
     persistedConversationItems[0].pk.S,
     'CONV#conversation_atomic#t=tenant_example#a=acct_demo#u=user_ops'
   );
-  assert.equal(persistedConversationItems[1].pk.S, 'CONV#conversation_atomic');
+  assert.equal(persistedConversationItems.length, 1);
   const persistedEventValues = sent[0].input.TransactItems
     .map(item => item.Put.Item.event_json.S)
     .join(' ');
@@ -646,7 +646,6 @@ test('DynamoDB interaction writes conversation, event, indexes, and idempotency 
       .map(item => item.Put.Item.entity_type.S)
       .sort(),
     [
-      'conversation_turn',
       'conversation_turn',
       'conversation_turn_scope_index',
       'event',
