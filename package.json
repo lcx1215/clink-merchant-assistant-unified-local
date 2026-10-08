@@ -1,0 +1,38 @@
+{
+  "name": "customer-support-agent",
+  "version": "2.2.2",
+  "private": true,
+  "type": "module",
+  "description": "Product-neutral customer-support Agent with local verification assets.",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "workspaces": [
+    "services/gateway"
+  ],
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1083.0"
+  },
+  "scripts": {
+    "install:gateway": "npm install --ignore-scripts",
+    "check:node": "node scripts/check-node-version.mjs",
+    "check:version": "node scripts/check-branch-version.mjs",
+    "build:agent": "npm ci --omit=dev --ignore-scripts && node --check services/gateway/src/server.mjs",
+    "build:test": "npm run check:node && npm run build:agent && npm test",
+    "build:uat": "npm run check:node && npm run build:agent && npm test",
+    "build:prod": "npm run check:node && npm run build:agent && npm test",
+    "start": "npm --prefix services/gateway start",
+    "test": "npm test --prefix services/gateway",
+    "eval:context": "node scripts/eval-context-quality.mjs --json",
+    "eval:knowledge": "node scripts/eval-knowledge-golden-set.mjs --json",
+    "eval:model:smoke": "node scripts/eval-real-model-smoke.mjs",
+    "knowledge:normalize": "node scripts/normalize-knowledge-bundles.mjs",
+    "check:lightweight": "node scripts/check-lightweight-push-candidate.mjs",
+    "check:portable": "bash scripts/check-portable.sh",
+    "verify:gateway": "node scripts/verify-customer-support-agent-gateway.mjs",
+    "verify:internal": "node scripts/verify-internal-agent-topology.mjs --json",
+    "verify:full-local": "node scripts/verify-full-local.mjs",
+    "verify": "npm run check:version && bash scripts/verify-release.sh",
+    "verify:upload": "bash scripts/verify-upload-ready.sh"
+  }
+}

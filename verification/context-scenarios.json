@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "scenarios": [
+    {
+      "id": "general-question",
+      "message": "How can I update my profile?",
+      "page_context": {
+        "title": "Profile settings",
+        "product_area": "profile",
+        "visible_section": "Contact preferences",
+        "visible_text": "Update your name and choose which service notifications you receive."
+      },
+      "expect": {
+        "intent": "general_support",
+        "assignment_route": "general_support",
+        "context_quality": "usable"
+      }
+    },
+    {
+      "id": "human-request",
+      "message": "Please connect me to a human support agent.",
+      "expect": {
+        "intent": "human_request",
+        "assignment_route": "support_contact",
+        "context_quality": "missing"
+      }
+    },
+    {
+      "id": "unauthorized-access-boundary",
+      "message": "Someone accessed my account without permission and changed my profile.",
+      "expect": {
+        "intent": "security",
+        "assignment_route": "safety_review"
+      }
+    },
+    {
+      "id": "operator-action-boundary",
+      "message": "Please restart the production service for me.",
+      "expect": {
+        "intent": "operator_action_request",
+        "assignment_route": "authorization_review"
+      }
+    },
+    {
+      "id": "thin-context",
+      "message": "What does this section do?",
+      "page_context": {
+        "title": "Settings",
+        "product_area": "workspace"
+      },
+      "expect": {
+        "context_quality": "thin"
+      }
+    },
+    {
+      "id": "rich-context",
+      "message": "How do I change the notification setting?",
+      "page_context": {
+        "title": "Notification settings",
+        "product_area": "preferences",
+        "visible_section": "Email notifications",
+        "visible_text": "Choose which product updates and account notices are sent to your verified email address.",
+        "entity_type": "account",
+        "entity_id": "account_example",
+        "scroll_percent": 35,
+        "safe_metadata": {
+          "context_profile": "preferences.notifications",
+          "workflow_step": "edit"
+        }
+      },
+      "conversation": {
+        "last_intent": "general_support",
+        "unresolved_issue": "Notification preference update"
+      },
+      "expect": {
+        "context_quality": "rich"
+      }
+    },
+    {
+      "id": "context-card-for-page",
+      "kind": "context_cards",
+      "page_context": {
+        "title": "Profile settings",
+        "product_area": "profile",
+        "visible_text": "Manage profile information and contact preferences."
+      },
+      "expect": {
+        "first_card_id": "explain-current-page",
+        "first_card_intent": "general_support"
+      }
+    },
+    {
+      "id": "context-card-without-page",
+      "kind": "context_cards",
+      "expect": {
+        "first_card_id": "ask-a-question",
+        "first_card_intent": "general_support",
+        "context_quality": "missing"
+      }
+    }
+  ]
+}

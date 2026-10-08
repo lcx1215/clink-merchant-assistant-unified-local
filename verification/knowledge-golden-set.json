@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "assets": {
+    "json_mounts": ["support-knowledge"]
+  },
+  "thresholds": {
+    "top1_rate": 1,
+    "top3_rate": 1
+  },
+  "mount_checks": [
+    {
+      "id": "account-state-boundary",
+      "mount_id": "support-knowledge",
+      "query": "Can you verify my account state?",
+      "expected_top1": "sample-support-boundary"
+    },
+    {
+      "id": "contact-and-commitment-boundary",
+      "mount_id": "support-knowledge",
+      "query": "Configure approved support contact details and escalation rules",
+      "expected_top1": "sample-escalation-guidance"
+    }
+  ],
+  "cases": [
+    {
+      "id": "private-state-requires-adapter",
+      "message": "Can you verify my account state?",
+      "expected_top1": "sample-support-boundary",
+      "expected_mount": "support-knowledge",
+      "expected_load_contains": "authorized business-data adapter"
+    },
+    {
+      "id": "no-unconfigured-service-promise",
+      "message": "What response time and support contact are guaranteed?",
+      "expected_top1": "sample-escalation-guidance",
+      "expected_mount": "support-knowledge",
+      "expected_load_contains": "service-level commitment"
+    }
+  ]
+}
