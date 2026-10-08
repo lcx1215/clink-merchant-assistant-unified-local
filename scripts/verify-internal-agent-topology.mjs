@@ -347,13 +347,13 @@ export async function runInternalTopologyVerification({
     });
     assert.equal(secondQuery.response.status, 200);
     assert.equal(secondQuery.json.schema_version, 'assistant.response.v1');
+    assert.equal(secondQuery.json.request_id, secondRequestId);
     assert.equal(modelCalls, 3);
     const secondRunCorrelationId = runLogs
       .slice(secondRunLogStart)
       .find(entry => entry.event === 'assistant_run_step')
       ?.request_id;
-    assert.match(secondRunCorrelationId || '', /^[0-9a-f-]{36}$/iu);
-    assert.notEqual(secondRunCorrelationId, secondRequestId);
+    assert.equal(secondRunCorrelationId, secondRequestId);
 
     const conversationPageOne = await getGatewaySessionJson({
       baseUrl: agentBaseUrl,

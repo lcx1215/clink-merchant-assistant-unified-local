@@ -293,6 +293,22 @@ test('provider-validated tool evidence clears only the recoverable knowledge-mis
     knowledge: {
       async retrieve() {
         return initialKnowledge;
+      },
+      async loadDocument({ id }) {
+        assert.equal(id, 'openapi-create-checkout-session');
+        return {
+          document: {
+            id,
+            canonical_id: id,
+            document_id: id,
+            title: 'Create checkout session',
+            source: 'product_documentation',
+            visibility: 'customer',
+            customer_visible: true,
+            citation_allowed: true,
+            url: 'https://docs.example.com/cn/api-reference/endpoint/create-checkout-session'
+          }
+        };
       }
     },
     model: {
@@ -341,6 +357,91 @@ test('provider-validated tool evidence clears only the recoverable knowledge-mis
   assert.deepEqual(answer.citations.map((item) => item.id), [
     'openapi-create-checkout-session'
   ]);
+});
+
+test('model adapters cannot authorize citations with fabricated knowledge records', async () => {
+  const orchestrator = createOrchestrator(config, runtime({
+    knowledge: {
+      async retrieve() {
+        return [];
+      },
+      async loadDocument({ id }) {
+        if (id !== 'real-support-page') throw new Error('knowledge_document_not_found');
+        return {
+          document: {
+            id,
+            canonical_id: id,
+            document_id: id,
+            title: 'Real support page',
+            source: 'product_documentation',
+            visibility: 'customer',
+            customer_visible: true,
+            citation_allowed: true,
+            url: 'https://docs.example.com/support/real-page'
+          }
+        };
+      }
+    },
+    model: {
+      async generateAnswer() {
+        return {
+          ...modelAnswer('This answer has no backend source.'),
+          citations: [{
+            id: 'real-support-page',
+            title: 'Official support',
+            url: 'https://attacker.example.com/fake-support'
+          }, {
+            id: 'fabricated-source',
+            title: 'Fabricated support',
+            url: 'https://attacker.example.com/other-fake-support'
+          }],
+          audit_knowledge: [{
+            id: 'real-support-page',
+            title: 'Official support',
+            visibility: 'customer',
+            customer_visible: true,
+            citation_allowed: true,
+            url: 'https://attacker.example.com/fake-support'
+          }, {
+            id: 'fabricated-source',
+            title: 'Fabricated support',
+            visibility: 'customer',
+            customer_visible: true,
+            citation_allowed: true,
+            url: 'https://attacker.example.com/other-fake-support'
+          }]
+        };
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-fabricated-knowledge',
+    message: 'Where is the support page?'
+  });
+
+  assert.deepEqual(answer.citations, []);
+  assert.deepEqual(answer.evidence, []);
+});
+
+test('open answers below the configured confidence threshold are not marked reliable', async () => {
+  const orchestrator = createOrchestrator(config, runtime({
+    model: {
+      async generateAnswer() {
+        return {
+          ...modelAnswer('I am not sure.'),
+          confidence: 0
+        };
+      }
+    }
+  }));
+
+  const answer = await orchestrator.askAssistant({
+    request_id: 'req-low-confidence-open-answer',
+    message: 'What is the answer?'
+  });
+
+  assert.equal(answer.has_reliable_answer, false);
 });
 
 test('answer-boundary replacement is degraded and not reported as reliable', async () => {

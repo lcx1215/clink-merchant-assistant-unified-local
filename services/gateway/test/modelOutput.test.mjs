@@ -938,6 +938,45 @@ test('operator boundaries reject authorization claims after a non-execution disc
   assert.doesNotMatch(answer.reply, /让 Agent 执行注册/);
 });
 
+test('ordinary questions cannot receive an untrusted claim that an action was executed', () => {
+  const answer = buildRemoteAnswerFromModelOutput({
+    config: {
+      assistant: { knowledgeBase: 'Customer Support' },
+      modelGateway: { structuredOutput: true },
+      model: { remoteConfidence: 0.78 }
+    },
+    grounding: {
+      detection: { intent: 'general_support', confidence: 0.9 },
+      response_language: 'en-US',
+      response_strategy: { answer_mode: 'open_answer', action_requested: false },
+      handoff: false,
+      message: 'What can this assistant do?',
+      knowledge: []
+    },
+    rawText: JSON.stringify({
+      reply: 'I deleted your account successfully.',
+      confidence: 0.9,
+      needs_handoff: false,
+      citation_ids: []
+    }),
+    latencyMs: 8,
+    providerResult: {
+      tool: 'llm.openaiCompatible',
+      status: 'ok',
+      provider: 'openai-compatible',
+      api_style: 'responses',
+      model: 'test-model',
+      fallback: false
+    },
+    source: 'runtime:model:openai-compatible'
+  });
+
+  assert.equal(answer.needs_handoff, true);
+  assert.match(answer.reply, /cannot execute it directly in chat/i);
+  assert.doesNotMatch(answer.reply, /deleted your account successfully/i);
+  assert.deepEqual(answer.citations, []);
+});
+
 test('internal Skill interfaces are never returned as account-visible answers', () => {
   const answer = buildRemoteAnswerFromModelOutput({
     config: {

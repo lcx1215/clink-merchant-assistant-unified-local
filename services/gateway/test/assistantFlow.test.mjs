@@ -63,6 +63,42 @@ test('assistant query uses the first non-empty question alias and bounds nested 
   );
 });
 
+test('assistant query honors the explicit response language after message instructions', () => {
+  assert.equal(normalizeAssistantQuery({
+    message: 'Where is the setting?',
+    response_language: 'en-US'
+  }).response_language, 'en-US');
+  assert.equal(normalizeAssistantQuery({
+    message: '请用中文回答',
+    response_language: 'en-US'
+  }).response_language, 'zh-CN');
+  assert.throws(
+    () => assertAssistantRequestEnvelope({ message: 'Where is the setting?', response_language: 4 }),
+    error => error.code === 'response_language_must_be_string'
+  );
+});
+
+test('assistant query redacts contact details in user and conversation text', () => {
+  const query = normalizeAssistantQuery({
+    message: 'Call 4155552671 about this issue.',
+    quick_question: 'Use 14155552671 if you need to reach me.',
+    conversation: {
+      unresolved_issue: 'The callback number is 4155552671.',
+      last_answer_summary: 'Customer shared 14155552671.'
+    }
+  });
+
+  for (const value of [
+    query.message,
+    query.quick_question,
+    query.conversation.unresolved_issue,
+    query.conversation.last_answer_summary
+  ]) {
+    assert.match(value, /\[redacted phone\]/u);
+    assert.doesNotMatch(value, /4155552671|14155552671/u);
+  }
+});
+
 test('browser identity stripping recurses through arrays without deleting business fields', () => {
   assert.deepEqual(stripBrowserIdentityFields({
     tenant: { display_name: 'Business tenant' },

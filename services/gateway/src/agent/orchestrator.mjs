@@ -177,7 +177,12 @@ async function answerAssistant(query, config, runtime, stream = {}) {
     workflowIo.advance('grounded');
     workflowIo.advance('generated');
   }
-  answer = filterCustomerAnswerEvidence(answer, grounding);
+  answer = await filterCustomerAnswerEvidence(answer, grounding, {
+    runtime,
+    query: effectiveQuery,
+    workflowIo,
+    signal: stream.signal
+  });
   answerHandoffDecision = resolveRecoveredKnowledgeHandoff({
     answer,
     decision: answerHandoffDecision,
@@ -313,14 +318,30 @@ function customerKnowledgeMount(mount = {}) {
   };
 }
 
-function filterCustomerAnswerEvidence(answer = {}, grounding = {}) {
-  const allowedKnowledge = [
+async function filterCustomerAnswerEvidence(answer = {}, grounding = {}, {
+  runtime,
+  query,
+  workflowIo,
+  signal
+} = {}) {
+  const groundedKnowledge = [
     ...(Array.isArray(grounding?.knowledge) ? grounding.knowledge : []),
     ...(Array.isArray(grounding?.full_knowledge_context?.documents)
       ? grounding.full_knowledge_context.documents
       : []),
-    ...(Array.isArray(answer.audit_knowledge) ? answer.audit_knowledge : [])
   ].filter(isCustomerVisibleKnowledge);
+  const allowedKnowledge = [
+    ...groundedKnowledge,
+    ...await loadTrustedAdapterKnowledgeEvidence({
+      candidates: answer.audit_knowledge,
+      groundedKnowledge,
+      knowledgePort: runtime?.knowledge,
+      identityScope: query?.identity_scope || query?.auth_context || {},
+      citations: answer.citations,
+      workflowIo,
+      signal
+    })
+  ];
   const citations = (Array.isArray(answer.citations) ? answer.citations : [])
     .flatMap((citation) => {
       if (!citation || typeof citation !== 'object') return [];
@@ -379,6 +400,60 @@ function filterCustomerAnswerEvidence(answer = {}, grounding = {}) {
       execution_allowed: false
     }
   };
+}
+
+async function loadTrustedAdapterKnowledgeEvidence({
+  candidates,
+  groundedKnowledge,
+  knowledgePort,
+  identityScope,
+  citations,
+  workflowIo,
+  signal
+} = {}) {
+  if (!Array.isArray(candidates) || typeof knowledgePort?.loadDocument !== 'function') return [];
+  const groundedIds = new Set(groundedKnowledge.flatMap(knowledgeRecordIds));
+  const citedIds = new Set((Array.isArray(citations) ? citations : [])
+    .flatMap(knowledgeRecordIds));
+  const citedUrls = new Set((Array.isArray(citations) ? citations : [])
+    .map(citation => normalizePublicDocumentationUrl(citation?.url))
+    .filter(Boolean));
+  const seenIds = new Set();
+  const verified = [];
+  for (const candidate of candidates.slice(0, 8)) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    const candidateIds = knowledgeRecordIds(candidate);
+    const candidateUrl = normalizePublicDocumentationUrl(candidate.url);
+    if (!candidateIds.some(value => citedIds.has(value))
+      && (!candidateUrl || !citedUrls.has(candidateUrl))) continue;
+    const id = candidateIds.find(value => !groundedIds.has(value));
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    try {
+      workflowIo?.count('knowledge_reads');
+      const result = await knowledgePort.loadDocument(withOptionalAbortSignal({
+        id,
+        ...(typeof candidate.mount_id === 'string' && candidate.mount_id.trim()
+          ? { mount_id: candidate.mount_id.trim().slice(0, 120) }
+          : {}),
+        identity_scope: identityScope
+      }, signal));
+      const document = result?.document;
+      if (!isCustomerVisibleKnowledge(document)
+        || document.citation_allowed === false
+        || !normalizePublicDocumentationUrl(document.url)) continue;
+      verified.push(document);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+    }
+  }
+  return verified;
+}
+
+function knowledgeRecordIds(record = {}) {
+  return [record.id, record.document_id, record.canonical_id]
+    .map(value => typeof value === 'string' ? value.trim().slice(0, 300) : '')
+    .filter(Boolean);
 }
 
 async function readGroundingPorts({
@@ -647,8 +722,8 @@ function isReliable(answer, config) {
   if (answerBoundaryReplacement(answer)) return false;
   if (answer.response_strategy?.answer_mode === 'clarification') return true;
   if (answer.response_strategy?.answer_mode === 'knowledge_explanation') return true;
-  if (answer.response_strategy?.answer_mode === 'open_answer') return true;
   if ((answer.confidence ?? 0) < config.assistant.confidenceThreshold) return false;
+  if (answer.response_strategy?.answer_mode === 'open_answer') return true;
   if (hasDeterministicAnswerPolish(answer)) return true;
   if (allowsUngroundedAnswer(answer.intent)) return true;
   if (!Array.isArray(answer.citations) || answer.citations.length === 0) return false;

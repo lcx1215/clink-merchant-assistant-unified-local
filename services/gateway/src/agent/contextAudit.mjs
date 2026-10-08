@@ -76,7 +76,7 @@ const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
 const PRIVATE_DATA_TEXT_REPLACEMENTS = [
   [/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi, '[redacted email]'],
   [/(?<!\d)(?:\+?86[\s-]?)?1[3-9](?:[\s-]?\d){9}(?!\d)/g, '[redacted phone]'],
-  [/\b(?:\+?1[\s-]?)?\(?\d{3}\)?[\s-]\d{3}[\s-]\d{4}\b/g, '[redacted phone]'],
+  [/(?<!\d)(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]?[2-9]\d{2}[\s.-]?\d{4}(?!\d)/g, '[redacted phone]'],
   [/(^|[^\w])((?:ssn|social[\s_-]+security(?:[\s_-]+(?:number|no\.?))?)\s*[:：=#]\s*)\d{3}[ -]?\d{2}[ -]?\d{4}(?!\d)/gi, '$1$2[redacted identifier]'],
   [/(^|[^\w])((?:date[\s_-]+of[\s_-]+birth|birth[\s_-]+date|dob|出生日期|生日)\s*[:：=]\s*)(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{8}|\d{4}年\d{1,2}月\d{1,2}日?)(?!\d)/gi, '$1$2[redacted date]'],
   [/(^|[|,;，；]\s*)((?:customer\s+name|user\s+name|full\s+name|contact\s+name|name|用户姓名|联系人|姓名)\s*[:：=]\s*)[^|,;，；]{2,80}/gi, '$1$2[redacted name]'],
@@ -182,7 +182,7 @@ export function sanitizeKnowledgeText(value, maxLength) {
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
     .trim();
   const safeSecrets = redactKnowledgeSensitiveText(normalized);
-  return redactKnowledgeCustomerData(safeSecrets).slice(0, maxLength);
+  return redactCustomerContextText(redactKnowledgeCustomerData(safeSecrets)).slice(0, maxLength);
 }
 
 export function sanitizeBusinessContextForModel(context = {}) {

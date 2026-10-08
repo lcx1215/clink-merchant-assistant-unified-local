@@ -1445,8 +1445,7 @@ test('assistant API query logs the eight RunContext stages and records completio
     'response_write'
   ]);
   assert.equal(ioLogs.every(item => item.request_id === stepLogs[0].request_id), true);
-  assert.match(stepLogs[0].request_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu);
-  assert.notEqual(stepLogs[0].request_id, 'req-run-context-http');
+  assert.equal(stepLogs[0].request_id, 'req-run-context-http');
 });
 
 test('human support requests remain inside all eight monitored RunContext stages', async () => {
@@ -1918,8 +1917,7 @@ test('assistant API query records one failed terminal receipt without releasing 
     });
     const interactionCommit = ioLogs.find(item => item.operation === 'interaction_commit');
     assert.equal(interactionCommit?.status, 'ok');
-    assert.match(interactionCommit?.request_id || '', /^[0-9a-f-]{36}$/iu);
-    assert.notEqual(interactionCommit.request_id, 'req_failed_query');
+    assert.equal(interactionCommit?.request_id, 'req_failed_query');
   });
 });
 
@@ -2052,8 +2050,7 @@ test('assistant API cancellation aborts one model call, releases the reservation
       assert.equal(cancellationMetrics, 1);
       const interactionRelease = ioLogs.find(item => item.operation === 'interaction_release');
       assert.equal(interactionRelease?.status, 'ok');
-      assert.match(interactionRelease?.request_id || '', /^[0-9a-f-]{36}$/iu);
-      assert.notEqual(interactionRelease.request_id, 'req-cancel-retry');
+      assert.equal(interactionRelease?.request_id, 'req-cancel-retry');
     } finally {
       releaseFirstModel?.();
       firstRequest.destroy();
@@ -2584,8 +2581,7 @@ test('assistant API query-stream hides candidate deltas and completes late failu
       ]);
       assert.ok(terminalIo.every(item => item.status === 'ok'));
       assert.equal(new Set(terminalIo.map(item => item.request_id)).size, 1);
-      assert.match(terminalIo[0]?.request_id || '', /^[0-9a-f-]{36}$/iu);
-      assert.notEqual(terminalIo[0]?.request_id, `req-${failure.code}`);
+      assert.equal(terminalIo[0]?.request_id, `req-${failure.code}`);
     });
   }
 });

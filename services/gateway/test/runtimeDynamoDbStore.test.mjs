@@ -922,6 +922,9 @@ test('DynamoDB interaction replays a completed receipt with the same payload', a
         reservationItem = {
           ...reservationItem,
           status: update.ExpressionAttributeValues[':completed'],
+          turn_id: update.ExpressionAttributeValues[':turn_id'],
+          received_at: update.ExpressionAttributeValues[':received_at'],
+          request_id: update.ExpressionAttributeValues[':request_id'],
           public_response_json: update.ExpressionAttributeValues[':public_response_json']
         };
         return {};
@@ -955,6 +958,87 @@ test('DynamoDB interaction replays a completed receipt with the same payload', a
   assert.equal(replay.replay, true);
   assert.equal(replay.status, 'completed');
   assert.deepEqual(replay.response, publicResponse);
+});
+
+test('replaying a committed interaction retries a failed conversation-list marker write', async () => {
+  let receipt = null;
+  let indexedTurn = null;
+  let failedMarkerWrites = 0;
+  let markerWriteAttempts = 0;
+  let legacyTurnLookups = 0;
+  const fakeClient = {
+    async send(command) {
+      if (command instanceof PutItemCommand) {
+        if (!receipt) {
+          receipt = command.input.Item;
+          return {};
+        }
+        const error = new Error('interaction receipt already exists');
+        error.name = 'ConditionalCheckFailedException';
+        throw error;
+      }
+      if (command instanceof TransactWriteItemsCommand) {
+        const finalization = command.input.TransactItems
+          .find(item => item.Update?.UpdateExpression.includes('public_response_json'))?.Update;
+        if (finalization) {
+          const scopeIndex = command.input.TransactItems
+            .find(item => item.Put?.Item.entity_type?.S === 'conversation_turn_scope_index')?.Put?.Item;
+          indexedTurn = scopeIndex?.turn_json;
+          receipt = {
+            ...receipt,
+            status: finalization.ExpressionAttributeValues[':completed'],
+            turn_id: finalization.ExpressionAttributeValues[':turn_id'],
+            received_at: finalization.ExpressionAttributeValues[':received_at'],
+            request_id: finalization.ExpressionAttributeValues[':request_id'],
+            public_response_json: finalization.ExpressionAttributeValues[':public_response_json'],
+            http_status: finalization.ExpressionAttributeValues[':http_status']
+          };
+          return {};
+        }
+        if (command.input.TransactItems.some(item => item.Update?.UpdateExpression.includes('ADD turn_count :one'))) {
+          markerWriteAttempts += 1;
+          if (failedMarkerWrites === 0) {
+            failedMarkerWrites += 1;
+            throw new Error('temporary list-index outage');
+          }
+          return {};
+        }
+        return {};
+      }
+      if (command instanceof GetItemCommand) return { Item: receipt };
+      if (command instanceof QueryCommand) {
+        if (command.input.KeyConditionExpression.includes('begins_with(sk, :sort_prefix)')) {
+          legacyTurnLookups += 1;
+          return { Items: indexedTurn ? [{ turn_json: indexedTurn }] : [] };
+        }
+        return { Items: [] };
+      }
+      if (command instanceof UpdateItemCommand) return {};
+      assert.fail(`unexpected command: ${command.constructor.name}`);
+    }
+  };
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test', retentionDays: 30 },
+    getClient: () => fakeClient,
+    ensure: async () => {}
+  });
+  const fixture = interactionFixture();
+  const request = {
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  };
+  const reservation = await interactions.reserve(request);
+
+  await assert.rejects(
+    () => interactions.record({ ...fixture, reservation }),
+    /temporary list-index outage/u
+  );
+  delete receipt.turn_id;
+  const replay = await interactions.reserve(request);
+
+  assert.equal(replay.replay, true);
+  assert.equal(markerWriteAttempts, 2);
+  assert.equal(legacyTurnLookups, 1);
 });
 
 test('DynamoDB interaction reports an active same-payload reservation as in progress', async () => {

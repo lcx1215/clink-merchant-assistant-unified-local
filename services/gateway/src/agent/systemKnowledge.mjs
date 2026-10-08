@@ -31,6 +31,9 @@ export function createSystemKnowledgeRuntime({
       }).then((loaded) => {
         current = loaded;
         return loaded;
+      }).catch((error) => {
+        readinessPromise = null;
+        throw error;
       });
     }
     return readinessPromise;

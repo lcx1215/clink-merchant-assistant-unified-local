@@ -63,6 +63,24 @@ test('runtime text sanitization redacts credentials inside JSON-like strings', (
   assert.doesNotMatch(sanitized, new RegExp(secrets.join('|'), 'u'));
 });
 
+test('runtime text sanitization redacts contiguous North American phone numbers without partial matches', () => {
+  for (const text of [
+    'Call 4155552671 for support.',
+    'Call 14155552671 for support.',
+    'Call +1 (415) 555-2671 for support.'
+  ]) {
+    for (const sanitize of [sanitizePageContextText, sanitizeKnowledgeText]) {
+      const sanitized = sanitize(text, 1_000);
+      assert.match(sanitized, /\[redacted phone\]/u);
+      assert.doesNotMatch(sanitized, /4155552671|14155552671|415\) 555-2671/u);
+    }
+  }
+  assert.doesNotMatch(
+    sanitizePageContextText('Reference 123415555267123 is not a phone number.', 1_000),
+    /\[redacted phone\]/u
+  );
+});
+
 test('assistant response includes context audit without echoing full visible text', async () => {
   const orchestrator = createOrchestrator(config);
   const answer = await orchestrator.askAssistant({

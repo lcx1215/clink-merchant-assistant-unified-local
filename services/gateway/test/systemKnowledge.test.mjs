@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   emptySystemKnowledge,
+  createSystemKnowledgeRuntime,
   loadSystemKnowledge,
   SYSTEM_KNOWLEDGE_SCHEMA
 } from '../src/agent/systemKnowledge.mjs';
@@ -63,6 +64,25 @@ test('fails closed for missing, empty, malformed, and oversized sources', async 
   });
 });
 
+test('system knowledge readiness retries after a failed load', async () => {
+  await withTempDirectory(async directory => {
+    const filePath = path.join(directory, 'late-reference.md');
+    const runtime = createSystemKnowledgeRuntime({
+      filePath,
+      visibility: 'customer'
+    });
+
+    await assert.rejects(
+      () => runtime.ready(),
+      error => error.code === 'system_knowledge_source_unavailable'
+    );
+    await fs.writeFile(filePath, '# Help\nSource: https://docs.example.com/help\n\nReady after repair.\n');
+
+    assert.equal((await runtime.ready()).status, 'loaded');
+    assert.match(runtime.current().text, /Ready after repair/u);
+  });
+});
+
 test('configured knowledge size limit rejects a large sparse file before loading it', async () => {
   await withTempDirectory(async directory => {
     const filePath = path.join(directory, 'large-reference.md');
@@ -101,6 +121,27 @@ test('system knowledge reaches the model only after explicit customer/public cla
     assert.equal(instructions.indexOf(knowledge.text) < instructions.indexOf('END REFERENCE DATA.'), true);
     assert.match(instructions, /configured reference material/i);
     assert.match(instructions, /Never promise case outcomes/i);
+  });
+});
+
+test('customer-visible system knowledge is sanitized before entering provider instructions', async () => {
+  await withTempDirectory(async directory => {
+    const filePath = path.join(directory, 'reference-with-private-data.md');
+    const secret = 'system-knowledge-cookie-92841';
+    const phone = '4155552671';
+    await fs.writeFile(
+      filePath,
+      `# Help\nSource: https://docs.example.com/help\n\nUse support.\nCookie: ${secret}\nCall ${phone}.\n`
+    );
+    const knowledge = await loadSystemKnowledge({ filePath, visibility: 'customer' });
+    const instructions = buildProviderInstructions({
+      assistant: { product: 'Customer Support' },
+      modelGateway: { structuredOutput: false }
+    }, { skills: [] }, knowledge);
+
+    assert.match(instructions, /Cookie: \[redacted\]/iu);
+    assert.match(instructions, /\[redacted phone\]/u);
+    assert.doesNotMatch(instructions, new RegExp(`${secret}|${phone}`, 'u'));
   });
 });
 

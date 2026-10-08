@@ -42,11 +42,13 @@ const COPY = Object.freeze({
 
 export function resolveResponseLanguage({
   message = '',
+  requestedLanguage = '',
   conversation = {},
   pageContext = {},
   metadata = {}
 } = {}) {
   return explicitLanguageInstruction(message)
+    || normalizeResponseLanguage(requestedLanguage)
     || normalizeResponseLanguage(pageContext?.safe_metadata?.locale)
     || normalizeResponseLanguage(metadata?.locale)
     || normalizeResponseLanguage(conversation?.preferred_language || conversation?.preferredLanguage)

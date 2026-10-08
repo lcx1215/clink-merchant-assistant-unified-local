@@ -219,7 +219,7 @@
           "page_context": { "$ref": "#/components/schemas/PageContext" },
           "conversation": { "type": "object", "additionalProperties": true },
           "metadata": { "type": "object", "additionalProperties": true },
-          "response_language": { "type": "string" },
+          "response_language": { "type": "string", "maxLength": 40 },
           "input_type": { "type": "string" },
           "modality": { "type": "string" }
         },

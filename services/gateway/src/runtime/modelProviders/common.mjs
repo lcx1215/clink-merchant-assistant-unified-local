@@ -521,7 +521,12 @@ function safeSystemKnowledgeMetadata(value = {}) {
 }
 
 function customerVisibleSystemKnowledge(value = {}) {
-  if (value.status === 'loaded' && isCustomerVisibleKnowledge(value)) return value;
+  if (value.status === 'loaded' && isCustomerVisibleKnowledge(value)) {
+    return {
+      ...value,
+      text: sanitizeKnowledgeText(value.text, Number.MAX_SAFE_INTEGER)
+    };
+  }
   return {
     schema_version: 'assistant.system_knowledge.v1',
     status: value.status === 'disabled' ? 'disabled' : 'unavailable',

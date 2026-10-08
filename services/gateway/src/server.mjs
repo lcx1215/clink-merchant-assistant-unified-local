@@ -275,7 +275,8 @@ export function createGatewayServer(options = {}) {
         stripBrowserIdentityFields(json),
         { requireMessage: route.path !== '/assistant/context-cards' }
       );
-      requestInput.request_id = safeCorrelationId(requestInput.request_id || requestInput.requestId);
+      requestId = safeCorrelationId(requestInput.request_id || requestInput.requestId);
+      requestInput.request_id = requestId;
       workflowIo = tracksRunContext
         ? createWorkflowIoTracker({
             runContext: createRunContext({

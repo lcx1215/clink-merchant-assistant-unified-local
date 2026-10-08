@@ -37,7 +37,7 @@ test('widget proxy rejects hostile, missing, and rebinding origins before forwar
   }
 });
 
-test('widget proxy forwards a validated same-origin JSON request and Origin header', async () => {
+test('widget proxy forwards a validated same-origin JSON request with the Agent Origin', async () => {
   let forwarded;
   const gateway = http.createServer(async (request, response) => {
     const chunks = [];
@@ -50,8 +50,9 @@ test('widget proxy forwards a validated same-origin JSON request and Origin head
     response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
   });
   await listen(gateway);
+  const agentOrigin = serverOrigin(gateway);
   const widget = createWebWidgetServer({
-    agentGatewayUrl: serverOrigin(gateway)
+    agentGatewayUrl: agentOrigin
   });
   await listen(widget);
 
@@ -63,7 +64,7 @@ test('widget proxy forwards a validated same-origin JSON request and Origin head
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true });
     assert.deepEqual(forwarded, {
-      origin,
+      origin: agentOrigin,
       contentType: 'application/json',
       body
     });

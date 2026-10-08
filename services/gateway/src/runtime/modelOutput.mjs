@@ -198,11 +198,13 @@ export function buildRemoteAnswerFromModelOutput({
     modelReply,
     grounding.response_language
   );
+  const unsafeExecutionClaim = hasUnsafeExecutionClaim(customerVisible.reply);
   const needsHandoff = Boolean(
     grounding.handoff
       || executionBoundary
+      || unsafeExecutionClaim
   );
-  const rawReply = executionBoundary
+  const rawReply = executionBoundary || unsafeExecutionClaim
     ? executionBoundaryReply({
         reply: customerVisible.reply,
         grounding,
@@ -216,7 +218,7 @@ export function buildRemoteAnswerFromModelOutput({
     intent: grounding.detection.intent,
     confidence,
     needs_handoff: needsHandoff,
-    citations,
+    citations: unsafeExecutionClaim ? [] : citations,
     audit_knowledge: knowledgeEvidence(grounding.knowledge),
     tool_results: [
       businessContextToolResult(grounding.business_context),

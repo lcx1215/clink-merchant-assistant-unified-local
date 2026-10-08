@@ -335,6 +335,13 @@ export function createDynamoDbInteractionStorePort(stateOrConfig = {}) {
           }
           const response = safeParseJsonAttr(existing.public_response_json);
           if (['completed', 'degraded', 'failed'].includes(status) && response) {
+            await repairConversationListMarkerFromReceipt({
+              state,
+              endpoint: input.endpoint,
+              requestInput: input.input,
+              existing,
+              response
+            });
             return {
               ok: true,
               replay: true,
@@ -371,6 +378,7 @@ export function createDynamoDbInteractionStorePort(stateOrConfig = {}) {
             tableName: state.config.runtimeTable,
             reservation,
             requestId: turn.request_id,
+            turnId: turn.id,
             receivedAt: turn.received_at,
             terminalStatus: interactionTerminalStatus(conversation),
             publicResponse: conversation.public_response,
@@ -2061,6 +2069,7 @@ function interactionReceiptFinalization({
   tableName,
   reservation,
   requestId,
+  turnId,
   receivedAt,
   terminalStatus,
   publicResponse,
@@ -2076,6 +2085,7 @@ function interactionReceiptFinalization({
       UpdateExpression: [
         'SET #status = :completed',
         'request_id = :request_id',
+        'turn_id = :turn_id',
         'received_at = :received_at',
         'completed_at = :completed_at',
         ...(expiresAt ? ['expires_at = :expires_at'] : []),
@@ -2092,6 +2102,7 @@ function interactionReceiptFinalization({
         ':processing': s('processing'),
         ':reservation_token': s(reservation.token),
         ':request_id': s(requestId),
+        ':turn_id': s(turnId),
         ':received_at': s(receivedAt),
         ':completed_at': s(new Date().toISOString()),
         ...(expiresAt ? { ':expires_at': expiresAt } : {}),
@@ -2100,6 +2111,65 @@ function interactionReceiptFinalization({
       }
     }
   };
+}
+
+async function repairConversationListMarkerFromReceipt({
+  state,
+  endpoint,
+  requestInput,
+  existing,
+  response
+} = {}) {
+  const turnId = textAttr(existing.turn_id);
+  const receivedAt = textAttr(existing.received_at);
+  if (!receivedAt || !requestInput || typeof requestInput !== 'object') return;
+  const turn = turnId
+    ? normalizeConversationTurn({
+        id: turnId,
+        received_at: receivedAt,
+        endpoint,
+        input: requestInput,
+        answer: response
+      })
+    : await findConversationTurnForReceipt({
+        state,
+        requestId: textAttr(existing.request_id),
+        receivedAt,
+        requestInput
+      });
+  if (!turn) return;
+  await updateConversationListMarker({ state, turn });
+}
+
+async function findConversationTurnForReceipt({
+  state,
+  requestId,
+  receivedAt,
+  requestInput
+} = {}) {
+  const scopeKey = scopeIndexKey(identityScopeFromInput(requestInput));
+  if (!scopeKey || !requestId || !receivedAt) return null;
+  let exclusiveStartKey;
+  for (let page = 0; page < 3; page += 1) {
+    const result = await state.getClient().send(new QueryCommand({
+      TableName: state.config.runtimeTable,
+      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :sort_prefix)',
+      ExpressionAttributeValues: {
+        ':pk': s(`CONVS#${scopeKey}`),
+        ':sort_prefix': s(`TURN#${receivedAt}#`)
+      },
+      ConsistentRead: true,
+      Limit: 20,
+      ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {})
+    }));
+    const turn = (result.Items || [])
+      .map(item => parseJsonAttr(item.turn_json))
+      .find(item => item?.request_id === requestId && item?.received_at === receivedAt);
+    if (turn) return turn;
+    exclusiveStartKey = result.LastEvaluatedKey;
+    if (!exclusiveStartKey) return null;
+  }
+  return null;
 }
 
 function interactionReceiptKeyAttributes(interactionKey) {

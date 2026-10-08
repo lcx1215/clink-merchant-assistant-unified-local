@@ -18,7 +18,8 @@ const REQUEST_FIELD_LIMITS = Object.freeze({
   idempotency_key: 300,
   caller: 100,
   message: 20_000,
-  quick_question: 4_000
+  quick_question: 4_000,
+  response_language: 40
 });
 const MAX_REQUEST_NESTING = 64;
 const MAX_REQUEST_NODES = 50_000;
@@ -67,6 +68,7 @@ export function assertAssistantRequestEnvelope(input, {
   validateOptionalStringAliases(input, ['caller'], 'caller');
   validateOptionalStringAliases(input, ['message', 'question'], 'message');
   validateOptionalStringAliases(input, ['quick_question'], 'quick_question');
+  validateOptionalStringAliases(input, ['response_language', 'responseLanguage'], 'response_language');
   validateOptionalObjectAliases(input, ['page_context', 'pageContext'], 'page_context');
   validateOptionalObjectAliases(input, ['conversation'], 'conversation');
   validateConversationIds(input);
@@ -99,7 +101,7 @@ export function assertAssistantRequestEnvelope(input, {
 }
 
 export function normalizeAssistantQuery(input = {}) {
-  const message = sanitizeContextText(
+  const message = sanitizePageContextText(
     firstNonEmptyString(input.message, input.question, input.quick_question),
     REQUEST_FIELD_LIMITS.message
   );
@@ -127,7 +129,7 @@ export function normalizeAssistantQuery(input = {}) {
     user: input.user || {},
     message,
     modality: normalizeModality(input.input_type || input.inputType || input.modality || input.media_type),
-    quick_question: input.quick_question || '',
+    quick_question: sanitizePageContextText(input.quick_question, REQUEST_FIELD_LIMITS.quick_question),
     request_human: Boolean(input.request_human || input.requestHuman),
     auth_context: authContext,
     identity_scope: identityScope,
@@ -135,6 +137,7 @@ export function normalizeAssistantQuery(input = {}) {
     conversation,
     response_language: resolveResponseLanguage({
       message,
+      requestedLanguage: firstNonEmptyString(input.response_language, input.responseLanguage),
       conversation,
       pageContext: normalizedPageContext,
       metadata: input.metadata || {}
@@ -219,9 +222,9 @@ function normalizeConversation(conversation = {}) {
   return {
     session_id: sanitizeContextText(firstNonEmptyString(conversation.session_id, conversation.sessionId), 120),
     conversation_id: sanitizeContextText(firstNonEmptyString(conversation.conversation_id, conversation.conversationId, conversation.id), 180),
-    last_intent: sanitizeContextText(conversation.last_intent || conversation.lastIntent, 80),
-    unresolved_issue: sanitizeContextText(conversation.unresolved_issue || conversation.unresolvedIssue, 240),
-    last_answer_summary: sanitizeContextText(conversation.last_answer_summary || conversation.lastAnswerSummary, 500),
+    last_intent: sanitizePageContextText(conversation.last_intent || conversation.lastIntent, 80),
+    unresolved_issue: sanitizePageContextText(conversation.unresolved_issue || conversation.unresolvedIssue, 240),
+    last_answer_summary: sanitizePageContextText(conversation.last_answer_summary || conversation.lastAnswerSummary, 500),
     preferred_language: sanitizeContextText(conversation.preferred_language || conversation.preferredLanguage, 40),
     last_confidence_label: sanitizeContextText(conversation.last_confidence_label || conversation.lastConfidenceLabel, 40)
   };
