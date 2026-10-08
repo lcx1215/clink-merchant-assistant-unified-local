@@ -28,6 +28,9 @@ import {
 
 export function createDefaultRuntime(config, options = {}) {
   const batteries = runtimeBatteries(options);
+  if ((batteries.events || batteries.conversations) && !batteries.interactions) {
+    throw new TypeError('runtime_interactions_required_with_custom_persistence');
+  }
   const ports = {};
   const systemKnowledge = createSystemKnowledgeRuntime({
     enabled: config.systemKnowledge?.enabled,
@@ -195,8 +198,11 @@ export function createDefaultRuntime(config, options = {}) {
     runtimeStorePorts.conversations,
     batteries
   );
-  ports.interactions = batteries.interactions || runtimeStorePorts.interactions;
-  ensureRuntimePort(ports.interactions, ['reserve', 'record', 'release']);
+  ports.interactions = selectBatteryPort(
+    'interactions',
+    runtimeStorePorts.interactions,
+    batteries
+  );
 
   ensureRuntimeBundle(ports);
   const runtimeBundle = describeRuntimeBundle(ports);

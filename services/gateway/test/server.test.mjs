@@ -271,7 +271,7 @@ test('assistant API allows prefixed conversation history list and detail routes'
   runtime.conversations.get = async ({ conversation_id: conversationId }) => ({
     schema_version: 'assistant.conversation.detail.v1',
     conversation_id: conversationId,
-    turns: [{ request_id: 'req-route-detail' }]
+    turns: [{ request_id: 'req-route-detail', identity_scope: resolvedIdentity() }]
   });
   const server = createGatewayServer({
     config: testConfig(),
@@ -558,7 +558,7 @@ test('assistant API conversation history passes authContext to list and detail r
     return {
       schema_version: 'assistant.conversation.detail.v1',
       conversation_id: input.conversation_id,
-      turns: [{ request_id: 'req-auth-context' }]
+      turns: [{ request_id: 'req-auth-context', identity_scope: authContext }]
     };
   };
   const server = createGatewayServer({
@@ -767,6 +767,18 @@ test('assistant API conversation detail returns only public history fields', asy
             model: 'internal-model',
             status: 'ok'
           }
+        },
+        {
+          ...expected.turns[0],
+          request_id: 'req-other-tenant',
+          question: 'cross-tenant private question',
+          answer: 'cross-tenant private answer',
+          identity_scope: { ...resolvedIdentity(), tenant_id: 'tenant_other' }
+        },
+        {
+          request_id: 'req-missing-scope',
+          question: 'unscoped private question',
+          answer: 'unscoped private answer'
         }
       ],
       source: 'dynamodb-conversation-store'
@@ -807,7 +819,8 @@ test('assistant API conversation detail defaults to the first page of 50 turns',
         conversation_id: 'conv-default-detail',
         question: 'Where is my order?',
         answer: 'Open Orders to see its status.',
-        received_at: '2026-10-08T00:00:00.000Z'
+        received_at: '2026-10-08T00:00:00.000Z',
+        identity_scope: resolvedIdentity()
       }],
       pagination: {
         limit: 50,
@@ -837,12 +850,19 @@ test('assistant API conversation detail defaults to the first page of 50 turns',
   });
 });
 
-test('assistant API conversation detail returns 404 when no scoped turns are visible', async () => {
+test('assistant API conversation detail returns 404 when adapter returns only unauthorized turns', async () => {
   const runtime = createRuntimeStub();
   runtime.conversations.get = async () => ({
     schema_version: 'assistant.conversation.detail.v1',
     conversation_id: 'conv-hidden-or-missing',
-    turns: []
+    turns: [
+      {
+        request_id: 'req-other-tenant',
+        question: 'other tenant',
+        identity_scope: { ...resolvedIdentity(), tenant_id: 'tenant_other' }
+      },
+      { request_id: 'req-no-scope', question: 'missing scope' }
+    ]
   });
   const server = createGatewayServer({
     config: testConfig(),
@@ -1176,10 +1196,10 @@ test('assistant API query discards browser identity while preserving ordinary bu
           ],
           session: {
             schema_version: 'assistant.session.v1',
-            id: 'public-session-id',
+            id: '550e8400-e29b-41d4-a716-446655440002',
             status: 'active',
             request_id: input.request_id,
-            conversation_id: 'public-conversation-id',
+            conversation_id: '550e8400-e29b-41d4-a716-446655440003',
             tenant_id: 'must-not-leak',
             identity_scope: { tenant_id: 'must-not-leak' }
           },
@@ -1199,7 +1219,7 @@ test('assistant API query discards browser identity while preserving ordinary bu
         ...sessionHeaders()
       },
       body: JSON.stringify({
-        request_id: 'req_standard_query',
+        request_id: '550e8400-e29b-41d4-a716-446655440001',
         caller: 'sample-service-web-antd',
         message: '我现在要干什么？',
         authorization: 'Bearer body-authorization-secret',
@@ -1269,11 +1289,12 @@ test('assistant API query discards browser identity while preserving ordinary bu
     }]);
     assert.deepEqual(body.session, {
       schema_version: 'assistant.session.v1',
-      id: 'public-session-id',
+      id: '550e8400-e29b-41d4-a716-446655440002',
       status: 'active',
-      request_id: 'req_standard_query',
-      conversation_id: 'public-conversation-id'
+      request_id: '550e8400-e29b-41d4-a716-446655440001',
+      conversation_id: '550e8400-e29b-41d4-a716-446655440003'
     });
+    assert.equal(body.request_id, '550e8400-e29b-41d4-a716-446655440001');
     assert.deepEqual(body.sources, [
       {
         id: 'go-live-guide',
@@ -3328,7 +3349,8 @@ test('assistant API sanitizes and bounds adapter-provided conversation text', as
       received_at: email,
       question: `Question ${email} ${githubToken} ${oversized}`,
       answer: `Answer ${email} ${githubToken} ${oversized}`,
-      page_context: { visible_section: `Section ${email} ${oversized}` }
+      page_context: { visible_section: `Section ${email} ${oversized}` },
+      identity_scope: resolvedIdentity()
     }]
   });
   const server = createGatewayServer({

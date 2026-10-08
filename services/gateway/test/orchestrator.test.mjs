@@ -62,6 +62,7 @@ test('model adapters and failure audits receive only customer-visible knowledge'
   const privateMarker = 'private-workflow-sentinel-4821';
   const publicPiiMarker = 'Synthetic Public Knowledge Customer 70946';
   let modelGrounding;
+  let loadedBusinessScope;
   const orchestrator = createOrchestrator(config, runtime({
     knowledge: {
       async retrieve() {
@@ -119,11 +120,13 @@ test('model adapters and failure audits receive only customer-visible knowledge'
       }
     },
     tools: {
-      async loadBusinessContext() {
+      async loadBusinessContext({ authContext }) {
+        loadedBusinessScope = authContext;
         return {
           source: 'test',
+          identity_scope: authContext,
           account_verified: true,
-          account_id: 'account_70943',
+          account_id: authContext.account_id,
           records: [{
             category: 'refund',
             status: 'open',
@@ -146,9 +149,13 @@ test('model adapters and failure audits receive only customer-visible knowledge'
 
   const answer = await orchestrator.askAssistant({
     request_id: 'req-private-knowledge',
-    message: 'How can I get help?'
+    message: 'How can I get help?',
+    auth_context: scopedIdentity()
   });
 
+  assert.equal(loadedBusinessScope.tenant_id, 'tenant-1');
+  assert.equal(loadedBusinessScope.account_id, 'account-1');
+  assert.equal(loadedBusinessScope.user_id, 'user-1');
   assert.deepEqual(modelGrounding.knowledge.map(doc => doc.id), ['public-policy']);
   assert.equal(modelGrounding.knowledge_retrieval.candidate_count, 1);
   assert.equal('selected_ids' in modelGrounding.knowledge_retrieval, false);
@@ -163,6 +170,43 @@ test('model adapters and failure audits receive only customer-visible knowledge'
   assert.doesNotMatch(JSON.stringify(modelGrounding), new RegExp(privateMarker));
   assert.match(JSON.stringify(answer.context_audit), /public-policy/);
   assert.doesNotMatch(JSON.stringify(answer.context_audit), new RegExp(privateMarker));
+});
+
+test('business context from a different identity scope is discarded before reaching the model', async () => {
+  let modelBusinessContext;
+  const orchestrator = createOrchestrator(config, runtime({
+    knowledge: {
+      async retrieve() {
+        return [];
+      }
+    },
+    tools: {
+      async loadBusinessContext() {
+        return {
+          source: 'private-business-context',
+          identity_scope: scopedIdentity({ tenant_id: 'tenant-other' }),
+          account_verified: true,
+          records: [{ category: 'refund', status: 'open' }]
+        };
+      }
+    },
+    model: {
+      async generateAnswer(_query, context) {
+        modelBusinessContext = context.grounding.business_context;
+        return modelAnswer('I can help with general support.');
+      }
+    }
+  }));
+
+  await orchestrator.askAssistant({
+    request_id: 'req-business-scope-mismatch',
+    message: 'Where is my refund?',
+    auth_context: scopedIdentity()
+  });
+
+  assert.equal(modelBusinessContext.source, 'not-connected');
+  assert.deepEqual(modelBusinessContext.records, []);
+  assert.equal(modelBusinessContext.account_verified, false);
 });
 
 test('knowledge returned by replacement adapters is identity-filtered including conflicting aliases', async () => {

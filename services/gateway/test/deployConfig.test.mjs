@@ -115,6 +115,19 @@ test('host profiles auto-select a supplied model and knowledge without default c
   }
 });
 
+test('deployment launcher and direct config resolve model-key aliases in the same order', () => {
+  const config = loadConfig({
+    OPENAI_API_KEY: 'openai-alias-key',
+    CODEX_API_KEY: 'codex-alias-key'
+  });
+
+  assert.equal(config.llm.apiKey, 'openai-alias-key');
+  assert.match(
+    read('deploy/start.sh'),
+    /LLM_API_KEY="\$\{LLM_API_KEY:-\$\{OPENAI_API_KEY:-\$\{CODEX_API_KEY:-\}\}\}"/u
+  );
+});
+
 test('DynamoDB production storage requires an explicit valid retention period', () => {
   const base = {
     NODE_ENV: 'production',

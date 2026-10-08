@@ -687,6 +687,7 @@ async function requestOpenAICompatibleOnce({
   });
 
   if (!response.ok) {
+    cancelResponseBody(response);
     const error = new Error(`llm_http_${response.status}`);
     error.code = `llm_http_${response.status}`;
     error.status = response.status;
@@ -695,6 +696,17 @@ async function requestOpenAICompatibleOnce({
   }
 
   return readProviderPayload(response, { onReplyDelta });
+}
+
+function cancelResponseBody(response) {
+  try {
+    const cancellation = response?.body?.cancel?.();
+    if (cancellation && typeof cancellation.catch === 'function') {
+      cancellation.catch(() => {});
+    }
+  } catch {
+    // Provider error bodies are not needed for public errors or diagnostics.
+  }
 }
 
 async function readProviderPayload(response, { onReplyDelta } = {}) {

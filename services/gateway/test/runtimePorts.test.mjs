@@ -53,7 +53,7 @@ test('default runtime exposes serializable adapter descriptors', () => {
   assert.equal(manifest.contract.runtime_bundle.schema_version, 'assistant.runtime_bundle.v1');
   assert.equal(manifest.contract.live_external_systems, false);
 
-  for (const key of ['model', 'knowledge', 'tools', 'contextCards', 'events', 'conversations', 'runs']) {
+  for (const key of ['model', 'knowledge', 'tools', 'contextCards', 'events', 'conversations', 'runs', 'interactions']) {
     assert.equal(typeof runtime[key], 'object');
     assert.equal(typeof manifest.runtime[key].kind, 'string');
     assert.equal(typeof manifest.runtime[key].name, 'string');
@@ -68,6 +68,9 @@ test('default runtime exposes serializable adapter descriptors', () => {
   assert.equal(typeof runtime.events.record, 'function');
   assert.equal(typeof runtime.conversations.recordTurn, 'function');
   assert.equal(typeof runtime.conversations.insights, 'function');
+  assert.equal(typeof runtime.interactions.reserve, 'function');
+  assert.equal(typeof runtime.interactions.record, 'function');
+  assert.equal(typeof runtime.interactions.release, 'function');
   assert.equal(typeof runtime.runs.create, 'function');
   assert.equal(manifest.runtime.knowledge.capabilities.includes('configured-knowledge-documents'), true);
   assert.equal(manifest.runtime.knowledge.capabilities.includes('local-documents'), true);
@@ -429,6 +432,35 @@ test('runtime bundle rejects battery swaps that do not implement required method
       }
     }),
     /runtime_port_missing_method:retrieve/
+  );
+});
+
+test('custom conversation persistence requires a matching interaction persistence adapter', () => {
+  const conversations = {
+    async recordTurn() {},
+    async list() {},
+    async get() {},
+    async insights() {}
+  };
+  const interactions = {
+    async reserve() {},
+    async record() {},
+    async release() {}
+  };
+
+  assert.throws(
+    () => createDefaultRuntime(config, { batteries: { conversations } }),
+    /runtime_interactions_required_with_custom_persistence/
+  );
+
+  const runtime = createDefaultRuntime(config, {
+    batteries: { conversations, interactions }
+  });
+  assert.equal(runtime.conversations, conversations);
+  assert.equal(runtime.interactions, interactions);
+  assert.equal(
+    runtime.describe().runtime_bundle.battery_slots.some(slot => slot.slot === 'interactions'),
+    true
   );
 });
 

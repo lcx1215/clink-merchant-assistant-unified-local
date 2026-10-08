@@ -1184,16 +1184,18 @@ async function advanceConversationListIndexMigration({ state, scopeKey, readBudg
 
   const lastSortKey = textAttr(items.at(-1)?.sk);
   const complete = !page.LastEvaluatedKey;
+  const expiresAt = ttlAttribute(Date.now() / 1_000, state.config.retentionDays).expires_at;
   const expressionAttributeValues = {
     ':entity_type': s('conversation_list_index_migration'),
     ':complete': s(complete ? 'true' : 'false'),
     ':incomplete': s('false'),
+    ...(expiresAt ? { ':expires_at': expiresAt } : {}),
     ...(previousSortKey ? { ':previous': s(previousSortKey) } : {}),
     ...(lastSortKey ? { ':last': s(lastSortKey) } : {})
   };
   const updateExpression = `SET entity_type = :entity_type, migration_complete = :complete${lastSortKey
     ? ', last_sort_key = :last'
-    : ''}`;
+    : ''}${expiresAt ? ', expires_at = :expires_at' : ''}`;
   const conditionExpression = previousSortKey
     ? 'last_sort_key = :previous AND migration_complete = :incomplete'
     : 'attribute_not_exists(last_sort_key) AND attribute_not_exists(migration_complete)';
@@ -1287,16 +1289,18 @@ async function advanceExactConversationListIndexMigration({
 
   const lastSortKey = textAttr(items.at(-1)?.sk);
   const complete = !page.LastEvaluatedKey;
+  const expiresAt = ttlAttribute(Date.now() / 1_000, state.config.retentionDays).expires_at;
   const expressionAttributeValues = {
     ':entity_type': s('conversation_list_index_migration'),
     ':complete': s(complete ? 'true' : 'false'),
     ':current': s(migrationComplete ? 'true' : 'false'),
+    ...(expiresAt ? { ':expires_at': expiresAt } : {}),
     ...(previousSortKey ? { ':previous': s(previousSortKey) } : {}),
     ...(lastSortKey ? { ':last': s(lastSortKey) } : {})
   };
   const updateExpression = `SET entity_type = :entity_type, migration_complete = :complete${lastSortKey
     ? ', last_sort_key = :last'
-    : ''}`;
+    : ''}${expiresAt ? ', expires_at = :expires_at' : ''}`;
   const conditionExpression = previousSortKey
     ? 'last_sort_key = :previous AND migration_complete = :current'
     : migrationStateExists
@@ -2121,7 +2125,7 @@ function conversationListMarkerKey(scopeKey, conversationId) {
 
 function conversationListIndexMigrationKey(scopeKey) {
   return {
-    pk: s(`CONVMIG#${scopeKey}`),
+    pk: s(`CONVMIG#${hashText(scopeKey)}`),
     sk: s('STATE')
   };
 }

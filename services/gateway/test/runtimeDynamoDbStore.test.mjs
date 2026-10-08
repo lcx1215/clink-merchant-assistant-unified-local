@@ -2342,6 +2342,47 @@ test('DynamoDB exact conversation listing repairs turns committed after migratio
   assert.equal(listed.conversations[0].answer_preview, 'Recovered from the committed turn index');
 });
 
+test('conversation index migration markers use opaque keys and configured retention TTL', async () => {
+  const identity = scopedIdentity({
+    tenant_id: 'tenant-sensitive',
+    account_id: 'account-sensitive',
+    user_id: 'user-sensitive'
+  });
+  const migrationUpdates = [];
+  const conversations = createDynamoDbConversationStorePort({
+    config: {
+      runtimeTable: 'assistant-runtime-test',
+      retentionDays: 30
+    },
+    getClient: () => ({
+      async send(command) {
+        if (command instanceof GetItemCommand) return {};
+        if (command instanceof QueryCommand) return { Items: [] };
+        if (command instanceof UpdateItemCommand) {
+          migrationUpdates.push(command.input);
+          return {};
+        }
+        assert.fail(`unexpected migration command: ${command.constructor.name}`);
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  const result = await conversations.list({ auth_context: identity });
+
+  assert.deepEqual(result.conversations, []);
+  assert.ok(migrationUpdates.length > 0);
+  const nowSeconds = Math.floor(Date.now() / 1_000);
+  for (const update of migrationUpdates) {
+    assert.match(update.Key.pk.S, /^CONVMIG#[a-f0-9]{64}$/u);
+    assert.doesNotMatch(update.Key.pk.S, /tenant-sensitive|account-sensitive|user-sensitive/u);
+    assert.match(update.UpdateExpression, /expires_at = :expires_at/u);
+    const expiresAt = Number(update.ExpressionAttributeValues[':expires_at'].N);
+    assert.ok(expiresAt >= nowSeconds + 30 * 86_400 - 2);
+    assert.ok(expiresAt <= nowSeconds + 30 * 86_400 + 2);
+  }
+});
+
 test('DynamoDB exact conversation list reconciles retained turn counts with collision-safe summaries', async () => {
   const queryInputs = [];
   const summaries = Array.from({ length: 51 }, (_, index) => {
@@ -2369,7 +2410,7 @@ test('DynamoDB exact conversation list reconciles retained turn counts with coll
     getClient: () => ({
       async send(command) {
         if (command instanceof GetItemCommand) {
-          assert.match(command.input.Key.pk.S, /^CONVMIG#x=v2=/u);
+          assert.match(command.input.Key.pk.S, /^CONVMIG#[a-f0-9]{64}$/u);
           return { Item: {
             ...command.input.Key,
             migration_complete: { S: 'true' },
@@ -2443,7 +2484,7 @@ test('DynamoDB exact conversation list paginates before the shared read budget i
     getClient: () => ({
       async send(command) {
         if (command instanceof GetItemCommand) {
-          assert.match(command.input.Key.pk.S, /^CONVMIG#x=v2=/u);
+          assert.match(command.input.Key.pk.S, /^CONVMIG#[a-f0-9]{64}$/u);
           return { Item: {
             ...command.input.Key,
             migration_complete: { S: 'true' },

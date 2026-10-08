@@ -424,9 +424,21 @@ async function requestAnthropicOnce({ config, signal, serializedBody }) {
     body: serializedBody
   });
   if (!response.ok) {
+    cancelResponseBody(response);
     throw anthropicError(`anthropic_http_${response.status}`);
   }
   return JSON.parse(await readBoundedProviderText(response));
+}
+
+function cancelResponseBody(response) {
+  try {
+    const cancellation = response?.body?.cancel?.();
+    if (cancellation && typeof cancellation.catch === 'function') {
+      cancellation.catch(() => {});
+    }
+  } catch {
+    // Provider error bodies are not needed for public errors or diagnostics.
+  }
 }
 
 function endpointFor(config) {

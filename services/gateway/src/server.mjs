@@ -31,7 +31,9 @@ import {
   createLocalDemoIdentityResolver
 } from './security/localDemoAuth.mjs';
 import {
+  canReadExactRuntimeScopedRecord,
   hasCompleteIdentityScope,
+  identityScopeFromRecord,
   normalizeIdentityScope
 } from './security/identityScope.mjs';
 import { isLoopbackHostname } from './security/secureEndpoint.mjs';
@@ -266,13 +268,25 @@ export function createGatewayServer(options = {}) {
         if (!Array.isArray(conversation?.turns)) {
           throw runtimeConfigError('conversation_history_unavailable');
         }
-        if (conversation.turns.length === 0) {
+        const visibleTurns = conversation.turns.filter(turn => (
+          canReadExactRuntimeScopedRecord(
+            identityScopeFromRecord(turn),
+            auth.authContext
+          )
+        ));
+        if (visibleTurns.length === 0) {
           return sendJson(res, 404, {
             ok: false,
             error: 'not_found'
           });
         }
-        return sendJson(res, 200, publicConversationDetailProjection(conversation));
+        return sendJson(res, 200, publicConversationDetailProjection({
+          ...conversation,
+          turns: visibleTurns,
+          ...(conversation.pagination && typeof conversation.pagination === 'object'
+            ? { pagination: { ...conversation.pagination, returned: visibleTurns.length } }
+            : {})
+        }));
       }
 
       const { json } = await readJson(req, config.http);
@@ -1757,12 +1771,12 @@ function publicSessionProjection(session = {}) {
   const safeSession = session && typeof session === 'object' ? session : {};
   return {
     schema_version: 'assistant.session.v1',
-    id: publicSourceText(safeSession.id, 180),
+    id: publicOpaqueId(safeSession.id, 180),
     status: ['active', 'closed'].includes(String(safeSession.status || ''))
       ? String(safeSession.status)
       : 'active',
-    request_id: publicSourceText(safeSession.request_id, 120) || null,
-    conversation_id: publicSourceText(safeSession.conversation_id, 180) || null
+    request_id: publicCorrelationId(safeSession.request_id, null),
+    conversation_id: publicOpaqueId(safeSession.conversation_id, 180, null)
   };
 }
 

@@ -37,6 +37,7 @@ import { normalizePublicDocumentationUrl } from './publicSources.mjs';
 import { isCustomerVisibleKnowledge } from './knowledgeVisibility.mjs';
 import {
   canReadIdentityScopedRecord,
+  canReadExactRuntimeScopedRecord,
   identityScopeFromRecord
 } from '../security/identityScope.mjs';
 import {
@@ -578,12 +579,56 @@ async function readGroundingPorts({
       query.identity_scope || query.auth_context || {}
     ),
     businessContext: reads[2].status === 'fulfilled'
-      ? settledValue(reads[2])
+      ? scopeBusinessContext(
+          settledValue(reads[2]),
+          query.identity_scope || query.auth_context || {}
+        )
       : { ...unavailableBusinessContext(), error: 'adapter_unavailable' },
     validation: reads[3].status === 'fulfilled'
       ? normalizeSupportValidation(settledValue(reads[3]))
       : [{ status: 'unavailable' }]
   };
+}
+
+function scopeBusinessContext(context, requesterScope) {
+  if (!canReadExactRuntimeScopedRecord(
+    businessContextIdentityScope(context),
+    requesterScope
+  )) {
+    return unavailableBusinessContext();
+  }
+  return context;
+}
+
+function businessContextIdentityScope(context) {
+  if (!context || typeof context !== 'object' || Array.isArray(context)) return {};
+  const metadata = context.metadata && typeof context.metadata === 'object'
+    && !Array.isArray(context.metadata)
+    ? context.metadata
+    : {};
+  const scopeAliases = [
+    'identity_scope', 'identityScope', 'auth_context', 'authContext',
+    'access_scope', 'accessScope'
+  ];
+  const declared = {};
+  for (const key of scopeAliases) {
+    if (Object.hasOwn(context, key)) declared[key] = context[key];
+    if (Object.hasOwn(metadata, key)) {
+      declared.metadata = { ...declared.metadata, [key]: metadata[key] };
+    }
+  }
+  const scope = Object.keys(declared).length > 0
+    ? identityScopeFromRecord(declared)
+    : identityScopeFromRecord(context);
+  for (const key of ['tenant_id', 'account_id', 'user_id']) {
+    if (Object.hasOwn(context, key) && context[key] !== scope[key]) {
+      return { scoped: true, source: 'conflicting_record_scope' };
+    }
+  }
+  if (Object.hasOwn(context, 'scoped') && context.scoped !== scope.scoped) {
+    return { scoped: true, source: 'conflicting_record_scope' };
+  }
+  return scope;
 }
 
 function filterKnowledgeForRequester(knowledge, requesterScope = {}) {

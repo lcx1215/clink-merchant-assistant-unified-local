@@ -124,12 +124,18 @@ test('anthropic adapter runs and caches a bounded startup canary', async () => {
 test('anthropic adapter retries a failed readiness canary and caches recovery', async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
+  let errorBodyCancelled = false;
   globalThis.fetch = async () => {
     calls += 1;
     if (calls === 1) {
       return {
         ok: false,
         status: 503,
+        body: new ReadableStream({
+          cancel() {
+            errorBodyCancelled = true;
+          }
+        }),
         headers: { get: () => 'application/json' },
         async json() {
           return { error: { message: 'temporary provider outage' } };
@@ -165,6 +171,7 @@ test('anthropic adapter retries a failed readiness canary and caches recovery', 
     const recovered = await port.ready();
     const cached = await port.ready();
     assert.equal(calls, 2);
+    assert.equal(errorBodyCancelled, true);
     assert.equal(recovered, cached);
   } finally {
     globalThis.fetch = originalFetch;

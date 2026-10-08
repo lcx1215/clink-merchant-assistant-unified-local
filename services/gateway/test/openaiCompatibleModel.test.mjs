@@ -285,10 +285,16 @@ test('OpenAI adapter lets the model answer ordinary questions without retrieved 
 test('OpenAI adapter maps HTTP and repeated empty responses to controlled degraded answers', async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
+  let errorBodyCancelled = false;
   const responses = [
     {
       ok: false,
       status: 500,
+      body: new ReadableStream({
+        cancel() {
+          errorBodyCancelled = true;
+        }
+      }),
       headers: { get: () => 'application/json' },
       async json() {
         return {};
@@ -335,6 +341,7 @@ test('OpenAI adapter maps HTTP and repeated empty responses to controlled degrad
 
     assert.equal(providerResult(httpFailure).reason, 'llm_http_500');
     assert.equal(providerResult(emptyFailure).reason, 'llm_empty_response');
+    assert.equal(errorBodyCancelled, true);
     assert.equal(calls, 4);
   } finally {
     globalThis.fetch = originalFetch;

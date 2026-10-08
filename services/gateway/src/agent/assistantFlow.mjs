@@ -248,15 +248,30 @@ export function buildOpenActions({ citations, pageContext, responseLanguage }) {
 
   if (citationActions.length > 0) return citationActions;
 
-  if (pageContext.url) {
+  const pageUrl = normalizeSafeNavigationUrl(pageContext.url);
+  if (pageUrl) {
     return [
       {
         type: 'open_url',
         label: localizedText('open_current_page', actionLanguage),
-        url: pageContext.url
+        url: pageUrl
       }
     ];
   }
 
   return [];
+}
+
+function normalizeSafeNavigationUrl(value) {
+  if (typeof value !== 'string' || /[\\\u0000-\u001f\u007f-\u009f]/u.test(value)) return '';
+  const candidate = value.trim();
+  if (!candidate || candidate.length > 2_048 || candidate.startsWith('//')) return '';
+  if (candidate.startsWith('/')) return candidate;
+  try {
+    const url = new URL(candidate);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+    return url.toString();
+  } catch {
+    return '';
+  }
 }

@@ -54,7 +54,8 @@ export const RUNTIME_BUNDLE_REQUIRED_METHODS = Object.freeze({
   contextCards: ['select'],
   events: ['record', 'list'],
   conversations: ['recordTurn', 'list', 'get', 'insights'],
-  runs: ['configure', 'create', 'get', 'execute', 'fail']
+  runs: ['configure', 'create', 'get', 'execute', 'fail'],
+  interactions: ['reserve', 'record', 'release']
 });
 
 const batteryContracts = Object.freeze({
@@ -64,7 +65,8 @@ const batteryContracts = Object.freeze({
   contextCards: ['local selector, product selector service, experiment runner, or personalization service', 'Card swaps return assistant.context_cards.v1 and never grant authorization.'],
   events: ['DynamoDB, stream, warehouse, or observability pipeline', 'Event swaps preserve event envelopes and identity-scope read rules.'],
   conversations: ['DynamoDB, warehouse, support console, or analytics pipeline', 'Conversation swaps preserve operator-only review APIs, identity-scope read rules, and safe redacted turn projections.'],
-  runs: ['DynamoDB, task queue, workflow engine, or durable run store', 'Run swaps preserve run ids, idempotency, status, result, and error contracts.']
+  runs: ['DynamoDB, task queue, workflow engine, or durable run store', 'Run swaps preserve run ids, idempotency, status, result, and error contracts.'],
+  interactions: ['Atomic interaction persistence adapter', 'When replacing events or conversations, also replace interactions so idempotency receipts, conversation turns, and events commit to the same persistence boundary.']
 });
 
 export function ensureRuntimeBundle(ports, required = RUNTIME_BUNDLE_REQUIRED_METHODS) {

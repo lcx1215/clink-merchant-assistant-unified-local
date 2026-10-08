@@ -158,6 +158,20 @@ test('query normalization clamps scroll values and action building uses safe fal
     label: 'Open current page',
     url: '/current'
   }]);
+  const credentialedUrl = new URL('https://example.com/path');
+  credentialedUrl.username = 'fixture-user';
+  credentialedUrl.password = 'fixture-password';
+  for (const url of [
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    '//attacker.example/path',
+    credentialedUrl.toString()
+  ]) {
+    assert.deepEqual(buildOpenActions({
+      citations: [],
+      pageContext: { url }
+    }), []);
+  }
   assert.deepEqual(buildOpenActions({
     citations: [],
     pageContext: {}
