@@ -9,6 +9,7 @@ export const SKILL_BUNDLE_SCHEMA = 'assistant.skill_registry.v1';
 export const SKILL_CONTEXT_SCHEMA = 'assistant.skill_context.v1';
 
 const MAX_SKILLS = 64;
+const MAX_SKILL_REGISTRY_BYTES = 8 * 1024 * 1024;
 const bundleCache = new Map();
 const FORBIDDEN_FIELDS = Object.freeze([
   'tools',
@@ -83,10 +84,34 @@ export function summarizeMountedSkills(value = {}) {
 
 async function loadSkillRegistry(filePath) {
   if (bundleCache.has(filePath)) return bundleCache.get(filePath);
-  const raw = await fs.readFile(filePath, 'utf8');
+  const raw = await readBoundedSkillRegistry(filePath);
   const registry = validateSkillRegistry(JSON.parse(raw));
   bundleCache.set(filePath, registry);
   return registry;
+}
+
+async function readBoundedSkillRegistry(filePath) {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const { size } = await handle.stat();
+    if (size > MAX_SKILL_REGISTRY_BYTES) throw skillError('skill_registry_too_large');
+    const buffer = Buffer.allocUnsafe(MAX_SKILL_REGISTRY_BYTES + 1);
+    let offset = 0;
+    while (offset <= MAX_SKILL_REGISTRY_BYTES) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        offset,
+        Math.min(64 * 1024, MAX_SKILL_REGISTRY_BYTES + 1 - offset),
+        offset
+      );
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_SKILL_REGISTRY_BYTES) throw skillError('skill_registry_too_large');
+    return buffer.subarray(0, offset).toString('utf8');
+  } finally {
+    await handle.close();
+  }
 }
 
 function validateSkillRegistry(value = {}) {

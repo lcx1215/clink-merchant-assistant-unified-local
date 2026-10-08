@@ -61,6 +61,38 @@ test('normal and degraded answer audits expose only customer-visible knowledge m
   }
 });
 
+test('remote model replies redact credentials and customer contact data before projection', () => {
+  const config = {
+    assistant: { knowledgeBase: 'Customer Support', confidenceThreshold: 0.68 },
+    modelGateway: { structuredOutput: true },
+    model: { remoteConfidence: 0.78 }
+  };
+  const grounding = {
+    detection: { intent: 'general_support', confidence: 0.9 },
+    response_language: 'en-US',
+    handoff: false,
+    message: 'How do I update my account?',
+    knowledge: []
+  };
+  const answer = buildRemoteAnswerFromModelOutput({
+    config,
+    grounding,
+    rawText: JSON.stringify({
+      reply: 'Contact alice.customer@example.com at 4155552671. Token sk_live_output-secret-123456. Authorization: Bearer output-bearer-secret',
+      citation_ids: []
+    }),
+    latencyMs: 1,
+    providerResult: { tool: 'llm.openaiCompatible', status: 'ok' },
+    source: 'runtime:model:test'
+  });
+
+  assert.match(answer.reply, /\[redacted email\]/u);
+  assert.match(answer.reply, /\[redacted phone\]/u);
+  assert.match(answer.reply, /sk_live_\[redacted\]/u);
+  assert.match(answer.reply, /Authorization: \[redacted\]/iu);
+  assert.doesNotMatch(answer.reply, /alice\.customer@example\.com|4155552671|output-secret-123456|output-bearer-secret/u);
+});
+
 test('parses structured model answer JSON', () => {
   const parsed = parseStructuredModelOutput(JSON.stringify({
     reply: '请检查 Webhook signing secret。',

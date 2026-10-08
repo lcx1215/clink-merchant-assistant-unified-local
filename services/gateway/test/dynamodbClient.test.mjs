@@ -208,6 +208,55 @@ test('DynamoDB scan and batch deletion follow pagination and 25-item limits', as
   assert.equal(deleted, 2);
 });
 
+test('DynamoDB batch deletion retries only unprocessed keys and fails after bounded attempts', async () => {
+  const commands = [];
+  const delays = [];
+  const keys = Array.from({ length: 3 }, (_, index) => ({
+    pk: { S: `retry-pk-${index}` },
+    sk: { S: `retry-sk-${index}` }
+  }));
+  const client = {
+    async send(command) {
+      commands.push(command);
+      if (commands.length === 1) {
+        return { UnprocessedItems: { runtime: [command.input.RequestItems.runtime[1]] } };
+      }
+      if (commands.length === 2) {
+        return { UnprocessedItems: { runtime: [command.input.RequestItems.runtime[0]] } };
+      }
+      return {};
+    }
+  };
+
+  await batchDeleteKeys({
+    client,
+    tableName: 'runtime',
+    keys,
+    wait: async milliseconds => delays.push(milliseconds)
+  });
+
+  assert.deepEqual(commands.map(command => command.input.RequestItems.runtime.length), [3, 1, 1]);
+  assert.deepEqual(commands.slice(1).map(command => command.input.RequestItems.runtime[0].DeleteRequest.Key), [keys[1], keys[1]]);
+  assert.deepEqual(delays, [25, 50]);
+
+  let attempts = 0;
+  await assert.rejects(
+    () => batchDeleteKeys({
+      client: {
+        async send(command) {
+          attempts += 1;
+          return { UnprocessedItems: { runtime: command.input.RequestItems.runtime } };
+        }
+      },
+      tableName: 'runtime',
+      keys: [keys[0]],
+      wait: async () => {}
+    }),
+    error => error.code === 'dynamodb_batch_delete_incomplete' && error.statusCode === 503
+  );
+  assert.equal(attempts, 5);
+});
+
 test('DynamoDB 127/8 loopback aliases use fixed local credentials without network access', async () => {
   const endpoint = 'http://127.0.0.2:8000';
   const normalized = normalizeDynamoDbConfig({ endpoint }, {});

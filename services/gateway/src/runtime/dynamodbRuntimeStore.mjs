@@ -295,6 +295,29 @@ export function createDynamoDbInteractionStorePort(stateOrConfig = {}) {
           endpoint: input.endpoint,
           input: input.input
         });
+        const legacyKey = legacyInteractionReceiptKey({
+          endpoint: input.endpoint,
+          input: input.input
+        });
+        if (legacyKey && legacyKey !== interactionKey) {
+          const legacyReceipt = await readInteractionReceipt({
+            state,
+            interactionKey: legacyKey
+          });
+          if (legacyReceipt && textAttr(legacyReceipt.request_hash) === requestHash) {
+            const expiredLegacyReservation = textAttr(legacyReceipt.status) === 'processing'
+              && Number(legacyReceipt.lease_expires_at?.N) < Math.floor(Date.now() / 1000);
+            if (!expiredLegacyReservation) {
+              return interactionReservationFromReceipt({
+                state,
+                existing: legacyReceipt,
+                requestHash,
+                endpoint: input.endpoint,
+                requestInput: input.input
+              });
+            }
+          }
+        }
         try {
           await state.getClient().send(new PutItemCommand({
             TableName: state.config.runtimeTable,
@@ -325,32 +348,13 @@ export function createDynamoDbInteractionStorePort(stateOrConfig = {}) {
           if (!existing || textAttr(existing.request_hash) !== requestHash) {
             throw dynamoStoreError('dynamodb_interaction_duplicate', 409);
           }
-          const status = textAttr(existing.status);
-          if (status === 'processing') {
-            return {
-              ok: true,
-              in_progress: true,
-              status
-            };
-          }
-          const response = safeParseJsonAttr(existing.public_response_json);
-          if (['completed', 'degraded', 'failed'].includes(status) && response) {
-            await repairConversationListMarkerFromReceipt({
-              state,
-              endpoint: input.endpoint,
-              requestInput: input.input,
-              existing,
-              response
-            });
-            return {
-              ok: true,
-              replay: true,
-              status,
-              http_status: Math.max(100, Number(existing.http_status?.N) || 200),
-              response
-            };
-          }
-          throw dynamoStoreError('dynamodb_interaction_duplicate', 409);
+          return interactionReservationFromReceipt({
+            state,
+            existing,
+            requestHash,
+            endpoint: input.endpoint,
+            requestInput: input.input
+          });
         }
         return {
           ok: true,
@@ -1307,6 +1311,7 @@ async function getDynamoDbConversation({
         },
         Limit: queryLimit,
         ScanIndexForward: memoryLimit === null,
+        ConsistentRead: true,
         ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
       });
       const result = await sendBudgetedQuery({
@@ -2900,6 +2905,20 @@ function legacyScopedIdempotencyKey(input = {}, idempotencyKey = '') {
 }
 
 function interactionReceiptKey(conversation = {}, turn = {}) {
+  const components = interactionReceiptKeyComponents(conversation, turn);
+  if (!components) return '';
+  if (components.some(component => component.includes('|'))) {
+    return hashText(JSON.stringify(['interaction-receipt-v2', ...components]));
+  }
+  return hashText(components.join('|'));
+}
+
+function legacyInteractionReceiptKey(conversation = {}, turn = {}) {
+  const components = interactionReceiptKeyComponents(conversation, turn);
+  return components ? hashText(components.join('|')) : '';
+}
+
+function interactionReceiptKeyComponents(conversation = {}, turn = {}) {
   const rawInput = conversation.input || {};
   const replayKey = sanitizeRuntimeString(
     rawInput.idempotency_key
@@ -2908,16 +2927,54 @@ function interactionReceiptKey(conversation = {}, turn = {}) {
       || rawInput.requestId,
     300
   );
-  if (!replayKey) return '';
+  if (!replayKey) return null;
   const scope = identityScopeFromInput(rawInput);
-  return hashText([
+  return [
     replayKey,
     interactionEndpointDomain(sanitizeRuntimeString(conversation.endpoint || turn.endpoint || '', 120)),
     scope.scoped ? 'scoped' : 'unscoped',
     scope.tenant_id,
     scope.account_id,
     scope.user_id
-  ].join('|'));
+  ];
+}
+
+async function interactionReservationFromReceipt({
+  state,
+  existing,
+  requestHash,
+  endpoint,
+  requestInput
+} = {}) {
+  if (!existing || textAttr(existing.request_hash) !== requestHash) {
+    throw dynamoStoreError('dynamodb_interaction_duplicate', 409);
+  }
+  const status = textAttr(existing.status);
+  if (status === 'processing') {
+    return {
+      ok: true,
+      in_progress: true,
+      status
+    };
+  }
+  const response = safeParseJsonAttr(existing.public_response_json);
+  if (['completed', 'degraded', 'failed'].includes(status) && response) {
+    await repairConversationListMarkerFromReceipt({
+      state,
+      endpoint,
+      requestInput,
+      existing,
+      response
+    });
+    return {
+      ok: true,
+      replay: true,
+      status,
+      http_status: Math.max(100, Number(existing.http_status?.N) || 200),
+      response
+    };
+  }
+  throw dynamoStoreError('dynamodb_interaction_duplicate', 409);
 }
 
 function isInteractionReplay(error) {

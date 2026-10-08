@@ -1,5 +1,6 @@
 import { normalizePublicDocumentationUrl } from '../agent/publicSources.mjs';
 import { isCustomerVisibleKnowledge } from '../agent/knowledgeVisibility.mjs';
+import { sanitizePageContextText } from '../agent/contextAudit.mjs';
 import { localizedText } from '../agent/language.mjs';
 
 const MIN_CITATION_RELEVANCE_SCORE = 3;
@@ -255,7 +256,10 @@ export function hasCustomerVisibleInternalLeak(reply = '') {
 }
 
 function customerVisibleReply(modelReply = '', responseLanguage) {
-  const reply = String(modelReply || '').trim();
+  const reply = sanitizePageContextText(
+    stripKnowledgeReplySourceLine(String(modelReply || '')),
+    Number.MAX_SAFE_INTEGER
+  );
   if (!hasCustomerVisibleInternalLeak(reply)) {
     return {
       reply,

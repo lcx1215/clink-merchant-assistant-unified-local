@@ -77,11 +77,13 @@ function createLocalRunStorePort(state) {
       },
       async create(input = {}) {
         const idempotencyKey = String(input.idempotency_key || input.idempotencyKey || '').trim();
+        const caller = sanitizeContextText(input.caller || '', 120);
         const identityScope = identityScopeFromInput(input);
         const scopeKey = JSON.stringify(identityScope);
         const existing = idempotencyKey
           ? [...state.runs.values()].find(run => (
               run.idempotency_key === idempotencyKey
+              && sanitizeContextText(run.caller || '', 120) === caller
               && JSON.stringify(run.identity_scope || {}) === scopeKey
             ))
           : null;
@@ -94,6 +96,7 @@ function createLocalRunStorePort(state) {
           created_at: now,
           updated_at: now,
           idempotency_key: idempotencyKey || null,
+          caller: caller || null,
           identity_scope: identityScope,
           execution_context: {
             request_id: firstNonEmptyString(input.request_id, input.requestId)

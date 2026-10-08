@@ -27,6 +27,13 @@ const SENSITIVE_KEY_RE = /(?:secret|token|password|passwd|cookie|authorization|a
 const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk-proj-[a-z0-9_-]{12,}|sk_(live|test)_|pk_(live|test)_|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
 const SENSITIVE_TEXT_REPLACEMENTS = [
   [
+    /(^|[^\w-])((?:["']?(?:proxy-authorization|authorization)["']?[ \t]*[:=][ \t]*))(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n]*)/gimu,
+    (match, boundary, prefix) => {
+      const value = match.slice(boundary.length + prefix.length);
+      return `${boundary}${prefix}${/^['"]/.test(value) ? `${value[0]}[redacted]${value[0]}` : '[redacted]'}`;
+    }
+  ],
+  [
     /((?:["']?(?:set-cookie|cookie|proxy-authorization|authorization|session[\s_-]?(?:id|token)|sid|api[_-]?key|access[_-]?token|token|secret|password|otp|signing[_-]?key|credential|private[_-]?key)["']?)\s*[:=]\s*)(?:basic\s+[a-z0-9+/]+={0,2}|bearer\s+[a-z0-9._~+/-]+=*|(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&?#}\]]+))/giu,
     (match, prefix) => {
       const value = match.slice(prefix.length);
@@ -53,6 +60,13 @@ const SENSITIVE_TEXT_REPLACEMENTS = [
 ];
 const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
   [
+    /(^|[^\w-])((?:["']?(?:proxy-authorization|authorization)["']?[ \t]*[:=][ \t]*))(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n]*)/gimu,
+    (match, boundary, prefix) => {
+      const value = match.slice(boundary.length + prefix.length);
+      return `${boundary}${prefix}${/^['"]/.test(value) ? `${value[0]}[redacted]${value[0]}` : '[redacted]'}`;
+    }
+  ],
+  [
     /(^|[^\w-])((?:proxy-authorization|authorization)\s*[:=]\s*)(?:basic\s+[a-z0-9+/]+={0,2}|bearer\s+[a-z0-9._~+/-]+=*)/gim,
     '$1$2[redacted]'
   ],
@@ -77,6 +91,15 @@ const PRIVATE_DATA_TEXT_REPLACEMENTS = [
   [/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi, '[redacted email]'],
   [/(?<!\d)(?:\+?86[\s-]?)?1[3-9](?:[\s-]?\d){9}(?!\d)/g, '[redacted phone]'],
   [/(?<!\d)(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]?[2-9]\d{2}[\s.-]?\d{4}(?!\d)/g, '[redacted phone]'],
+  [
+    /(?<![\w])(?:\+\d{1,3}|00\d{1,3})(?:[ \t()./-]*\d){6,14}(?![ \t()./-]*\d)/g,
+    candidate => {
+      const digits = candidate.replace(/\D/g, '');
+      return digits.length >= 8 && digits.length <= 15
+        ? '[redacted phone]'
+        : candidate;
+    }
+  ],
   [/(^|[^\w])((?:ssn|social[\s_-]+security(?:[\s_-]+(?:number|no\.?))?)\s*[:：=#]\s*)\d{3}[ -]?\d{2}[ -]?\d{4}(?!\d)/gi, '$1$2[redacted identifier]'],
   [/(^|[^\w])((?:date[\s_-]+of[\s_-]+birth|birth[\s_-]+date|dob|出生日期|生日)\s*[:：=]\s*)(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{8}|\d{4}年\d{1,2}月\d{1,2}日?)(?!\d)/gi, '$1$2[redacted date]'],
   [/(^|[|,;，；]\s*)((?:customer\s+name|user\s+name|full\s+name|contact\s+name|name|用户姓名|联系人|姓名)\s*[:：=]\s*)[^|,;，；]{2,80}/gi, '$1$2[redacted name]'],

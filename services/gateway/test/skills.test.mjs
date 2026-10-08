@@ -58,6 +58,21 @@ test('disabled, missing, and mismatched registries fail closed', async () => {
   assert.equal(mismatch.rejected_profiles[0].reason, 'source_commit_mismatch');
 });
 
+test('oversized skill registry is rejected before JSON parsing', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'generic-skills-large-'));
+  const filePath = path.join(directory, 'registry.json');
+  await fs.writeFile(filePath, Buffer.alloc(8 * 1024 * 1024 + 1, 0x20));
+
+  const result = await loadMountedSkillContext({
+    enabled: true,
+    filePath,
+    knowledgeDataSets
+  });
+
+  assert.equal(result.status, 'unavailable');
+  assert.equal(result.reason, 'skill_registry_too_large');
+});
+
 test('registry schema rejects executable fields and unsafe workflow instructions', async () => {
   const executablePath = await writeRegistry({
     ...registry(),

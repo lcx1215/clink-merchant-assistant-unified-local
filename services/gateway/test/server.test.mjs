@@ -1921,6 +1921,82 @@ test('assistant API query records one failed terminal receipt without releasing 
   });
 });
 
+test('assistant API query releases its reservation when successful-answer commit fails and allows retry', async () => {
+  let activeReservation = null;
+  let reserveCount = 0;
+  let recordCount = 0;
+  let releaseCount = 0;
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    async reserve() {
+      reserveCount += 1;
+      if (activeReservation) {
+        return { ok: true, in_progress: true, status: 'processing' };
+      }
+      activeReservation = {
+        ok: true,
+        reserved: true,
+        interactionKey: 'commit-failure',
+        token: `commit-failure-${reserveCount}`
+      };
+      return activeReservation;
+    },
+    async record() {
+      recordCount += 1;
+      if (recordCount === 1) {
+        throw Object.assign(new Error('interaction commit unavailable'), {
+          code: 'interaction_commit_unavailable'
+        });
+      }
+      return { ok: true, status: 'completed' };
+    },
+    async release({ reservation }) {
+      releaseCount += 1;
+      assert.deepEqual(reservation, activeReservation);
+      activeReservation = null;
+      return { ok: true, released: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      async askAssistant() {
+        return {
+          reply: 'A safe answer for the customer.',
+          intent: 'general_support',
+          model_status: { status: 'ready' }
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async baseUrl => {
+    const request = postJsonOptions({
+      request_id: 'req-commit-failure',
+      idempotency_key: 'idem-commit-failure',
+      message: 'How can I get help?'
+    });
+    const first = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, request);
+    assert.equal(first.status, 500);
+    assert.equal((await first.json()).error, 'interaction_commit_unavailable');
+    assert.equal(releaseCount, 1);
+
+    const retry = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query`, postJsonOptions({
+      request_id: 'req-commit-failure',
+      idempotency_key: 'idem-commit-failure',
+      message: 'How can I get help?'
+    }));
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.json()).reply, 'A safe answer for the customer.');
+  });
+
+  assert.equal(reserveCount, 2);
+  assert.equal(recordCount, 2);
+  assert.equal(releaseCount, 1);
+});
+
 test('assistant API cancellation aborts one model call, releases the reservation, and allows retry', async () => {
   const ioLogs = [];
   let activeReservation = false;
@@ -2486,6 +2562,88 @@ test('assistant API query-stream completes with a degraded answer when failure o
     assert.equal(replayDone.data.answer.schema_version, 'assistant.response.v1');
     assert.equal(replayDone.data.answer.reply, reply);
   });
+});
+
+test('assistant API query-stream releases its reservation when both interaction commits fail', async () => {
+  let activeReservation = null;
+  let reserveCount = 0;
+  let recordCount = 0;
+  let releaseCount = 0;
+  const runtime = createRuntimeStub();
+  runtime.interactions = {
+    async reserve() {
+      reserveCount += 1;
+      if (activeReservation) {
+        return { ok: true, in_progress: true, status: 'processing' };
+      }
+      activeReservation = {
+        ok: true,
+        reserved: true,
+        interactionKey: 'stream-commit-failure',
+        token: `stream-commit-failure-${reserveCount}`
+      };
+      return activeReservation;
+    },
+    async record() {
+      recordCount += 1;
+      if (recordCount <= 2) {
+        throw Object.assign(new Error('interaction commit unavailable'), {
+          code: 'interaction_commit_unavailable'
+        });
+      }
+      return { ok: true, status: 'completed' };
+    },
+    async release({ reservation }) {
+      releaseCount += 1;
+      assert.deepEqual(reservation, activeReservation);
+      activeReservation = null;
+      return { ok: true, released: true };
+    }
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: {
+      async askAssistant() {
+        return {
+          reply: 'A safe answer for the customer.',
+          intent: 'general_support',
+          model_status: { status: 'ready' }
+        };
+      }
+    }
+  });
+
+  await withListeningServer(server, async baseUrl => {
+    const request = () => postJsonOptions({
+      request_id: 'req-stream-commit-failure',
+      idempotency_key: 'idem-stream-commit-failure',
+      message: 'How can I get help?'
+    });
+    const first = await fetch(
+      `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
+      request()
+    );
+    const firstEvents = parseSseEvents(await first.text());
+    assert.equal(first.status, 200);
+    assert.equal(firstEvents.at(-1).event, 'error');
+    assert.equal(firstEvents.at(-1).data.error.code, 'interaction_commit_unavailable');
+    assert.equal(releaseCount, 1);
+
+    const retry = await fetch(
+      `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
+      request()
+    );
+    const retryEvents = parseSseEvents(await retry.text());
+    assert.equal(retry.status, 200);
+    assert.equal(retryEvents.at(-1).event, 'done');
+    assert.equal(retryEvents.at(-1).data.answer.reply, 'A safe answer for the customer.');
+  });
+
+  assert.equal(reserveCount, 2);
+  assert.equal(recordCount, 3);
+  assert.equal(releaseCount, 1);
 });
 
 test('assistant API query-stream hides candidate deltas and completes late failures safely', async () => {

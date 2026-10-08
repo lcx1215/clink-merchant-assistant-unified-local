@@ -133,6 +133,26 @@ test('local run idempotency and retrieval are isolated by exact identity scope',
   assert.equal(first.run.input.request_id, '[redacted]');
 });
 
+test('local run idempotency also isolates callers within the same identity scope', async () => {
+  const runs = createLocalRuntimeStorePorts().runs;
+  const identity = {
+    tenant_id: 'tenant-caller', account_id: 'account-caller', user_id: 'user-caller', scoped: true
+  };
+  const request = {
+    idempotency_key: 'shared-caller-key',
+    auth_context: identity,
+    message: 'caller-specific request'
+  };
+  const firstCaller = await runs.create({ ...request, caller: 'gateway-a' });
+  const firstReplay = await runs.create({ ...request, caller: 'gateway-a' });
+  const secondCaller = await runs.create({ ...request, caller: 'gateway-b' });
+
+  assert.equal(firstReplay.reused, true);
+  assert.equal(firstReplay.run.id, firstCaller.run.id);
+  assert.equal(secondCaller.reused, false);
+  assert.notEqual(secondCaller.run.id, firstCaller.run.id);
+});
+
 test('local process maps evict oldest runs and interaction reservations at capacity', async () => {
   const { runs, interactions } = createLocalRuntimeStorePorts();
   const scope = {

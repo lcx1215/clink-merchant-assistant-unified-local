@@ -22,6 +22,9 @@ const RUNTIME_HEALTHCHECK_TRANSACTION_SK = 'probe#transaction';
 const RUNTIME_HEALTHCHECK_UPDATE_SK = 'probe#update';
 const RUNTIME_HEALTHCHECK_TRANSACTION_MAX_ATTEMPTS = 3;
 const RUNTIME_HEALTHCHECK_TRANSACTION_BASE_DELAY_MS = 15;
+const BATCH_DELETE_MAX_ATTEMPTS = 5;
+const BATCH_DELETE_BASE_DELAY_MS = 25;
+const BATCH_DELETE_MAX_DELAY_MS = 250;
 
 export function normalizeDynamoDbConfig(input = {}, env = process.env) {
   const endpoint = text(input.endpoint || env.DYNAMODB_ENDPOINT || env.AWS_DYNAMODB_ENDPOINT || '');
@@ -403,21 +406,32 @@ export async function deleteRuntimeEntityItems({ client, tableName, entityType }
   return items.length;
 }
 
-export async function batchDeleteKeys({ client, tableName, keys }) {
+export async function batchDeleteKeys({ client, tableName, keys, wait = waitForRetry }) {
   const chunks = [];
   for (let index = 0; index < keys.length; index += 25) {
     chunks.push(keys.slice(index, index + 25));
   }
   for (const chunk of chunks) {
     if (chunk.length === 0) continue;
-    await client.send(new BatchWriteItemCommand({
-      RequestItems: {
-        [tableName]: chunk.map(Key => ({
-          DeleteRequest: { Key }
-        }))
+    let pending = chunk.map(Key => ({ DeleteRequest: { Key } }));
+    for (let attempt = 1; pending.length > 0 && attempt <= BATCH_DELETE_MAX_ATTEMPTS; attempt += 1) {
+      const result = await client.send(new BatchWriteItemCommand({
+        RequestItems: { [tableName]: pending }
+      }));
+      pending = result?.UnprocessedItems?.[tableName] || [];
+      if (pending.length > 0 && attempt < BATCH_DELETE_MAX_ATTEMPTS) {
+        await wait(Math.min(
+          BATCH_DELETE_BASE_DELAY_MS * (2 ** (attempt - 1)),
+          BATCH_DELETE_MAX_DELAY_MS
+        ));
       }
-    }));
+    }
+    if (pending.length > 0) throw dynamoStoreError('dynamodb_batch_delete_incomplete');
   }
+}
+
+function waitForRetry(milliseconds) {
+  return new Promise(resolve => setTimeout(resolve, milliseconds));
 }
 
 export function isConditionalCheckFailed(error) {

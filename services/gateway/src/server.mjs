@@ -394,12 +394,21 @@ export function createGatewayServer(options = {}) {
           );
           throw error;
         }
-        await workflowIo.run('interaction_commit', () => recordAssistantInteraction(runtime, {
+        try {
+          await workflowIo.run('interaction_commit', () => recordAssistantInteraction(runtime, {
             endpoint,
             input,
             answer,
             reservation
           }));
+        } catch (error) {
+          await releaseAssistantInteractionWithIo(
+            runtime,
+            reservation,
+            workflowIo
+          ).catch(() => null);
+          throw error;
+        }
         answer = {
           ...answer,
           run_context: workflowIo.current()
@@ -1009,11 +1018,20 @@ async function sendAssistantQueryStream({
       customerVisible: true,
       onRunStep: emitStreamStatus
     });
-    const failedAnswer = await (
-      workflowIo
-        ? workflowIo.run('interaction_commit', recordFailure)
-        : recordFailure()
-    ).catch(() => null);
+    let failedAnswer = null;
+    try {
+      failedAnswer = await (
+        workflowIo
+          ? workflowIo.run('interaction_commit', recordFailure)
+          : recordFailure()
+      );
+    } catch {
+      await releaseAssistantInteractionWithIo(
+        runtime,
+        reservation,
+        workflowIo
+      ).catch(() => null);
+    }
     if (!res.destroyed && !res.writableEnded) {
       if (failedAnswer?.reply) {
         const projected = publicAnswerProjection(failedAnswer);

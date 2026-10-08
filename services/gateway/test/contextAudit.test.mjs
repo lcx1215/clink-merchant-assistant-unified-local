@@ -41,6 +41,31 @@ test('runtime text sanitization removes complete Basic and Proxy-Authorization v
   }
 });
 
+test('runtime text sanitization removes complete authorization values for every scheme', () => {
+  const text = [
+    'Authorization: AWS4-HMAC-SHA256 Credential=aws-access-secret, SignedHeaders=host, Signature=aws-signature-secret',
+    'Proxy-Authorization: Digest username="user", realm="support", nonce="digest-nonce-secret", response="digest-response-secret"',
+    'Authorization: Negotiate gssapi-token-secret trailing-token-secret',
+    'Authorization: ApiKey custom-api-key-secret trailing-secret',
+    '{"authorization":"AWS4-HMAC-SHA256 Credential=quoted-secret, Signature=quoted-signature","other":"safe"}'
+  ].join('\n');
+
+  for (const sanitized of [
+    sanitizeContextText(text, 2_000),
+    sanitizePageContextText(text, 2_000),
+    sanitizeKnowledgeText(text, 2_000)
+  ]) {
+    for (const secret of [
+      'aws-access-secret', 'aws-signature-secret', 'digest-nonce-secret',
+      'digest-response-secret', 'gssapi-token-secret', 'trailing-token-secret',
+      'custom-api-key-secret', 'trailing-secret', 'quoted-secret', 'quoted-signature'
+    ]) {
+      assert.doesNotMatch(sanitized, new RegExp(secret, 'u'));
+    }
+    assert.match(sanitized, /"other":"safe"/u);
+  }
+});
+
 test('runtime text sanitization redacts credentials inside JSON-like strings', () => {
   const secrets = [
     'json-password-secret-74219',
@@ -78,6 +103,24 @@ test('runtime text sanitization redacts contiguous North American phone numbers 
   assert.doesNotMatch(
     sanitizePageContextText('Reference 123415555267123 is not a phone number.', 1_000),
     /\[redacted phone\]/u
+  );
+});
+
+test('runtime text sanitization redacts international phone numbers without partial matches', () => {
+  for (const text of [
+    'Call +44 7700 900123 for support.',
+    'Call 0044 (0)20 7946 0958 for support.'
+  ]) {
+    for (const sanitize of [sanitizePageContextText, sanitizeKnowledgeText]) {
+      const sanitized = sanitize(text, 1_000);
+      assert.match(sanitized, /\[redacted phone\]/u);
+      assert.doesNotMatch(sanitized, /7700 900123|20 7946 0958/u);
+    }
+  }
+
+  assert.equal(
+    sanitizePageContextText('Reference +12345 is not a phone number.', 1_000),
+    'Reference +12345 is not a phone number.'
   );
 });
 
@@ -427,7 +470,7 @@ test('assistant query normalization redacts sensitive visible context before pro
       url: 'https://account.example.com/settings?token=sk_test_url_secret',
       title: 'Developers / Secret key sk_live_title_secret',
       product_area: 'Developers',
-      visible_text: 'Webhook failed with Bearer abc.def and Authorization: Bearer abc+DEF/ghi== and api_key=sk_live_visible_secret',
+      visible_text: 'Webhook failed with Bearer abc.def\nAuthorization: Bearer abc+DEF/ghi==\napi_key=sk_live_visible_secret',
       safe_metadata: {
         environment: 'sandbox'
       }

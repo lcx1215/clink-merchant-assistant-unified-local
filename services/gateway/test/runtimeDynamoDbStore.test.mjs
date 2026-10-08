@@ -1540,6 +1540,141 @@ test('DynamoDB interaction does not hide transaction conflicts as duplicate requ
   );
 });
 
+test('DynamoDB interaction receipt keys distinguish delimiter-colliding identities', async () => {
+  const receipts = new Map();
+  const sentKeys = [];
+  const interactions = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        if (command instanceof PutItemCommand) {
+          const item = command.input.Item;
+          sentKeys.push(item.pk.S);
+          if (receipts.has(item.pk.S)) {
+            const error = new Error('receipt already exists');
+            error.name = 'ConditionalCheckFailedException';
+            throw error;
+          }
+          receipts.set(item.pk.S, item);
+          return {};
+        }
+        if (command instanceof GetItemCommand) return { Item: receipts.get(command.input.Key.pk.S) };
+        assert.fail(`unexpected command: ${command.constructor.name}`);
+      }
+    }),
+    ensure: async () => {}
+  });
+  const shared = interactionFixture();
+  const identityA = {
+    tenant_id: 'a|b', account_id: 'c', user_id: 'd', scoped: true
+  };
+  const identityB = {
+    tenant_id: 'a', account_id: 'b|c', user_id: 'd', scoped: true
+  };
+  const requestFor = identity => ({
+    endpoint: shared.conversation.endpoint,
+    input: {
+      ...shared.conversation.input,
+      auth_context: identity,
+      identity_scope: identity
+    }
+  });
+
+  const first = await interactions.reserve(requestFor(identityA));
+  const second = await interactions.reserve(requestFor(identityB));
+
+  assert.equal(first.reserved, true);
+  assert.equal(second.reserved, true);
+  assert.notEqual(sentKeys[0], sentKeys[1]);
+});
+
+test('DynamoDB interaction safely replays matching legacy receipts for delimiter identities', async () => {
+  const fixture = interactionFixture();
+  fixture.conversation.input.identity_scope.tenant_id = 'tenant|legacy';
+  fixture.conversation.input.auth_context.tenant_id = 'tenant|legacy';
+  let captured;
+  const source = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        if (command instanceof PutItemCommand) {
+          captured = command.input.Item;
+          return {};
+        }
+        if (command instanceof GetItemCommand) return {};
+        assert.fail(`unexpected command: ${command.constructor.name}`);
+      }
+    }),
+    ensure: async () => {}
+  });
+  const original = await source.reserve({
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  });
+  const components = [
+    fixture.conversation.input.idempotency_key,
+    fixture.conversation.endpoint,
+    'scoped',
+    'tenant|legacy',
+    fixture.conversation.input.identity_scope.account_id,
+    fixture.conversation.input.identity_scope.user_id
+  ];
+  const legacyKey = createHash('sha256').update(components.join('|')).digest('hex');
+  const legacyReceipt = {
+    ...captured,
+    pk: { S: `INTERACTION#${legacyKey}` }
+  };
+  let writes = 0;
+  const migrated = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        if (command instanceof GetItemCommand) return { Item: legacyReceipt };
+        if (command instanceof PutItemCommand) {
+          writes += 1;
+          return {};
+        }
+        assert.fail(`unexpected command: ${command.constructor.name}`);
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  const replay = await migrated.reserve({
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  });
+
+  assert.equal(original.reserved, true);
+  assert.equal(replay.in_progress, true);
+  assert.equal(writes, 0);
+
+  const expiredLegacy = {
+    ...legacyReceipt,
+    lease_expires_at: { N: String(Math.floor(Date.now() / 1000) - 1) }
+  };
+  const retryPort = createDynamoDbInteractionStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        if (command instanceof GetItemCommand) return { Item: expiredLegacy };
+        if (command instanceof PutItemCommand) {
+          writes += 1;
+          return {};
+        }
+        assert.fail(`unexpected command: ${command.constructor.name}`);
+      }
+    }),
+    ensure: async () => {}
+  });
+  const retried = await retryPort.reserve({
+    endpoint: fixture.conversation.endpoint,
+    input: fixture.conversation.input
+  });
+  assert.equal(retried.reserved, true);
+  assert.equal(writes, 1);
+});
+
 test('DynamoDB conversation detail follows paginated Query results', async () => {
   const conversationId = 'sess_paginated_runtime';
   const allTurns = Array.from({ length: 250 }, (_, index) => conversationTurn({
@@ -1788,6 +1923,7 @@ test('DynamoDB conversation memory reads only the latest bounded turns', async (
   assert.equal(queryInputs.length, 1);
   assert.equal(queryInputs[0].Limit, 20);
   assert.equal(queryInputs[0].ScanIndexForward, false);
+  assert.equal(queryInputs.every(input => input.ConsistentRead === true), true);
   assert.equal(
     queryInputs[0].ExpressionAttributeValues[':pk'].S,
     `CONV#${conversationId}#t=tenant_example#a=acct_demo#u=user_ops`
