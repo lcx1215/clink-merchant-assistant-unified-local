@@ -133,6 +133,36 @@ test('DynamoDB storage requires explicit retention outside production too', () =
   );
 });
 
+test('launcher honors the resolved memory store when a stale DynamoDB table is inherited', () => {
+  for (const config of [
+    { ASSISTANT_RUNTIME_STORE: 'memory' },
+    { ASSISTANT_RUNTIME_STORE: 'MEMORY' },
+    { ASSISTANT_RUNTIME_STORE: ' memory ' },
+    { ASSISTANT_RUNTIME_STORE: '', AGENT_LOCAL_DEMO_ENABLED: 'true' }
+  ]) {
+    assert.throws(
+      () => execFileSync('sh', ['deploy/start.sh', 'prod'], {
+        cwd: packageRoot,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          APP_ROOT: packageRoot,
+          ...config,
+          DYNAMODB_RUNTIME_TABLE: 'stale-runtime-table',
+          DYNAMODB_RETENTION_DAYS: '',
+          NACOS_ENABLED: 'true',
+          NACOS_ADDR: '',
+          NACOS_SERVER_ADDR: '',
+          NACOS_BASE_URL: ''
+        }
+      }),
+      error => error.status === 1
+        && /Nacos is enabled but NACOS_SERVER_ADDR\/NACOS_BASE_URL is missing/u.test(error.stderr)
+        && !/DYNAMODB_RETENTION_DAYS/u.test(error.stderr)
+    );
+  }
+});
+
 test('production configuration never falls back to bundled example knowledge', () => {
   const productionConfig = loadConfig({
     NODE_ENV: 'production',

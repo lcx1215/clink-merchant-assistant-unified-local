@@ -559,10 +559,10 @@ async function createDynamoDbRun({ state, input }) {
     schema_version: 'assistant.run.v1',
     status: 'queued',
     created_at: now,
-    updated_at: now,
-    idempotency_key: idempotencyKey || null,
-    identity_scope: identityScope,
-    caller: safeInput.caller || null,
+          updated_at: now,
+          idempotency_key: idempotencyKey || null,
+          identity_scope: identityScope,
+          caller: safeInput.caller || null,
     experiment: safeInput.experiment || null,
     input: safeInput,
     result: null,
@@ -609,7 +609,13 @@ async function createDynamoDbRun({ state, input }) {
 async function executeDynamoDbRun({ state, run, orchestrator }) {
   try {
     await updateDynamoDbRun({ state, id: run.id, patch: { status: 'running' } });
-    const result = await orchestrator.askAssistant(run.input);
+    const executionInput = {
+      ...run.input,
+      request_id: safeCorrelationId(run.input?.request_id || run.id),
+      auth_context: run.identity_scope,
+      identity_scope: run.identity_scope
+    };
+    const result = await orchestrator.askAssistant(executionInput);
     return updateDynamoDbRun({
       state,
       id: run.id,
@@ -1165,9 +1171,7 @@ async function getDynamoDbConversation({
     } while (ExclusiveStartKey && (memoryLimit === null || matchingTurns < memoryLimit));
   }
 
-  const needsLegacyFallback = memoryLimit === null
-    ? scopedTurns.length === 0
-    : scopedTurns.length < memoryLimit;
+  const needsLegacyFallback = memoryLimit === null || scopedTurns.length < memoryLimit;
   if (needsLegacyFallback) {
     let ExclusiveStartKey;
     let matchingTurns = 0;
@@ -1305,19 +1309,20 @@ async function getDynamoDbConversationPage({
         .filter(Boolean)
         .filter(turn => canReadTurn(turn.identity_scope, authContext))
         .filter(turn => !cursor || compareTurns(turn, cursor) > 0)
-        .filter(turn => turn.id && !turnsById.has(turn.id));
+        .filter(turn => turn.id);
       for (const turn of readable.slice(0, stillNeeded)) {
-        turnsById.set(turn.id, turn);
+        if (!turnsById.has(turn.id)) turnsById.set(turn.id, turn);
         matchingTurns += 1;
       }
       ExclusiveStartKey = result.LastEvaluatedKey;
     } while (ExclusiveStartKey && matchingTurns < limit + 1);
   }
 
-  if (turnsById.size <= limit) {
+  {
     let ExclusiveStartKey;
+    let matchingTurns = 0;
     do {
-      const stillNeeded = limit + 1 - turnsById.size;
+      const stillNeeded = limit + 1 - matchingTurns;
       const budgetLimit = readBudget === null
         ? 200
         : Math.max(1, readBudget.remaining - 1);
@@ -1355,9 +1360,10 @@ async function getDynamoDbConversationPage({
         .filter(turn => turn.id && !turnsById.has(turn.id));
       for (const turn of readable.slice(0, stillNeeded)) {
         turnsById.set(turn.id, turn);
+        matchingTurns += 1;
       }
       ExclusiveStartKey = result.LastEvaluatedKey;
-    } while (ExclusiveStartKey && turnsById.size < limit + 1);
+    } while (ExclusiveStartKey && matchingTurns < limit + 1);
   }
 
   const orderedTurns = [...turnsById.values()].sort(compareTurns);
@@ -1537,13 +1543,8 @@ async function readConversationListMarker({ state, scopeKey, conversationId, rea
   return {
     latest_sort_key: textAttr(result.Item.latest_sort_key),
     first_sort_key: textAttr(result.Item.first_sort_key),
-    first_turn: parseJsonAttr(result.Item.first_turn_json),
     latest_turn: parseJsonAttr(result.Item.latest_turn_json),
     turn_count: Number(result.Item.turn_count?.N) || 0,
-    title: textAttr(result.Item.title),
-    latest_question: textAttr(result.Item.latest_question),
-    latest_answer: textAttr(result.Item.latest_answer),
-    summary: textAttr(result.Item.summary),
     list_index_sort_key: textAttr(result.Item.list_index_sort_key)
   };
 }
@@ -1625,23 +1626,15 @@ async function updateConversationListMarkers({ state, turns, readBudget }) {
     const first = scopedTurns[0];
     const latest = scopedTurns.at(-1);
     if (!first || !latest) continue;
-    const latestQuestion = [...scopedTurns].reverse().find(turn => String(turn.question || '').trim());
-    const latestAnswer = [...scopedTurns].reverse().find(turn => String(turn.answer || '').trim());
-    const historySummary = conversationHistorySummary(scopedTurns);
     await updateConversationListMarker({
       state,
       scopeKey,
       conversationId,
       summary: {
-        first: conversationListMarkerTurn(first),
         latest: conversationListMarkerTurn(latest),
         turnCount: scopedTurns.length,
         firstSortKey: `TURN#${first.received_at}#${first.id}`,
-        latestSortKey: `TURN#${latest.received_at}#${latest.id}`,
-        title: sanitizePageContextText(historySummary.title, 180),
-        latestQuestion: sanitizePageContextText(latestQuestion?.question || '', 180),
-        latestAnswer: sanitizePageContextText(latestAnswer?.answer || '', 220),
-        summary: sanitizePageContextText(historySummary.summary, 220)
+        latestSortKey: `TURN#${latest.received_at}#${latest.id}`
       },
       readBudget
     });
@@ -1666,19 +1659,17 @@ async function updateConversationListMarker({
       await state.getClient().send(new UpdateItemCommand({
         TableName: state.config.runtimeTable,
         Key: conversationListMarkerKey(scopeKey, safeConversationId),
-        UpdateExpression: 'SET entity_type = :entity_type, first_sort_key = :first_sort_key, latest_sort_key = :latest_sort_key, first_turn_json = :first_turn_json, latest_turn_json = :latest_turn_json, turn_count = :turn_count, title = :title, latest_question = :latest_question, latest_answer = :latest_answer, summary = :summary' + (expiresAt ? ', expires_at = :expires_at' : ''),
-        ConditionExpression: 'attribute_not_exists(first_turn_json) AND (attribute_not_exists(latest_sort_key) OR latest_sort_key <= :latest_sort_key) AND (attribute_not_exists(turn_count) OR turn_count = :turn_count)',
+        UpdateExpression: 'SET entity_type = :entity_type, first_sort_key = :first_sort_key, latest_sort_key = :latest_sort_key, latest_turn_json = :latest_turn_json, turn_count = :turn_count, latest_question = :latest_question, latest_answer = :latest_answer, summary = :summary' + (expiresAt ? ', expires_at = :expires_at' : '') + ' REMOVE first_turn_json, title, title_sort_key',
+        ConditionExpression: '(attribute_not_exists(latest_sort_key) OR latest_sort_key <= :latest_sort_key) AND (attribute_not_exists(turn_count) OR turn_count = :turn_count)',
         ExpressionAttributeValues: {
           ':entity_type': s('conversation_list_marker'),
           ':first_sort_key': s(summary.firstSortKey),
           ':latest_sort_key': s(summary.latestSortKey),
-          ':first_turn_json': json(summary.first),
           ':latest_turn_json': json(summary.latest),
           ':turn_count': n(summary.turnCount),
-          ':title': s(summary.title),
-          ':latest_question': s(summary.latestQuestion),
-          ':latest_answer': s(summary.latestAnswer),
-          ':summary': s(summary.summary),
+          ':latest_question': s(summarizeText(summary.latest.question, 180)),
+          ':latest_answer': s(summarizeText(summary.latest.answer, 220)),
+          ':summary': s(summarizeText(summary.latest.answer || summary.latest.question, 220)),
           ...(expiresAt ? { ':expires_at': expiresAt } : {})
         }
       }));
@@ -1732,37 +1723,18 @@ async function updateConversationListMarker({
 
   try {
     readBudget?.reserve(1);
-    await state.getClient().send(new UpdateItemCommand({
-      TableName: state.config.runtimeTable,
-      Key: conversationListMarkerKey(scopeKey, safeConversationId),
-      UpdateExpression: 'SET entity_type = :entity_type, first_sort_key = :sort_key, first_turn_json = :turn_json',
-      ConditionExpression: '(attribute_not_exists(first_sort_key) AND attribute_not_exists(latest_sort_key)) OR first_sort_key > :sort_key',
-      ExpressionAttributeValues: {
-        ':entity_type': s('conversation_list_marker'),
-        ':sort_key': s(sortKey),
-        ':turn_json': json(conversationListMarkerTurn(turn))
-      }
-    }));
+  await state.getClient().send(new UpdateItemCommand({
+    TableName: state.config.runtimeTable,
+    Key: conversationListMarkerKey(scopeKey, safeConversationId),
+    UpdateExpression: 'SET entity_type = :entity_type, first_sort_key = :sort_key REMOVE first_turn_json, title, title_sort_key',
+    ConditionExpression: '(attribute_not_exists(first_sort_key) AND attribute_not_exists(latest_sort_key)) OR first_sort_key > :sort_key',
+    ExpressionAttributeValues: {
+      ':entity_type': s('conversation_list_marker'),
+      ':sort_key': s(sortKey)
+    }
+  }));
   } catch (error) {
     if (!isConditionalCheckFailed(error)) throw error;
-  }
-
-  if (String(turn.question || '').trim()) {
-    try {
-      readBudget?.reserve(1);
-      await state.getClient().send(new UpdateItemCommand({
-        TableName: state.config.runtimeTable,
-        Key: conversationListMarkerKey(scopeKey, safeConversationId),
-        UpdateExpression: 'SET title_sort_key = :sort_key, title = :title',
-        ConditionExpression: 'attribute_not_exists(title_sort_key) OR title_sort_key > :sort_key',
-        ExpressionAttributeValues: {
-          ':sort_key': s(sortKey),
-          ':title': s(summarizeText(turn.question, 180))
-        }
-      }));
-  } catch (error) {
-    if (!isConditionalCheckFailed(error)) throw error;
-  }
   }
 
   try {
@@ -1771,15 +1743,16 @@ async function updateConversationListMarker({
     await state.getClient().send(new UpdateItemCommand({
       TableName: state.config.runtimeTable,
       Key: conversationListMarkerKey(scopeKey, safeConversationId),
-      UpdateExpression: 'SET entity_type = :entity_type, latest_sort_key = :sort_key, latest_turn_json = :turn_json' + (expiresAt ? ', expires_at = :expires_at' : '') + (String(turn.question || '').trim() ? ', latest_question = :question' : '') + (String(turn.answer || '').trim() ? ', latest_answer = :answer, summary = :answer' : ''),
+      UpdateExpression: 'SET entity_type = :entity_type, latest_sort_key = :sort_key, latest_turn_json = :turn_json, latest_question = :question, latest_answer = :answer, summary = :summary' + (expiresAt ? ', expires_at = :expires_at' : '') + ' REMOVE first_turn_json, title, title_sort_key',
       ConditionExpression: 'attribute_not_exists(latest_sort_key) OR latest_sort_key < :sort_key',
       ExpressionAttributeValues: {
         ':entity_type': s('conversation_list_marker'),
         ':sort_key': s(sortKey),
         ':turn_json': json(conversationListMarkerTurn(turn)),
+        ':question': s(summarizeText(turn.question, 180)),
+        ':answer': s(summarizeText(turn.answer, 220)),
+        ':summary': s(summarizeText(turn.answer || turn.question, 220)),
         ...(expiresAt ? { ':expires_at': expiresAt } : {}),
-        ...(String(turn.question || '').trim() ? { ':question': s(summarizeText(turn.question, 180)) } : {}),
-        ...(String(turn.answer || '').trim() ? { ':answer': s(summarizeText(turn.answer, 220)) } : {})
       }
     }));
   } catch (error) {
@@ -1796,18 +1769,20 @@ async function updateConversationListMarker({
 }
 
 function conversationListSummaryFromMarker(marker, conversationId) {
-  if (!marker?.first_turn || !marker?.latest_turn) return null;
-  const basicSummary = conversationHistorySummary([marker.first_turn, marker.latest_turn]);
-  const title = sanitizePageContextText(marker.title || basicSummary.title, 180);
+  if (!marker?.latest_turn) return null;
+  const latest = marker.latest_turn;
+  const latestQuestion = sanitizePageContextText(latest.question || '', 180);
+  const latestAnswer = sanitizePageContextText(latest.answer || '', 220);
+  const title = latestQuestion || summarizeText(latestAnswer || conversationId, 180);
   const summary = sanitizePageContextText(
-    marker.summary || marker.latest_answer || marker.latest_question || title,
+    latestAnswer || latestQuestion || title,
     220
   );
   return {
-    ...basicSummary,
+    ...conversationTurnSummary(latest),
     conversation_id: conversationId,
-    created_at: marker.first_turn.received_at || '',
-    updated_at: marker.latest_turn.received_at || '',
+    created_at: conversationCreatedAt(marker.first_sort_key),
+    updated_at: latest.received_at || '',
     turn_count: Math.max(1, marker.turn_count || 1),
     title,
     question: title,
@@ -1818,6 +1793,13 @@ function conversationListSummaryFromMarker(marker, conversationId) {
       conversationId
     )
   };
+}
+
+function conversationCreatedAt(firstSortKey = '') {
+  const value = String(firstSortKey || '');
+  if (!value.startsWith('TURN#')) return '';
+  const lastSeparator = value.lastIndexOf('#');
+  return lastSeparator > 5 ? value.slice(5, lastSeparator) : '';
 }
 
 function conversationListMarkerTurn(turn = {}) {
@@ -2461,19 +2443,12 @@ function conversationHistorySummary(turns = []) {
   });
   const first = ordered[0] || {};
   const latest = ordered.at(-1) || first;
-  const firstQuestion = ordered.find(turn => String(turn.question || '').trim());
-  const latestQuestion = [...ordered]
-    .reverse()
-    .find(turn => String(turn.question || '').trim());
-  const latestAnswer = [...ordered]
-    .reverse()
-    .find(turn => String(turn.answer || '').trim());
   const title = sanitizePageContextText(summarizeText(
-    firstQuestion?.question || latestQuestion?.question || '',
+    latest.question || latest.answer || latest.conversation_id || '',
     180
   ), 180);
   const summary = sanitizePageContextText(summarizeText(
-    latestAnswer?.answer || latestQuestion?.question || title,
+    latest.answer || latest.question || title,
     220
   ), 220);
 

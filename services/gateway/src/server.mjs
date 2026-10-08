@@ -252,11 +252,9 @@ export function createGatewayServer(options = {}) {
 
         const conversation = await runtime.conversations.get({
           conversation_id: route.path.slice('/assistant/conversations/'.length),
-          limit: url.searchParams.get('limit') || undefined,
+          limit: url.searchParams.get('limit') || '50',
           cursor: url.searchParams.get('cursor') || '',
-          ...(url.searchParams.has('limit') || url.searchParams.has('cursor')
-            ? { page_direction: 'forward' }
-            : {}),
+          page_direction: 'forward',
           exact_identity_scope: true,
           auth_context: auth.authContext
         });

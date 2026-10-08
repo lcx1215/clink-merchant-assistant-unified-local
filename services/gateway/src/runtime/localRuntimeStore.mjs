@@ -16,7 +16,8 @@ import {
   decodeTurnCursor,
   encodeTurnCursor,
   firstNonEmptyString,
-  isRouteSafeConversationId
+  isRouteSafeConversationId,
+  safeCorrelationId
 } from '../shared/strings.mjs';
 
 const MAX_LOCAL_RECORDS = 20_000;
@@ -94,6 +95,11 @@ function createLocalRunStorePort(state) {
           updated_at: now,
           idempotency_key: idempotencyKey || null,
           identity_scope: identityScope,
+          execution_context: {
+            request_id: firstNonEmptyString(input.request_id, input.requestId)
+              ? safeCorrelationId(input.request_id || input.requestId)
+              : ''
+          },
           input: safeValue(input),
           result: null,
           error: null
@@ -112,7 +118,13 @@ function createLocalRunStorePort(state) {
         const current = structuredClone(state.runs.get(run?.id) || run);
         try {
           current.status = 'running';
-          current.result = safeValue(await orchestrator.askAssistant(current.input));
+          const executionInput = {
+            ...current.input,
+            request_id: current.execution_context?.request_id || current.id,
+            auth_context: current.identity_scope,
+            identity_scope: current.identity_scope
+          };
+          current.result = safeValue(await orchestrator.askAssistant(executionInput));
           current.status = 'succeeded';
           current.updated_at = new Date().toISOString();
           setBoundedMap(state, current.id, current);
@@ -618,15 +630,16 @@ function conversationHistorySummary(turns) {
   const ordered = [...turns].sort((left, right) => String(left.received_at).localeCompare(String(right.received_at)));
   const first = ordered[0];
   const latest = ordered.at(-1) || first;
+  const title = latest.question || latest.answer || latest.conversation_id;
   return {
     ...conversationTurnSummary(latest),
     conversation_id: latest.conversation_id,
     created_at: first.received_at,
     updated_at: latest.received_at,
     turn_count: ordered.length,
-    title: first.question || latest.question,
+    title,
     summary: latest.answer || latest.question,
-    question: first.question || latest.question,
+    question: title,
     answer_preview: latest.answer || latest.question
   };
 }

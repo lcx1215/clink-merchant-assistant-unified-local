@@ -131,7 +131,23 @@ NACOS_CONFIG_NAMESPACE="${NACOS_CONFIG_NAMESPACE:-${SPRING_CLOUD_NACOS_CONFIG_NA
 NACOS_CONFIG_NAMESPACE="${NACOS_CONFIG_NAMESPACE:-$DEFAULT_NACOS_CONFIG_NAMESPACE}"
 DYNAMODB_RUNTIME_TABLE="${DYNAMODB_RUNTIME_TABLE:-$DEFAULT_DYNAMODB_RUNTIME_TABLE}"
 DYNAMODB_RETENTION_DAYS="${DYNAMODB_RETENTION_DAYS:-}"
-if [ "${ASSISTANT_RUNTIME_STORE:-}" = "dynamodb" ] || [ -n "$DYNAMODB_RUNTIME_TABLE" ]; then
+RUNTIME_STORE_PROVIDER="$(printf '%s' "${ASSISTANT_RUNTIME_STORE:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+if [ -z "$RUNTIME_STORE_PROVIDER" ]; then
+  LOCAL_DEMO_SETTING="$(printf '%s' "${AGENT_LOCAL_DEMO_ENABLED:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$LOCAL_DEMO_SETTING" in
+    1|true|yes|on)
+      RUNTIME_STORE_PROVIDER=memory
+      ;;
+    *)
+      if [ -n "$DYNAMODB_RUNTIME_TABLE" ]; then
+        RUNTIME_STORE_PROVIDER=dynamodb
+      else
+        RUNTIME_STORE_PROVIDER=memory
+      fi
+      ;;
+  esac
+fi
+if [ "$RUNTIME_STORE_PROVIDER" = "dynamodb" ]; then
   case "$DYNAMODB_RETENTION_DAYS" in
     ''|*[!0-9]*|??????*)
       echo "DynamoDB runtime requires an explicit positive DYNAMODB_RETENTION_DAYS (1-36500)." >&2

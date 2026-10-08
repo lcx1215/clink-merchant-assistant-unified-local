@@ -104,6 +104,7 @@ test('local run idempotency and retrieval are isolated by exact identity scope',
   };
   const request = {
     idempotency_key: 'same-key',
+    request_id: 'request-local-run',
     message: 'Contact alice.customer@example.com',
     auth_context: firstScope
   };
@@ -116,6 +117,20 @@ test('local run idempotency and retrieval are isolated by exact identity scope',
   assert.equal(await runs.get(first.run.id, { auth_context: otherScope }), null);
   assert.ok(await runs.get(first.run.id, { auth_context: firstScope }));
   assert.doesNotMatch(JSON.stringify(first.run.input), /alice\.customer@example\.com/u);
+  assert.equal(first.run.execution_context.request_id, 'request-local-run');
+
+  let executedInput;
+  await runs.execute(first.run, {
+    async askAssistant(input) {
+      executedInput = input;
+      return { reply: 'Scoped run completed.' };
+    }
+  });
+  assert.deepEqual(executedInput.auth_context, first.run.identity_scope);
+  assert.deepEqual(executedInput.identity_scope, first.run.identity_scope);
+  assert.equal(executedInput.request_id, 'request-local-run');
+  assert.equal(first.run.input.auth_context, '[redacted]');
+  assert.equal(first.run.input.request_id, '[redacted]');
 });
 
 test('local process maps evict oldest runs and interaction reservations at capacity', async () => {
@@ -396,6 +411,8 @@ test('local conversation search matches a middle turn, not only the latest summa
   const result = await conversations.list({ auth_context: scope, q: 'needle from the middle' });
   assert.equal(result.conversations.length, 1);
   assert.equal(result.conversations[0].conversation_id, 'conversation-middle-search');
+  assert.equal(result.conversations[0].title, 'latest unrelated question');
+  assert.equal(result.conversations[0].question, 'latest unrelated question');
 });
 
 test('local conversation persistence retains only sanitized page context fields', async () => {

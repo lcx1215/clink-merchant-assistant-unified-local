@@ -558,8 +558,9 @@ test('assistant API conversation history passes authContext to list and detail r
         operation: 'get',
         input: {
           conversation_id: 'conv-auth-context',
-          limit: undefined,
+          limit: '50',
           cursor: '',
+          page_direction: 'forward',
           exact_identity_scope: true,
           auth_context: authContext
         }
@@ -746,6 +747,51 @@ test('assistant API conversation detail returns only public history fields', asy
 
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), expected);
+  });
+});
+
+test('assistant API conversation detail defaults to the first page of 50 turns', async () => {
+  const runtime = createRuntimeStub();
+  runtime.conversations.get = async ({ limit, cursor, page_direction }) => {
+    assert.equal(limit, '50');
+    assert.equal(cursor, '');
+    assert.equal(page_direction, 'forward');
+    return {
+      schema_version: 'assistant.conversation.detail.v1',
+      request_id: 'req-default-detail',
+      conversation_id: 'conv-default-detail',
+      turns: [{
+        request_id: 'turn-default-detail',
+        conversation_id: 'conv-default-detail',
+        question: 'Where is my order?',
+        answer: 'Open Orders to see its status.',
+        received_at: '2026-10-08T00:00:00.000Z'
+      }],
+      pagination: {
+        limit: 50,
+        returned: 1,
+        has_more: false,
+        next_cursor: null
+      }
+    };
+  };
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: { askAssistant: async () => assert.fail('conversation detail reached query orchestration') }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-default-detail`,
+      { headers: sessionHeaders() }
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.pagination.limit, 50);
+    assert.equal(body.pagination.returned, 1);
+    assert.equal(body.turns[0].question, 'Where is my order?');
   });
 });
 

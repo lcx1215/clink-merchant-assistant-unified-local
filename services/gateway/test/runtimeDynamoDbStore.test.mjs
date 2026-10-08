@@ -571,7 +571,7 @@ test('DynamoDB event and conversation records write primary and scope index atom
   assert.equal(sent[1].input.TransactItems.filter(item => item.Put).length, 2);
   assert.equal(sent[2].input.TransactItems.filter(item => item.Put).length, 1);
   assert.equal(sent[2].input.TransactItems.filter(item => item.Update).length, 1);
-  assert.equal(sent.slice(3, 6).every(command => command instanceof UpdateItemCommand), true);
+  assert.equal(sent.filter(command => command instanceof UpdateItemCommand).length, 2);
   assert.deepEqual(
     sent[0].input.TransactItems.map(item => item.Put.Item.entity_type.S).sort(),
     ['event', 'event_scope_index']
@@ -639,7 +639,7 @@ test('DynamoDB interaction writes conversation, event, indexes, and idempotency 
   assert.equal(sent[0].input.ConditionExpression.includes('attribute_not_exists(pk)'), true);
   assert.equal(sent[1] instanceof TransactWriteItemsCommand, true);
   assert.equal(sent[2] instanceof TransactWriteItemsCommand, true);
-  assert.ok(sent.filter(command => command instanceof UpdateItemCommand).length >= 3);
+  assert.ok(sent.filter(command => command instanceof UpdateItemCommand).length >= 2);
   assert.deepEqual(
     sent[1].input.TransactItems
       .filter(item => item.Put)
@@ -1192,7 +1192,7 @@ test('conversation history groups persisted turns before pagination and exposes 
   );
   assert.equal(
     result.conversations[0].question,
-    'How do I integrate checkout?'
+    'What about webhooks?'
   );
   assert.equal(
     result.conversations[0].received_at,
@@ -1204,13 +1204,22 @@ test('conversation history groups persisted turns before pagination and exposes 
   );
   assert.equal(
     result.conversations[0].title,
-    'How do I integrate checkout?'
+    'What about webhooks?'
   );
   assert.equal(result.conversations[0].turn_count, 2);
   assert.equal(
     result.conversations[0].updated_at,
     '2026-08-03T10:05:00.000Z'
   );
+
+  const filteredResult = await conversations.list({
+    auth_context: scopedIdentity(),
+    exact_identity_scope: true,
+    limit: 1,
+    q: 'webhooks'
+  });
+  assert.equal(filteredResult.conversations[0].title, 'What about webhooks?');
+  assert.equal(filteredResult.conversations[0].question, 'What about webhooks?');
 
   const secondPage = await conversations.list({
     auth_context: scopedIdentity(),
@@ -1312,7 +1321,9 @@ test('exact conversation history reads exclude legacy partial identity scopes', 
   assert.deepEqual(queriedPartitions, [
     'CONVS#t=tenant_example#a=acct_demo#u=user_ops',
     `CONV#${conversationId}#t=tenant_example#a=acct_demo#u=user_ops`,
-    `CONV#${conversationId}#t=tenant_example#a=acct_demo#u=user_ops`
+    `CONV#${conversationId}`,
+    `CONV#${conversationId}#t=tenant_example#a=acct_demo#u=user_ops`,
+    `CONV#${conversationId}`
   ]);
   assert.deepEqual(
     listed.conversations.map(turn => turn.question),
@@ -1403,7 +1414,7 @@ test('DynamoDB conversation detail follows paginated Query results', async () =>
     exact_identity_scope: true
   });
 
-  assert.equal(queryInputs.length, 2);
+  assert.equal(queryInputs.length, 3);
   assert.equal(detail.turns.length, 250);
   assert.equal(detail.turns[0].question, 'Question 000');
   assert.equal(detail.turns.at(-1).question, 'Question 249');
@@ -1466,7 +1477,107 @@ test('DynamoDB public conversation detail pages bound reads across scoped and le
   assert.equal(first.pagination.has_more, true);
   assert.deepEqual(second.turns.map(turn => turn.question), ['Question 2']);
   assert.equal(second.pagination.has_more, false);
-  assert.equal(queries.length, 3);
+  assert.equal(queries.length, 4);
+});
+
+test('DynamoDB conversation detail merges legacy history with newly scoped turns', async () => {
+  const conversationId = 'conversation_upgrade_history';
+  const scopeKey = 't=tenant_example#a=acct_demo#u=user_ops';
+  const oldFirst = conversationTurn({
+    conversation_id: conversationId,
+    id: 'old-first',
+    received_at: '2026-07-10T08:00:00.000Z',
+    question: 'Old first turn'
+  });
+  const oldSecond = conversationTurn({
+    conversation_id: conversationId,
+    id: 'old-second',
+    received_at: '2026-07-10T09:00:00.000Z',
+    question: 'Old second turn'
+  });
+  const scopedOlder = conversationTurn({
+    conversation_id: conversationId,
+    id: 'old-second',
+    received_at: '2026-07-10T09:00:00.000Z',
+    question: 'Old second turn'
+  });
+  const newFirst = conversationTurn({
+    conversation_id: conversationId,
+    id: 'new-first',
+    received_at: '2026-07-10T10:00:00.000Z',
+    question: 'First post-upgrade turn'
+  });
+  const newSecond = conversationTurn({
+    conversation_id: conversationId,
+    id: 'new-second',
+    received_at: '2026-07-10T11:00:00.000Z',
+    question: 'Second post-upgrade turn'
+  });
+  const scopedTurns = [scopedOlder, newFirst, newSecond];
+  const legacyTurns = [oldFirst, oldSecond, newFirst];
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => ({
+      async send(command) {
+        const values = command.input.ExpressionAttributeValues;
+        const partition = values[':pk'].S;
+        const records = partition === `CONV#${conversationId}#${scopeKey}`
+          ? scopedTurns
+          : partition === `CONV#${conversationId}`
+            ? legacyTurns
+            : assert.fail(`unexpected conversation partition: ${partition}`);
+        const after = values[':after']?.S;
+        const ordered = records
+          .filter(turn => !after || `TURN#${turn.received_at}#${turn.id}` > after)
+          .sort((left, right) => (
+            `TURN#${left.received_at}#${left.id}`
+              .localeCompare(`TURN#${right.received_at}#${right.id}`)
+          ));
+        const page = ordered.slice(0, command.input.Limit);
+        return {
+          Items: page.map(dynamoConversationTurnItem),
+          ...(ordered.length > page.length
+            ? {
+                LastEvaluatedKey: {
+                  pk: values[':pk'],
+                  sk: { S: `TURN#${page.at(-1).received_at}#${page.at(-1).id}` }
+                }
+              }
+            : {})
+        };
+      }
+    }),
+    ensure: async () => {}
+  });
+
+  const firstPage = await conversations.get({
+    conversation_id: conversationId,
+    auth_context: scopedIdentity(),
+    exact_identity_scope: true,
+    page_direction: 'forward',
+    limit: 2
+  });
+  const secondPage = await conversations.get({
+    conversation_id: conversationId,
+    auth_context: scopedIdentity(),
+    exact_identity_scope: true,
+    page_direction: 'forward',
+    cursor: firstPage.pagination.next_cursor,
+    limit: 2
+  });
+  const complete = await conversations.get({
+    conversation_id: conversationId,
+    auth_context: scopedIdentity(),
+    exact_identity_scope: true
+  });
+
+  assert.deepEqual(firstPage.turns.map(turn => turn.id), ['old-first', 'old-second']);
+  assert.equal(firstPage.pagination.has_more, true);
+  assert.deepEqual(secondPage.turns.map(turn => turn.id), ['new-first', 'new-second']);
+  assert.equal(secondPage.pagination.has_more, false);
+  assert.deepEqual(complete.turns.map(turn => turn.id), [
+    'old-first', 'old-second', 'new-first', 'new-second'
+  ]);
 });
 
 test('DynamoDB conversation memory reads only the latest bounded turns', async () => {
@@ -1697,17 +1808,17 @@ test('DynamoDB conversation list migrates legacy turns once then reads the bound
   });
 
   const first = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: true });
-  assert.equal(first.conversations[0].title, 'First question');
+  assert.equal(first.conversations[0].title, 'Latest question');
   assert.equal(first.conversations[0].summary, 'Latest answer');
   assert.equal(first.conversations[0].turn_count, 2);
   assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVS#')));
   assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVL#')));
-  assert.equal(updateInputs.filter(input => input.UpdateExpression.includes('first_turn_json = :turn_json')).length, 2);
-  assert.equal(updateInputs.filter(input => input.UpdateExpression.includes('latest_sort_key = :sort_key')).length, 2);
+  assert.equal(updateInputs.some(input => input.UpdateExpression.includes('first_turn_json =')), false);
+  assert.ok(updateInputs.some(input => input.UpdateExpression.includes('REMOVE first_turn_json')));
 
   queryInputs.length = 0;
   const second = await conversations.list({ auth_context: scopedIdentity(), exact_identity_scope: true });
-  assert.equal(second.conversations[0].title, 'First question');
+  assert.equal(second.conversations[0].title, 'Latest question');
   assert.equal(second.conversations[0].summary, 'Latest answer');
   assert.equal(second.conversations[0].turn_count, 2);
   assert.equal(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVS#')), false);
@@ -1740,7 +1851,8 @@ test('DynamoDB legacy summary backfill redacts PII in the current and cached lis
 
 test('DynamoDB conversation writes keep the bounded list summary current', async () => {
   const queryInputs = [];
-  const client = createConversationListFakeClient([], queryInputs);
+  const updateInputs = [];
+  const client = createConversationListFakeClient([], queryInputs, updateInputs);
   const conversations = createDynamoDbConversationStorePort({
     config: { runtimeTable: 'assistant-runtime-test' },
     getClient: () => client,
@@ -1777,11 +1889,13 @@ test('DynamoDB conversation writes keep the bounded list summary current', async
 
   const listed = await conversations.list({ auth_context: scope, exact_identity_scope: true });
   assert.equal(listed.conversations[0].conversation_id, 'conversation_written');
-  assert.equal(listed.conversations[0].title, 'Original title');
+  assert.equal(listed.conversations[0].title, 'Follow-up');
   assert.equal(listed.conversations[0].summary, 'Current answer');
   assert.equal(listed.conversations[0].turn_count, 2);
   assert.equal(listed.conversations[0].id, 'turn_written_latest');
   assert.equal(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONV#')), false);
+  assert.equal(updateInputs.some(input => input.UpdateExpression.includes('first_turn_json =')), false);
+  assert.ok(updateInputs.some(input => input.UpdateExpression.includes('REMOVE first_turn_json')));
 });
 
 test('DynamoDB conversation list fails closed when filters exceed its scan budget', async () => {
@@ -2104,6 +2218,7 @@ test('runtime DynamoDB battery persists runs, events, conversations, and scoped 
   const input = {
     idempotency_key: 'dynamodb-runtime-idempotency-key',
     caller: 'dashboard-customer-support-agent',
+    request_id: 'req_dynamodb_runtime',
     message: 'Invoice problem',
     user: {
       email: 'customer@example.com'
@@ -2118,15 +2233,23 @@ test('runtime DynamoDB battery persists runs, events, conversations, and scoped 
   const firstRuntime = createDefaultRuntime(config);
   const configureInfo = await firstRuntime.runs.configure({ reset: true });
   const first = await firstRuntime.runs.create(input);
+  let executedRunInput;
   const completed = await firstRuntime.runs.execute(first.run, {
-    askAssistant: async () => ({
-      request_id: 'req_dynamodb_runtime',
-      reply: 'dynamodb persisted ok',
-      intent: 'invoice',
-      mode: 'answer',
-      needs_handoff: false
-    })
+    askAssistant: async runInput => {
+      executedRunInput = runInput;
+      return {
+        request_id: runInput.request_id,
+        reply: 'dynamodb persisted ok',
+        intent: 'invoice',
+        mode: 'answer',
+        needs_handoff: false
+      };
+    }
   });
+  assert.equal(first.run.input.request_id, 'req_dynamodb_runtime');
+  assert.equal(executedRunInput.request_id, 'req_dynamodb_runtime');
+  assert.deepEqual(executedRunInput.auth_context, first.run.identity_scope);
+  assert.deepEqual(executedRunInput.identity_scope, first.run.identity_scope);
   await firstRuntime.events.record({
     caller: 'node-test',
     auth_context: scopedIdentity(),
@@ -2445,14 +2568,9 @@ function createConversationListFakeClient(turns = [], queryInputs = [], updateIn
         const existing = markers.get(key) || { ...command.input.Key };
         const expression = command.input.UpdateExpression;
         const sortKey = values[':sort_key']?.S;
-        const summaryLatest = values[':latest_sort_key']?.S;
-        if (expression.includes('first_turn_json = :first_turn_json')) {
-          if (existing.first_turn_json || (existing.latest_sort_key?.S && existing.latest_sort_key.S > summaryLatest)) return {};
-        } else if (expression.includes('first_sort_key = :sort_key')) {
+        if (expression.includes('first_sort_key = :sort_key')) {
           if ((existing.first_sort_key?.S && sortKey >= existing.first_sort_key.S)
             || (!existing.first_sort_key && existing.latest_sort_key)) return {};
-        } else if (expression.includes('title_sort_key = :sort_key')) {
-          if (existing.title_sort_key?.S && sortKey >= existing.title_sort_key.S) return {};
         } else if (expression.includes('latest_sort_key = :sort_key')) {
           if (existing.latest_sort_key?.S && sortKey <= existing.latest_sort_key.S) return {};
         }
@@ -2462,6 +2580,12 @@ function createConversationListFakeClient(turns = [], queryInputs = [], updateIn
         }
         if (expression.includes('turn_count = if_not_exists')) {
           updated.turn_count = { N: String((Number(existing.turn_count?.N) || 0) + 1) };
+        }
+        const removeClause = expression.match(/\bREMOVE\s+(.+)$/u)?.[1];
+        if (removeClause) {
+          for (const attribute of removeClause.split(',').map(value => value.trim())) {
+            delete updated[attribute];
+          }
         }
         markers.set(key, updated);
         return {};
