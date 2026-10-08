@@ -58,7 +58,7 @@ async function proxyToAgent(request, response, requestUrl, signal, { agentBase, 
   const body = await readRequestBody(request);
   const upstreamUrl = new URL(`${requestUrl.pathname}${requestUrl.search}`, agentBase);
   const headers = new Headers();
-  for (const name of ['accept', 'content-type', 'authorization', 'clientid', 'client-id', 'x-request-id', 'idempotency-key']) {
+  for (const name of ['accept', 'content-type', 'x-request-id', 'idempotency-key']) {
     const value = request.headers[name];
     if (typeof value === 'string') headers.set(name, value);
   }

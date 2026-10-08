@@ -5,6 +5,14 @@ export function redactSecrets(value) {
       '[redacted private key]'
     )
     .replace(
+      /(^[ \t]*|[,{][ \t]*)(["']?(?:authorization|proxy-authorization)["']?)([ \t]*[:=][ \t]*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[^\r\n]*)/gimu,
+      (_match, boundary, key, separator, value = '') => {
+        const quote = value[0];
+        const quoted = ['"', "'", '`'].includes(quote) && value.endsWith(quote);
+        return `${boundary}${key}${separator}${quoted ? `${quote}[redacted]${quote}` : '[redacted]'}`;
+      }
+    )
+    .replace(
       /(["']?\b(?:authorization|proxy-authorization)["']?\s*[:=]\s*)(["']?)(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*(["']?)/giu,
       '$1$2[redacted]$3'
     )

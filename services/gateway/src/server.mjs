@@ -672,20 +672,80 @@ export function startGatewayServer(options = {}) {
     if (typeof logger.log === 'function') {
       logger.log(`${SERVICE_NAME} listening on :${listenedPort}`);
     }
-    server.nacosRegistrationStart = Promise.all([
+    server.nacosRegistrationStart = startNacosRegistrationWhenReady({
+      server,
+      nacosRegistrar,
+      port: listenedPort,
+      logger,
+      retryMs: positiveStartupRetryMs(options.nacosStartupRetryMs),
       startupKnowledgeReadiness,
       startupModelReadiness
-    ])
-      .then(() => nacosRegistrar.start({ port: listenedPort }))
-      .catch((error) => {
-        logger.warn?.('nacos_registration_blocked', {
-          code: error?.code || 'nacos_registration_error',
-          reason: error?.reason || 'unknown'
-        });
-        return null;
-      });
+    });
   });
   return server;
+}
+
+function positiveStartupRetryMs(value) {
+  const retryMs = Number(value);
+  return Number.isFinite(retryMs) && retryMs >= 1
+    ? Math.min(Math.floor(retryMs), 30_000)
+    : 1_000;
+}
+
+async function startNacosRegistrationWhenReady({
+  server,
+  nacosRegistrar,
+  port,
+  logger,
+  retryMs,
+  startupKnowledgeReadiness,
+  startupModelReadiness
+} = {}) {
+  let initialAttempt = true;
+  while (server.listening) {
+    try {
+      if (initialAttempt) {
+        await Promise.all([startupKnowledgeReadiness, startupModelReadiness]);
+        initialAttempt = false;
+      } else {
+        await Promise.all([server.knowledgeReady(), server.modelReady()]);
+      }
+    } catch (error) {
+      initialAttempt = false;
+      logger.warn?.('nacos_registration_blocked', {
+        code: error?.code || 'nacos_registration_error',
+        reason: error?.reason || 'unknown'
+      });
+      if (!await waitForStartupRetry(server, retryMs)) return null;
+      continue;
+    }
+
+    try {
+      return await nacosRegistrar.start({ port });
+    } catch (error) {
+      logger.warn?.('nacos_registration_blocked', {
+        code: error?.code || 'nacos_registration_error',
+        reason: error?.reason || 'unknown'
+      });
+      return null;
+    }
+  }
+  return null;
+}
+
+function waitForStartupRetry(server, retryMs) {
+  if (!server.listening) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const finish = (shouldRetry) => {
+      clearTimeout(timer);
+      server.removeListener('close', handleClose);
+      resolve(shouldRetry);
+    };
+    const handleClose = () => finish(false);
+    const timer = setTimeout(() => finish(server.listening), retryMs);
+    timer.unref?.();
+    server.once('close', handleClose);
+  });
 }
 
 if (isMainModule()) {
@@ -864,6 +924,7 @@ function publicErrorCode(error, status) {
 function sendJson(res, status, value, extraHeaders = {}) {
   res.writeHead(status, {
     'content-type': 'application/json',
+    'cache-control': 'no-store',
     'x-customer-support-agent-version': 'v1',
     ...securityHeaders(),
     ...extraHeaders
@@ -1110,13 +1171,25 @@ function resolveRoute(pathname = '') {
   if (requestPath === '/v1' || requestPath.startsWith('/v1/')) {
     return {
       agentApi: true,
-      path: stripApiVersion(requestPath)
+      path: decodeConversationHistoryPath(stripApiVersion(requestPath))
     };
   }
   return {
     agentApi: false,
-    path: requestPath
+    path: decodeConversationHistoryPath(requestPath)
   };
+}
+
+function decodeConversationHistoryPath(pathname) {
+  const detailPrefix = '/assistant/conversations/';
+  if (!pathname.startsWith(detailPrefix)) return pathname;
+  const encodedId = pathname.slice(detailPrefix.length);
+  if (!encodedId || encodedId.includes('/')) return pathname;
+  try {
+    return `${detailPrefix}${decodeURIComponent(encodedId)}`;
+  } catch {
+    return pathname;
+  }
 }
 
 function isAllowedAssistantApiRoute(method, routePath) {
@@ -1303,7 +1376,7 @@ async function recordAssistantFailureInteraction(runtime, {
       input,
       answer: failedAnswer,
       terminal_status: 'failed',
-      http_status: statusCode,
+      http_status: customerVisible ? 200 : statusCode,
       public_response: customerVisible
         ? publicAnswerProjection(failedAnswer)
         : publicResponse
@@ -1801,7 +1874,7 @@ function normalizePublicSourceUrl(value) {
 function publicContextCardsProjection(envelope = {}) {
   return {
     schema_version: 'assistant.context_cards.v1',
-    request_id: publicContextCardText(envelope.request_id, 120) || null,
+    request_id: publicCorrelationId(envelope.request_id, null),
     cards: (Array.isArray(envelope.cards) ? envelope.cards : [])
       .slice(0, 4)
       .map(publicContextCardProjection)
@@ -1829,10 +1902,24 @@ function publicContextCardText(value, maxLength, fallback = '') {
   return sanitizePageContextText(value, maxLength) || fallback;
 }
 
+function publicCorrelationId(value, fallback = '') {
+  return publicOpaqueId(value, 120, fallback);
+}
+
+function publicOpaqueId(value, maxLength, fallback = '') {
+  if (typeof value !== 'string') return fallback;
+  const candidate = value.trim();
+  if (!candidate || candidate.length > maxLength
+    || !/^[a-z0-9][a-z0-9._:-]*$/iu.test(candidate)) return fallback;
+  const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu;
+  const withoutUuid = candidate.replace(uuidPattern, 'safe-uuid-token');
+  return sanitizePageContextText(withoutUuid, maxLength) === withoutUuid ? candidate : fallback;
+}
+
 function publicConversationListProjection(envelope = {}) {
   return {
     schema_version: envelope.schema_version || 'assistant.conversations.list.v2',
-    request_id: envelope.request_id || null,
+    request_id: publicCorrelationId(envelope.request_id, null),
     conversations: (Array.isArray(envelope.conversations)
       ? envelope.conversations
       : [])
@@ -1853,20 +1940,20 @@ function publicConversationListProjection(envelope = {}) {
 
 function publicConversationSummaryProjection(conversation = {}) {
   return {
-    id: conversation.id || '',
-    conversation_id: conversation.conversation_id || '',
-    request_id: conversation.request_id || '',
+    id: publicOpaqueId(conversation.id, 180),
+    conversation_id: publicOpaqueId(conversation.conversation_id, 180),
+    request_id: publicCorrelationId(conversation.request_id),
     created_at: conversation.created_at || conversation.received_at || '',
     updated_at: conversation.updated_at || conversation.received_at || '',
     received_at: conversation.updated_at || conversation.received_at || '',
     turn_count: Number(conversation.turn_count) || 0,
-    title: conversation.title || conversation.question || '',
-    summary: conversation.summary || conversation.answer_preview || '',
-    intent: conversation.intent || '',
-    mode: conversation.mode || 'answer',
+    title: publicConversationText(conversation.title || conversation.question, 180),
+    summary: publicConversationText(conversation.summary || conversation.answer_preview, 320),
+    intent: publicConversationText(conversation.intent, 80),
+    mode: publicConversationText(conversation.mode || 'answer', 40),
     fallback: Boolean(conversation.fallback),
-    question: conversation.question || conversation.title || '',
-    answer_preview: conversation.answer_preview || conversation.summary || '',
+    question: publicConversationText(conversation.question || conversation.title, 4_000),
+    answer_preview: publicConversationText(conversation.answer_preview || conversation.summary, 320),
     page: publicConversationPageProjection(conversation.page)
   };
 }
@@ -1874,8 +1961,8 @@ function publicConversationSummaryProjection(conversation = {}) {
 function publicConversationDetailProjection(envelope = {}) {
   return {
     schema_version: envelope.schema_version || 'assistant.conversation.detail.v1',
-    request_id: envelope.request_id || null,
-    conversation_id: envelope.conversation_id || '',
+    request_id: publicCorrelationId(envelope.request_id, null),
+    conversation_id: publicOpaqueId(envelope.conversation_id, 180),
     turns: (Array.isArray(envelope.turns) ? envelope.turns : [])
       .map(publicConversationTurnProjection),
     ...(envelope.pagination && typeof envelope.pagination === 'object'
@@ -1891,14 +1978,14 @@ function publicConversationDetailProjection(envelope = {}) {
 
 function publicConversationTurnProjection(turn = {}) {
   return {
-    id: turn.id || '',
-    conversation_id: turn.conversation_id || '',
-    request_id: turn.request_id || '',
+    id: publicOpaqueId(turn.id, 180),
+    conversation_id: publicOpaqueId(turn.conversation_id, 180),
+    request_id: publicCorrelationId(turn.request_id),
     received_at: turn.received_at || '',
-    question: turn.question || '',
-    answer: turn.answer || '',
-    intent: turn.intent || '',
-    mode: turn.mode || 'answer',
+    question: publicConversationText(turn.question, 4_000),
+    answer: publicConversationText(turn.answer, 4_000),
+    intent: publicConversationText(turn.intent, 80),
+    mode: publicConversationText(turn.mode || 'answer', 40),
     fallback: Boolean(turn.fallback),
     page_context: publicConversationPageProjection(turn.page_context),
     knowledge: publicConversationKnowledgeProjection(turn.knowledge)
@@ -1907,10 +1994,14 @@ function publicConversationTurnProjection(turn = {}) {
 
 function publicConversationPageProjection(page = {}) {
   return {
-    title: page?.title || '',
-    product_area: page?.product_area || '',
-    visible_section: page?.visible_section || ''
+    title: publicConversationText(page?.title, 120),
+    product_area: publicConversationText(page?.product_area, 80),
+    visible_section: publicConversationText(page?.visible_section, 120)
   };
+}
+
+function publicConversationText(value, maxLength) {
+  return typeof value === 'string' ? sanitizePageContextText(value, maxLength) : '';
 }
 
 function publicConversationKnowledgeProjection(items = []) {

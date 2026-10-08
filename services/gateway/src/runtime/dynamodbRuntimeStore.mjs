@@ -994,7 +994,7 @@ async function listDynamoDbConversationsFromIndex({
   scopeKeys,
   readBudget
 }) {
-  const pages = await Promise.all(scopeKeys.map(scopeKey => (
+  const pageResults = await Promise.all(scopeKeys.map(scopeKey => (
     queryConversationSummaryIndexPage({
       state,
       scopeKey,
@@ -1004,8 +1004,8 @@ async function listDynamoDbConversationsFromIndex({
     })
   )));
   const seen = new Set();
-  const conversations = pages
-    .flat()
+  const conversations = pageResults
+    .flatMap(result => result.conversations)
     .sort(compareConversationHistory)
     .filter(conversation => {
       const id = sanitizeRuntimeString(conversation.conversation_id || '', 180);
@@ -1015,7 +1015,10 @@ async function listDynamoDbConversationsFromIndex({
     });
   const page = [];
   let budgetLimited = false;
-  for (const conversation of conversations.slice(0, limit)) {
+  let lastExaminedConversation = null;
+  let examinedCount = 0;
+  for (const conversation of conversations) {
+    if (page.length >= limit) break;
     let detail;
     try {
       detail = await getDynamoDbConversation({
@@ -1039,6 +1042,8 @@ async function listDynamoDbConversationsFromIndex({
       budgetLimited = true;
       break;
     }
+    lastExaminedConversation = conversation;
+    examinedCount += 1;
     if (!detail?.turns?.length) continue;
     const authorizedSummary = conversationHistorySummary(detail.turns);
     page.push({
@@ -1050,9 +1055,11 @@ async function listDynamoDbConversationsFromIndex({
       )
     });
   }
-  const hasMore = budgetLimited || conversations.length > limit;
-  const nextCursor = hasMore && page.length > 0
-    ? encodeConversationCursor(page.at(-1))
+  const hasMore = budgetLimited
+    || examinedCount < conversations.length
+    || pageResults.some(result => result.hasMore);
+  const nextCursor = hasMore && lastExaminedConversation
+    ? encodeConversationCursor(lastExaminedConversation)
     : null;
 
   return {
@@ -1102,17 +1109,20 @@ async function queryConversationSummaryIndexPage({
     readBudget,
     limit: queryLimit
   });
-  return (result.Items || [])
-    .map(item => {
-      const summary = parseJsonAttr(item.summary_json);
-      const conversationId = sanitizeRuntimeString(item.conversation_id?.S || '', 180);
-      const sortKey = textAttr(item.sk);
-      return summary && conversationId && sortKey
-        ? { ...summary, conversation_id: conversationId, list_sort_key: sortKey }
-        : null;
-    })
-    .filter(conversation => conversation && (!cursor
-      || compareConversationHistory(conversation, cursor) > 0));
+  return {
+    conversations: (result.Items || [])
+      .map(item => {
+        const summary = parseJsonAttr(item.summary_json);
+        const conversationId = sanitizeRuntimeString(item.conversation_id?.S || '', 180);
+        const sortKey = textAttr(item.sk);
+        return summary && conversationId && sortKey
+          ? { ...summary, conversation_id: conversationId, list_sort_key: sortKey }
+          : null;
+      })
+      .filter(conversation => conversation && (!cursor
+        || compareConversationHistory(conversation, cursor) > 0)),
+    hasMore: Boolean(result.LastEvaluatedKey)
+  };
 }
 
 async function advanceConversationListIndexMigration({ state, scopeKey, readBudget }) {

@@ -180,7 +180,7 @@ function normalizedList(value) {
 
 function identityValue(value) {
   const text = String(value ?? '').trim();
-  return text && text.length <= 200 && !/[\r\n]/u.test(text) ? text : '';
+  return text && text.length <= 200 && !/[\u0000-\u001f\u007f-\u009f]/u.test(text) ? text : '';
 }
 
 function objectValue(value) {

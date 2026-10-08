@@ -59,13 +59,10 @@ class CustomerSupportAgentWidget extends HTMLElement {
     this.shadowRoot.querySelector('button').disabled = true;
     try {
       const config = globalThis.CustomerSupportAgentConfig || {};
-      const authHeaders = typeof config.getAuthHeaders === 'function'
-        ? await config.getAuthHeaders()
-        : {};
       const apiBase = String(this.getAttribute('api-base') || config.apiBase || '').replace(/\/$/u, '');
       const response = await fetch(`${apiBase}/v1/assistant/query`, {
         method: 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/json', ...authHeaders },
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
         body: JSON.stringify({
           caller: 'customer-support-web-widget',
           request_id: globalThis.crypto?.randomUUID?.() || `request-${Date.now()}`,

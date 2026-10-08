@@ -45,6 +45,8 @@ test('widget proxy forwards a validated same-origin JSON request with the Agent 
     forwarded = {
       origin: request.headers.origin,
       contentType: request.headers['content-type'],
+      authorization: request.headers.authorization,
+      clientId: request.headers.clientid || request.headers['client-id'],
       body: Buffer.concat(chunks).toString('utf8')
     };
     response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
@@ -59,15 +61,28 @@ test('widget proxy forwards a validated same-origin JSON request with the Agent 
   try {
     const origin = serverOrigin(widget);
     const body = JSON.stringify({ message: 'hello' });
-    const response = await fetch(origin + '/v1/assistant/query', postOptions(body, origin));
+    const response = await fetch(origin + '/v1/assistant/query', {
+      ...postOptions(body, origin),
+      headers: {
+        ...postOptions(body, origin).headers,
+        authorization: 'Bearer browser-session-secret',
+        ClientID: 'browser-client-secret'
+      }
+    });
 
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true });
     assert.deepEqual(forwarded, {
       origin: agentOrigin,
       contentType: 'application/json',
+      authorization: undefined,
+      clientId: undefined,
       body
     });
+
+    const widgetSource = await fetch(origin + '/support-agent-widget.js');
+    assert.equal(widgetSource.status, 200);
+    assert.doesNotMatch(await widgetSource.text(), /getAuthHeaders|authorization/iu);
   } finally {
     await close(widget);
     await close(gateway);

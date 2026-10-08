@@ -169,6 +169,7 @@ test('failed knowledge warmup blocks readiness and prevents Nacos startup', asyn
     runtime,
     configureRunStore: false,
     installSignalHandlers: false,
+    nacosStartupRetryMs: 60_000,
     logger: {
       log() {},
       warn(event, detail) {
@@ -192,7 +193,6 @@ test('failed knowledge warmup blocks readiness and prevents Nacos startup', asyn
       () => server.startupKnowledgeReadiness,
       error => error.code === 'knowledge_source_missing'
     );
-    await server.nacosRegistrationStart;
     const address = server.address();
     const readiness = await fetch(`http://127.0.0.1:${address.port}/readyz`);
 
@@ -207,6 +207,54 @@ test('failed knowledge warmup blocks readiness and prevents Nacos startup', asyn
       item.event === 'nacos_registration_blocked'
         && item.detail.code === 'knowledge_source_missing'
     )), true);
+  } finally {
+    await closeStartedServer(server);
+  }
+});
+
+test('Nacos registration retries after startup knowledge readiness recovers', async () => {
+  const runtime = createRuntimeStub();
+  let warmupCalls = 0;
+  let nacosStarts = 0;
+  runtime.knowledge = {
+    async warmup() {
+      warmupCalls += 1;
+      if (warmupCalls === 1) {
+        const error = new Error('knowledge_source_temporarily_unavailable');
+        error.code = 'knowledge_source_temporarily_unavailable';
+        throw error;
+      }
+      return { ok: true };
+    }
+  };
+  const server = startGatewayServer({
+    config: productionConfig({
+      PORT: '0',
+      NACOS_ENABLED: 'true'
+    }),
+    identityResolver: fixtureIdentityResolver,
+    runtime,
+    configureRunStore: false,
+    installSignalHandlers: false,
+    nacosStartupRetryMs: 10,
+    logger: quietLogger(),
+    nacosRegistrar: {
+      async start() {
+        nacosStarts += 1;
+        return { ok: true };
+      },
+      async stop() {
+        return { ok: true };
+      },
+      assertReady() {}
+    }
+  });
+
+  try {
+    await waitFor(() => server.listening && Boolean(server.nacosRegistrationStart));
+    await server.nacosRegistrationStart;
+    assert.equal(warmupCalls, 2);
+    assert.equal(nacosStarts, 1);
   } finally {
     await closeStartedServer(server);
   }

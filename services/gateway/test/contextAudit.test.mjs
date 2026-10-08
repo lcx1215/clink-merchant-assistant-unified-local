@@ -66,6 +66,25 @@ test('runtime text sanitization removes complete authorization values for every 
   }
 });
 
+test('runtime and knowledge sanitizers redact GitHub tokens and AWS access key IDs', () => {
+  const secrets = [
+    ['ghp', '0123456789abcdefghijklmnopqrstuv'].join('_'),
+    ['github', 'pat', '1234567890abcdefghijklmnopqrstuvwxyz'].join('_'),
+    ['AKIA', 'IOSFODNN7EXAMPLE'].join(''),
+    ['ASIA', 'IOSFODNN7EXAMPLE'].join('')
+  ];
+  const text = `GitHub ${secrets[0]} and ${secrets[1]} AWS ${secrets[2]} ${secrets[3]}`;
+
+  for (const sanitized of [
+    sanitizeContextText(text, 1_000),
+    sanitizePageContextText(text, 1_000),
+    sanitizeKnowledgeText(text, 1_000)
+  ]) {
+    for (const secret of secrets) assert.equal(sanitized.includes(secret), false);
+    assert.match(sanitized, /\[redacted/u);
+  }
+});
+
 test('runtime text sanitization redacts credentials inside JSON-like strings', () => {
   const secrets = [
     'json-password-secret-74219',

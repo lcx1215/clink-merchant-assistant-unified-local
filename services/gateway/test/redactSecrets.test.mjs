@@ -18,6 +18,23 @@ test('frontend context redaction removes complete Authorization and Basic creden
   assert.match(redacted, /Basic \[redacted\]/u);
 });
 
+test('frontend context redaction removes complete non-Basic Authorization schemes', () => {
+  const input = [
+    'Authorization: AWS4-HMAC-SHA256 Credential=synthetic-access-key, SignedHeaders=host, Signature=synthetic-signature',
+    'Proxy-Authorization: Digest username="synthetic-user", realm="synthetic-realm", nonce="synthetic-nonce", uri="/", response="synthetic-response"',
+    'public_note: keep this next line'
+  ].join('\n');
+  const redacted = redactSecrets(input);
+
+  assert.doesNotMatch(
+    redacted,
+    /synthetic-access-key|synthetic-signature|synthetic-user|synthetic-realm|synthetic-nonce|synthetic-response/u
+  );
+  assert.match(redacted, /Authorization: \[redacted\]/u);
+  assert.match(redacted, /Proxy-Authorization: \[redacted\]/u);
+  assert.match(redacted, /public_note: keep this next line/u);
+});
+
 test('frontend context redaction removes quoted whitespace passwords and embedded PEM keys', () => {
   const input = [
     'password = "synthetic horse battery phrase only"',

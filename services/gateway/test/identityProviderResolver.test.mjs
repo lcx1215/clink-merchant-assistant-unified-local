@@ -117,6 +117,19 @@ test('identity response supports a canonical scope envelope and rejects incomple
   }
 });
 
+test('identity response rejects control characters instead of normalizing identity collisions', () => {
+  for (const field of ['tenant_id', 'account_id', 'user_id']) {
+    assert.throws(() => identityFromResponse({
+      identity: {
+        tenant_id: 'tenant_demo',
+        account_id: 'account_demo',
+        user_id: 'user_demo',
+        [field]: `${field}_safe\u0000attacker`
+      }
+    }), { code: 'identity_rejected' });
+  }
+});
+
 test('identity provider maps unauthorized responses separately from service failures', async () => {
   for (const [status, code] of [[401, 'identity_rejected'], [503, 'identity_unavailable']]) {
     const resolver = createIdentityProviderResolver({

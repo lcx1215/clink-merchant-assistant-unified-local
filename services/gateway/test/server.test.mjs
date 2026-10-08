@@ -294,6 +294,10 @@ test('assistant API allows prefixed conversation history list and detail routes'
       `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-route`,
       { headers: sessionHeaders() }
     );
+    const encodedDetail = await fetch(
+      `${baseUrl}${apiPrefix}/v1/assistant/conversations/conv%3Aroute`,
+      { headers: sessionHeaders() }
+    );
     const direct = await fetch(
       `${baseUrl}/v1/assistant/conversations`,
       { headers: sessionHeaders() }
@@ -313,11 +317,15 @@ test('assistant API allows prefixed conversation history list and detail routes'
 
     assert.equal(list.status, 200);
     assert.equal(detail.status, 200);
+    assert.equal(list.headers.get('cache-control'), 'no-store');
+    assert.equal(detail.headers.get('cache-control'), 'no-store');
+    assert.equal(encodedDetail.status, 200);
+    assert.equal((await encodedDetail.json()).conversation_id, 'conv:route');
     assert.equal(direct.status, 200);
     assert.equal(nested.status, 404);
     assert.equal(invalid.status, 404);
     assert.equal(overlong.status, 404);
-    assert.equal(gatewayAuthCalls, 3);
+    assert.equal(gatewayAuthCalls, 4);
   });
 });
 
@@ -2588,6 +2596,7 @@ test('assistant API query-stream completes with a degraded answer when failure o
         ok: true,
         replay: true,
         status: 'failed',
+        http_status: recordedConversation.http_status,
         response: replayResponse
       }
     : {
@@ -2620,6 +2629,7 @@ test('assistant API query-stream completes with a degraded answer when failure o
       `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
       postJsonOptions({
         request_id: 'req-provider-failed-before-output',
+        idempotency_key: 'idem-provider-failed-before-output',
         message: '订阅状态分别是什么意思？'
       })
     );
@@ -2644,12 +2654,14 @@ test('assistant API query-stream completes with a degraded answer when failure o
     });
     assert.deepEqual(done.data.answer.handoff, { recommended: true });
     assert.equal(recordedConversation.terminal_status, 'failed');
+    assert.equal(recordedConversation.http_status, 200);
     assert.equal(recordedConversation.answer.reply, reply);
 
     const replay = await fetch(
       `${baseUrl}${apiPrefix}/v1/assistant/query-stream`,
       postJsonOptions({
         request_id: 'req-provider-failed-before-output',
+        idempotency_key: 'idem-provider-failed-before-output',
         message: '订阅状态分别是什么意思？'
       })
     );
@@ -2659,6 +2671,19 @@ test('assistant API query-stream completes with a degraded answer when failure o
     assert.equal(replayDone.event, 'done');
     assert.equal(replayDone.data.answer.schema_version, 'assistant.response.v1');
     assert.equal(replayDone.data.answer.reply, reply);
+
+    const crossEndpointReplay = await fetch(
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
+      postJsonOptions({
+        request_id: 'req-provider-failed-before-output',
+        idempotency_key: 'idem-provider-failed-before-output',
+        message: '订阅状态分别是什么意思？'
+      })
+    );
+    const crossEndpointBody = await crossEndpointReplay.json();
+    assert.equal(crossEndpointReplay.status, 200);
+    assert.equal(crossEndpointBody.schema_version, 'assistant.response.v1');
+    assert.equal(crossEndpointBody.reply, reply);
   });
 });
 
@@ -3129,6 +3154,37 @@ test('assistant API context-cards returns only public card fields', async () => 
   });
 });
 
+test('assistant API preserves a generated UUID as the context-card correlation ID', async () => {
+  let generatedRequestId;
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime: createRuntimeStub(),
+    orchestrator: {
+      suggestContextCards: async (input) => {
+        generatedRequestId = input.request_id;
+        return { request_id: input.request_id, cards: [] };
+      }
+    }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/context-cards`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({ page_context: { title: 'Dashboard' } })
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.match(generatedRequestId, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu);
+    assert.equal(body.request_id, generatedRequestId);
+  });
+});
+
 test('assistant API sanitizes and bounds every replacement context-card string', async () => {
   const secret = 'sk_live_context_card_secret_123456';
   const email = 'context-card-customer@example.com';
@@ -3169,13 +3225,67 @@ test('assistant API sanitizes and bounds every replacement context-card string',
     assert.equal(response.status, 200);
     assert.doesNotMatch(JSON.stringify(body), /context-card-customer@example\.com|sk_live_context_card_secret_123456/u);
     assert.equal(body.schema_version, 'assistant.context_cards.v1');
-    assert.ok(body.request_id.length <= 120);
+    assert.equal(body.request_id, null);
     assert.ok(card.id.length <= 120);
     assert.ok(card.label.length <= 120);
     assert.ok(card.question.length <= 500);
     assert.ok(card.action.label.length <= 120);
     assert.ok(card.action.question.length <= 500);
     assert.match(card.label, /\[redacted\]/u);
+  });
+});
+
+test('assistant API sanitizes and bounds adapter-provided conversation text', async () => {
+  const githubToken = ['ghp', '0123456789abcdefghijklmnopqrstuv'].join('_');
+  const email = 'private-customer@example.com';
+  const oversized = 'x'.repeat(6_000);
+  const runtime = createRuntimeStub();
+  runtime.conversations.list = async () => ({
+    request_id: 'req-safe-list',
+    conversations: [{
+      conversation_id: 'conv-safe',
+      title: `Customer ${email} token ${githubToken} ${oversized}`,
+      summary: `Summary ${email} ${oversized}`,
+      question: `Question ${email} ${githubToken} ${oversized}`,
+      answer_preview: `Preview ${email} ${githubToken} ${oversized}`,
+      page: { title: `Page ${email} ${oversized}` }
+    }]
+  });
+  runtime.conversations.get = async () => ({
+    request_id: 'req-safe-detail',
+    conversation_id: 'conv-safe',
+    turns: [{
+      question: `Question ${email} ${githubToken} ${oversized}`,
+      answer: `Answer ${email} ${githubToken} ${oversized}`,
+      page_context: { visible_section: `Section ${email} ${oversized}` }
+    }]
+  });
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime,
+    orchestrator: { askAssistant: async () => assert.fail('history route reached orchestration') }
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const list = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/conversations`, {
+      headers: sessionHeaders()
+    });
+    const detail = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/conversations/conv-safe`, {
+      headers: sessionHeaders()
+    });
+    const listBody = await list.json();
+    const detailBody = await detail.json();
+    const serialized = JSON.stringify({ listBody, detailBody });
+
+    assert.equal(list.status, 200);
+    assert.equal(detail.status, 200);
+    assert.doesNotMatch(serialized, new RegExp(`private-customer@example\\.com|${githubToken}`, 'u'));
+    assert.ok(listBody.conversations[0].title.length <= 180);
+    assert.ok(listBody.conversations[0].summary.length <= 320);
+    assert.ok(listBody.conversations[0].question.length <= 4_000);
+    assert.ok(detailBody.turns[0].question.length <= 4_000);
+    assert.ok(detailBody.turns[0].answer.length <= 4_000);
   });
 });
 

@@ -18,6 +18,6 @@ To embed the custom element in another page, load `support-agent-widget.js` and 
 <customer-support-agent></customer-support-agent>
 ```
 
-Set `window.CustomerSupportAgentConfig.getAuthHeaders` from the host application when its authenticated session requires request headers. Return only the current user's session headers; never put provider secrets or caller-chosen tenant/user IDs in browser code. In production, route requests through the host's authenticated server-side gateway.
+The widget and its loopback demo proxy are credentialless: they do not accept browser-supplied Authorization or ClientID headers. In production, route requests through the host application's server-side gateway, which authenticates the user's session and attaches the trusted identity. Never place provider credentials or tenant/user identity claims in browser code.
 
 The widget does not read or send the browser URL or document title by default. A host may opt in to reviewed public fields with `getPublicPageContext`; only `title` and `product_area` are sent, with length limits.

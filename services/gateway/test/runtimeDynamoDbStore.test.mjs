@@ -2139,6 +2139,38 @@ test('DynamoDB broad conversation list migrates legacy turns once then reads the
   assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONV#')));
 });
 
+test('DynamoDB conversation pagination advances past expired summary rows', async () => {
+  const turns = [
+    conversationTurn({
+      conversation_id: 'conversation_older_live',
+      id: 'turn_older_live',
+      received_at: '2026-08-03T09:00:00.000Z',
+      question: 'Older retained question',
+      answer: 'Older retained answer'
+    }),
+    conversationTurn({
+      conversation_id: 'conversation_newer_expired',
+      id: 'turn_newer_expired',
+      received_at: '2026-08-03T10:00:00.000Z',
+      question: 'Expired question',
+      answer: 'Expired answer'
+    })
+  ];
+  const client = createConversationListFakeClient(turns);
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => client,
+    ensure: async () => {}
+  });
+
+  await conversations.list({ auth_context: scopedIdentity(), limit: 10 });
+  turns.splice(turns.findIndex(turn => turn.conversation_id === 'conversation_newer_expired'), 1);
+
+  const page = await conversations.list({ auth_context: scopedIdentity(), limit: 1 });
+  assert.deepEqual(page.conversations.map(item => item.conversation_id), ['conversation_older_live']);
+  assert.equal(page.pagination.returned, 1);
+});
+
 test('DynamoDB broad conversation list rebuilds summaries from authorized turns after index collisions', async () => {
   const foreignIdentity = scopedIdentity({
     tenant_id: 'acme',
