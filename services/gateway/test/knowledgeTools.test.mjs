@@ -212,6 +212,27 @@ test('knowledge evidence with the same document ID stays distinct across mounts'
   ]);
 });
 
+test('knowledge evidence tuple keys cannot collide when mount IDs or document IDs contain NUL', () => {
+  const nul = String.fromCharCode(0);
+  const merged = mergeKnowledgeEvidence([
+    {
+      id: 'a' + nul + 'b',
+      mount_id: 'mount',
+      title: 'Document one',
+      content: 'First evidence'
+    },
+    {
+      id: 'b',
+      mount_id: 'mount' + nul + 'a',
+      title: 'Document two',
+      content: 'Second evidence'
+    }
+  ]);
+
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged.map(document => document.title).sort(), ['Document one', 'Document two']);
+});
+
 test('model knowledge tools recheck identity scope on every adapter result', async () => {
   const requester = {
     scoped: true,

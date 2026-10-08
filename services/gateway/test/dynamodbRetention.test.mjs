@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { backfillExpiryForItem } from '../../../scripts/backfill-dynamodb-retention.mjs';
+import {
+  backfillExpiryForItem,
+  backfillRetentionTable
+} from '../../../scripts/backfill-dynamodb-retention.mjs';
 
 const attr = value => ({ S: value });
 
@@ -46,4 +49,50 @@ test('retention backfill leaves non-customer and already-expiring items unchange
 test('retention backfill fails closed when a record has no recoverable original timestamp', () => {
   assert.throws(() => backfillExpiryForItem({ entity_type: attr('assistant_interaction') }, 2),
     /retention_original_timestamp_unavailable/u);
+});
+
+test('retention backfill continues past malformed rows, updates later pages, and reports the gap', async () => {
+  const validItem = {
+    entity_type: attr('conversation_turn'),
+    pk: attr('SCOPE#tenant-a'),
+    sk: attr('TURN#one'),
+    received_at: attr('2026-01-01T00:00:00.000Z')
+  };
+  const pages = [
+    {
+      Items: [{ entity_type: attr('assistant_interaction') }],
+      LastEvaluatedKey: { pk: attr('PAGE#2') }
+    },
+    { Items: [validItem] }
+  ];
+  const updates = [];
+  let scans = 0;
+  const client = {
+    async send(command) {
+      if (command.constructor.name === 'ScanCommand') {
+        scans += 1;
+        return pages.shift();
+      }
+      if (command.constructor.name === 'UpdateItemCommand') {
+        updates.push(command.input);
+        return {};
+      }
+      assert.fail('unexpected retention command');
+    }
+  };
+
+  const totals = await backfillRetentionTable({
+    client,
+    tableName: 'runtime-test',
+    retentionDays: 30,
+    apply: true
+  });
+
+  assert.equal(scans, 2);
+  assert.equal(totals.scanned, 2);
+  assert.equal(totals.invalid_timestamp, 1);
+  assert.equal(totals.eligible, 1);
+  assert.equal(totals.updated, 1);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].Key.sk.S, 'TURN#one');
 });

@@ -77,7 +77,7 @@ test('Nacos registration rejects invalid ports and server address forms', () => 
     [registrationConfig({ port: 0 }), 'nacos_port_required'],
     [registrationConfig({ serverAddr: 'host/path' }), 'nacos_server_addr_invalid'],
     [registrationConfig({ serverAddr: 'http://[invalid' }), 'nacos_server_addr_invalid'],
-    [registrationConfig({ serverAddr: 'http://user:password@host:8848' }), 'nacos_server_addr_invalid'],
+    [registrationConfig({ serverAddr: 'http://' + 'user:password' + '@host:8848' }), 'nacos_server_addr_invalid'],
     [registrationConfig({
       serverAddr: 'http://host:8848',
       username: 'username',

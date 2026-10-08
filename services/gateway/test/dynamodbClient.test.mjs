@@ -76,7 +76,7 @@ test('DynamoDB configuration recognizes loopback endpoints and explicit credenti
 
   for (const endpoint of [
     'ftp://localhost:8000',
-    'http://user:password@localhost:8000',
+    'http://' + 'user:password' + '@localhost:8000',
     'https://dynamodb.example'
   ]) {
     if (endpoint.startsWith('https:')) {

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { redactSecrets } from './redact-secrets.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const root = path.resolve(args.root || args._[0] || process.cwd());
-const output = path.resolve(args.output || path.join(root, '.assistant/frontend-context.json'));
+const outputOption = args.output || '';
 const maxFiles = numberArg(args.maxFiles, 500);
 const maxBytes = numberArg(args.maxBytes, 80_000);
 const maxContentChars = numberArg(args.maxContentChars, 10_000);
@@ -33,8 +34,10 @@ main().catch((error) => {
 });
 
 async function main() {
+  const sourceRoot = await fs.realpath(root);
+  const output = path.resolve(outputOption || path.join(sourceRoot, '.assistant/frontend-context.json'));
   const files = [];
-  await walk(root, files);
+  await walk(sourceRoot, files);
   files.sort((a, b) => a.localeCompare(b));
 
   const documents = [];
@@ -43,17 +46,26 @@ async function main() {
     if (!stat.isFile() || stat.size > maxBytes) continue;
     const raw = await fs.readFile(filePath, 'utf8');
     const redacted = redactSecrets(raw).slice(0, maxContentChars);
-    const relativePath = portableRelative(root, filePath);
+    const relativePath = portableRelative(sourceRoot, filePath);
     documents.push(documentFromFile({ relativePath, content: redacted }));
   }
 
-  await fs.mkdir(path.dirname(output), { recursive: true });
-  await fs.writeFile(output, `${JSON.stringify({
-    version: 1,
-    generated_at: new Date().toISOString(),
-    source_root_name: path.basename(root),
-    documents
-  }, null, 2)}\n`, 'utf8');
+  await ensureOutputDirectoryNoSymlinks(sourceRoot, path.dirname(output));
+  const outputFile = await fs.open(
+    output,
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW,
+    0o600
+  );
+  try {
+    await outputFile.writeFile(`${JSON.stringify({
+      version: 1,
+      generated_at: new Date().toISOString(),
+      source_root_name: path.basename(sourceRoot),
+      documents
+    }, null, 2)}\n`, 'utf8');
+  } finally {
+    await outputFile.close();
+  }
 
   console.log(`frontend_context_ingest status=ok files=${documents.length} output=${output}`);
 }
@@ -79,6 +91,37 @@ async function walk(dir, files) {
     if (looksSensitivePath(fullPath)) continue;
     files.push(fullPath);
   }
+}
+
+async function ensureOutputDirectoryNoSymlinks(sourceRoot, outputDirectory) {
+  const relativeDirectory = path.relative(sourceRoot, outputDirectory);
+  if (
+    relativeDirectory === '..'
+    || relativeDirectory.startsWith(`..${path.sep}`)
+    || path.isAbsolute(relativeDirectory)
+  ) {
+    throw frontendContextError('frontend_context_output_must_be_within_root');
+  }
+
+  let current = sourceRoot;
+  for (const segment of relativeDirectory.split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment);
+    try {
+      const stat = await fs.lstat(current);
+      if ((stat.mode & fsConstants.S_IFMT) === fsConstants.S_IFLNK || !stat.isDirectory()) {
+        throw frontendContextError('frontend_context_output_symlink_forbidden');
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      await fs.mkdir(current, { mode: 0o700 });
+    }
+  }
+}
+
+function frontendContextError(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
 }
 
 function documentFromFile({ relativePath, content }) {

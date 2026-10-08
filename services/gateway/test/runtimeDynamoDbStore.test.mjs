@@ -52,6 +52,26 @@ const localCredentials = {
 const requireLocalDynamoDb = parseBoolean(process.env.DYNAMODB_TEST_REQUIRED || process.env.CI_DYNAMODB_TEST_REQUIRED);
 let inMemoryDynamoDb;
 
+test('in-memory DynamoDB fixture binds only to loopback and bounds request bodies', async () => {
+  const { startInMemoryDynamoDbServer } = await import('../fixtures/inMemoryDynamoDbServer.mjs');
+  await assert.rejects(
+    startInMemoryDynamoDbServer({ host: '0.0.0.0' }),
+    /fixture_host_must_be_ipv4_loopback/u
+  );
+  const fixture = await startInMemoryDynamoDbServer();
+  try {
+    assert.equal(new URL(fixture.endpoint).hostname, '127.0.0.1');
+    const response = await fetch(fixture.endpoint, {
+      method: 'POST',
+      headers: { 'x-amz-target': 'DynamoDB_20120810.ListTables' },
+      body: 'x'.repeat(1_048_577)
+    });
+    assert.equal(response.status, 413);
+  } finally {
+    await fixture.close();
+  }
+});
+
 before(async () => {
   if (endpoint) return;
   const { startInMemoryDynamoDbServer } = await import(

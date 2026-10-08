@@ -94,7 +94,11 @@ test('business context exposes only a safe adapter identifier as source metadata
   assert.equal(safe.source, 'runtime:model:test');
 
   for (const source of [
-    'https://user:synthetic-password@internal.example.test/api',
+    'https://' + 'user:' + 'synthetic-password' + '@internal.example.test/api',
+    'runtime:password:synthetic-password-value',
+    'storage:db-password',
+    'billing:api_secret',
+    'runtime:api_key:synthetic-api-key-value',
     'Authorization: Bearer synthetic-access-token',
     ['github', 'pat', 'a'.repeat(28)].join('_')
   ]) {
@@ -102,6 +106,21 @@ test('business context exposes only a safe adapter identifier as source metadata
     assert.equal(sanitized.source, 'unknown');
     assert.doesNotMatch(JSON.stringify(sanitized), /synthetic-password|synthetic-access-token|github_pat_/u);
   }
+});
+
+test('knowledge sanitization redacts Anthropic and provider URL credentials', () => {
+  const anthropicKey = ['sk', 'ant', 'api03', 'syntheticAnthropicSecretValue123'].join('-');
+  const stripeRestrictedKey = ['rk', 'live', 'syntheticRestrictedSecret123456'].join('_');
+  const password = 'syntheticUrlPassword123';
+  const credentialUrl = 'https://' + 'service:' + password + '@models.example.test/v1';
+  const sanitized = sanitizeKnowledgeText(
+    ['Use', anthropicKey, 'or', stripeRestrictedKey, 'endpoint', credentialUrl].join(' '),
+    2_000
+  );
+
+  assert.doesNotMatch(sanitized, new RegExp([anthropicKey, stripeRestrictedKey, password].join('|'), 'u'));
+  assert.match(sanitized, /sk-ant-\[redacted\]/u);
+  assert.match(sanitized, /\[redacted credential URL\]/u);
 });
 
 test('runtime text sanitization redacts credentials inside JSON-like strings', () => {
@@ -503,12 +522,19 @@ test('assistant query normalization redacts sk-proj credentials and omits conver
 });
 
 test('assistant query normalization redacts sensitive visible context before provider use', () => {
+  const stripeUrlKey = ['sk', 'test', 'url_secret'].join('_');
+  const stripeTitleKey = ['sk', 'live', 'title_secret'].join('_');
+  const stripeVisibleKey = ['sk', 'live', 'visible_secret'].join('_');
   const query = normalizeAssistantQuery({
     page_context: {
-      url: 'https://account.example.com/settings?token=sk_test_url_secret',
-      title: 'Developers / Secret key sk_live_title_secret',
+      url: 'https://account.example.com/settings?token=' + stripeUrlKey,
+      title: 'Developers / Secret key ' + stripeTitleKey,
       product_area: 'Developers',
-      visible_text: 'Webhook failed with Bearer abc.def\nAuthorization: Bearer abc+DEF/ghi==\napi_key=sk_live_visible_secret',
+      visible_text: [
+        'Webhook failed with Bearer abc.def',
+        'Authorization: Bearer abc+DEF/ghi==',
+        'api_key=' + stripeVisibleKey
+      ].join('\n'),
       safe_metadata: {
         environment: 'sandbox'
       }
@@ -526,7 +552,14 @@ test('assistant query normalization redacts sensitive visible context before pro
   assert.match(query.page_context.visible_text, /Bearer \[redacted\]/);
   assert.match(query.page_context.visible_text, /api_key=\[redacted\]/);
   assert.equal(audit.redaction.visible_text_redacted, true);
-  assert.doesNotMatch(serialized, /sk_test_url_secret|sk_live_title_secret|abc\.def|abc\+DEF\/ghi==|sk_live_visible_secret|server_secret_hidden/);
+  assert.doesNotMatch(serialized, new RegExp([
+    stripeUrlKey,
+    stripeTitleKey,
+    stripeVisibleKey,
+    'abc\\.def',
+    'abc\\+DEF/ghi==',
+    'server_secret_hidden'
+  ].join('|'), 'u'));
 });
 
 test('assistant query normalization redacts cookie values before provider and history handling', () => {

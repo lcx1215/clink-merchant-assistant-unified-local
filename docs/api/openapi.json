@@ -3,12 +3,12 @@
   "info": {
     "title": "Customer Support Agent API",
     "version": "1.0.0",
-    "description": "Product-neutral support API. The host authenticates the caller and resolves identity server-side; browser-supplied identity is never authorization."
+    "description": "Product-neutral support API. Production callers go through the authenticated server-side gateway, which supplies GatewayBearer and ClientID; never expose those credentials in browser code. The loopback-only local-full demo uses a fixed demo identity and may omit them. The host resolves caller identity server-side; browser-supplied identity is never authorization."
   },
   "servers": [
     {
       "url": "http://localhost:19950",
-      "description": "Local demo; replace with the deployed gateway origin"
+      "description": "Loopback-only local demo with fixed demo identity; replace with the deployed gateway origin"
     }
   ],
   "security": [
@@ -177,8 +177,17 @@
   },
   "components": {
     "securitySchemes": {
-      "GatewayBearer": { "type": "http", "scheme": "bearer" },
-      "ClientID": { "type": "apiKey", "in": "header", "name": "ClientID" }
+      "GatewayBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Server-side gateway credential only. Never expose it to a browser."
+      },
+      "ClientID": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "ClientID",
+        "description": "Server-side gateway credential only. Never expose it to a browser."
+      }
     },
     "parameters": {
       "Limit": {
@@ -293,7 +302,12 @@
           "id": { "type": "string" },
           "title": { "type": "string" },
           "source": { "type": "string" },
-          "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "Public absolute HTTPS URL only. Reject URL credentials, IP literals, internal/local/test hosts, nonstandard ports, and credential-like path, query, or fragment values; the gateway validates these rules at runtime."
+          },
           "citation_allowed": { "const": true },
           "visibility": { "const": "customer" }
         },
@@ -307,7 +321,12 @@
           "title": { "type": "string" },
           "label": { "type": "string" },
           "kind": { "type": "string" },
-          "url": { "type": "string", "format": "uri", "pattern": "^https://" }
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "Public absolute HTTPS URL only. Reject URL credentials, IP literals, internal/local/test hosts, nonstandard ports, and credential-like path, query, or fragment values; the gateway validates these rules at runtime."
+          }
         },
         "additionalProperties": false
       },
@@ -317,7 +336,12 @@
         "properties": {
           "type": { "const": "open_url" },
           "label": { "type": "string" },
-          "url": { "type": "string", "format": "uri", "pattern": "^https://" }
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "Public absolute HTTPS URL only. Reject URL credentials, IP literals, internal/local/test hosts, nonstandard ports, and credential-like path, query, or fragment values; the gateway validates these rules at runtime."
+          }
         },
         "additionalProperties": false
       },
@@ -455,7 +479,12 @@
           "id": { "type": "string" },
           "source": { "type": "string" },
           "title": { "type": "string" },
-          "url": { "type": "string", "format": "uri", "pattern": "^https://" }
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "Public absolute HTTPS URL only. The gateway applies citation URL checks and omits unsafe URLs from conversation history."
+          }
         },
         "additionalProperties": false
       },

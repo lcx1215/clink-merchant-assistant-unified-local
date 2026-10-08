@@ -3240,7 +3240,7 @@ test('assistant API preserves a generated UUID as the context-card correlation I
 });
 
 test('assistant API sanitizes and bounds every replacement context-card string', async () => {
-  const secret = 'sk_live_context_card_secret_123456';
+  const secret = ['sk', 'live', 'context_card_secret_123456'].join('_');
   const email = 'context-card-customer@example.com';
   const oversized = 'q'.repeat(2_000);
   const server = createGatewayServer({
@@ -3277,7 +3277,8 @@ test('assistant API sanitizes and bounds every replacement context-card string',
     const [card] = body.cards;
 
     assert.equal(response.status, 200);
-    assert.doesNotMatch(JSON.stringify(body), /context-card-customer@example\.com|sk_live_context_card_secret_123456/u);
+    assert.equal(JSON.stringify(body).includes(email), false);
+    assert.equal(JSON.stringify(body).includes(secret), false);
     assert.equal(body.schema_version, 'assistant.context_cards.v1');
     assert.equal(body.request_id, null);
     assert.ok(card.id.length <= 120);

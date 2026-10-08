@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateLiteralAssignments } from './env-profile-verifier.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const requiredFiles = [
@@ -30,15 +31,15 @@ for (const relative of requiredFiles.filter(file => file.endsWith('.json'))) {
 }
 
 const localEnv = read('deploy/env/local-full.env');
-for (const line of [
-  'AGENT_LOCAL_DEMO_ENABLED=true',
-  'ASSISTANT_KNOWLEDGE_ENABLED=true',
-  'ASSISTANT_KNOWLEDGE_MODE=retrieval',
-  'ASSISTANT_SKILLS_ENABLED=false',
-  'ASSISTANT_SYSTEM_KNOWLEDGE_ENABLED=false',
-  'NACOS_ENABLED=false'
-]) {
-  if (!localEnv.includes(line)) failures.push(`local_env_missing:${line}`);
+for (const failure of validateLiteralAssignments(localEnv, {
+  AGENT_LOCAL_DEMO_ENABLED: 'true',
+  ASSISTANT_KNOWLEDGE_ENABLED: 'true',
+  ASSISTANT_KNOWLEDGE_MODE: 'retrieval',
+  ASSISTANT_SKILLS_ENABLED: 'false',
+  ASSISTANT_SYSTEM_KNOWLEDGE_ENABLED: 'false',
+  NACOS_ENABLED: 'false'
+})) {
+  failures.push(failure);
 }
 
 const manifest = JSON.parse(read('production-manifest.json'));

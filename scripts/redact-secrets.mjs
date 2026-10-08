@@ -23,6 +23,8 @@ export function redactSecrets(value) {
     )
     .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/giu, '[redacted GitHub token]')
     .replace(/\bgh[pousr]_[A-Za-z0-9]{20,255}\b/giu, '[redacted GitHub token]')
+    .replace(/\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]{12,}\b/giu, '[redacted provider key]')
+    .replace(/\bhttps?:\/\/[^\s/:@]+:[^\s/@]{4,}@[^ \s/]+/giu, '[redacted credential URL]')
     .replace(/sk-[A-Za-z0-9_-]{12,}/g, 'sk-[redacted]')
     .replace(/(?:AKIA|ASIA)[A-Z0-9]{16}/g, '[redacted-aws-key]');
 }

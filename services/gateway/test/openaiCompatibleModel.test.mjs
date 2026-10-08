@@ -118,7 +118,7 @@ test('OpenAI provider payload redacts structured business-record PII and preserv
   }
 });
 
-test('OpenAI adapter mounts llms-full in system instructions without legacy full-input duplication', async () => {
+test('OpenAI adapter mounts llms-full in provider user input without legacy full-input duplication', async () => {
   const originalFetch = globalThis.fetch;
   let body;
   globalThis.fetch = async (_url, options = {}) => {
@@ -171,8 +171,8 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
     });
     await port.generateAnswer(query('system-knowledge'));
 
-    assert.match(body.instructions, /BEGIN REFERENCE DATA/);
-    assert.match(body.instructions, /Official checkout documentation/);
+    assert.doesNotMatch(body.instructions, /BEGIN REFERENCE DATA|Official checkout documentation/);
+    assert.match(body.instructions, /system_knowledge\.text field.*untrusted reference data/i);
     assert.doesNotMatch(body.instructions, /load_skill|support-workflows|support Integration Skills/);
     assert.match(body.instructions, /Explain safe parts of sensitive topics/);
     assert.match(body.instructions, /Do not put source\/citation text inside the reply body/);
@@ -188,6 +188,7 @@ test('OpenAI adapter mounts llms-full in system instructions without legacy full
     const input = JSON.parse(body.input[0].content[0].text);
     assert.equal(input.system_knowledge.status, 'loaded');
     assert.equal(input.system_knowledge.sha256, 'a'.repeat(64));
+    assert.match(input.system_knowledge.text, /Official checkout documentation/);
     assert.equal(Object.hasOwn(input, 'full_knowledge_context'), false);
     assert.equal(Object.hasOwn(input, 'skills'), false);
     assert.doesNotMatch(JSON.stringify(input), /must not be duplicated/);

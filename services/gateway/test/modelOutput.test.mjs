@@ -63,6 +63,7 @@ test('normal and degraded answer audits expose only customer-visible knowledge m
 });
 
 test('remote model replies redact credentials and customer contact data before projection', () => {
+  const stripeSecret = ['sk', 'live', 'output-secret-123456'].join('_');
   const config = {
     assistant: { knowledgeBase: 'Customer Support', confidenceThreshold: 0.68 },
     modelGateway: { structuredOutput: true },
@@ -79,7 +80,7 @@ test('remote model replies redact credentials and customer contact data before p
     config,
     grounding,
     rawText: JSON.stringify({
-      reply: 'Contact alice.customer@example.com at 4155552671. Token sk_live_output-secret-123456. Authorization: Bearer output-bearer-secret',
+      reply: 'Contact alice.customer@example.com at 4155552671. Token ' + stripeSecret + '. Authorization: Bearer output-bearer-secret',
       citation_ids: []
     }),
     latencyMs: 1,

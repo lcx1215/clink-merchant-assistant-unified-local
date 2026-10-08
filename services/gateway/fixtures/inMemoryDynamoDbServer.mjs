@@ -2,10 +2,13 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 
 const CONTENT_TYPE = 'application/x-amz-json-1.0';
+const MAX_REQUEST_BODY_BYTES = 1_048_576;
 
-export async function startInMemoryDynamoDbServer({
-  host = '127.0.0.1'
-} = {}) {
+export async function startInMemoryDynamoDbServer(options = {}) {
+  const host = options.host || '127.0.0.1';
+  if (host !== '127.0.0.1') {
+    throw new Error('fixture_host_must_be_ipv4_loopback');
+  }
   const tables = new Map();
   const requests = [];
   const server = http.createServer(async (req, res) => {
@@ -14,7 +17,17 @@ export async function startInMemoryDynamoDbServer({
     }
 
     const target = String(req.headers['x-amz-target'] || '').split('.').pop();
-    const input = await readJsonBody(req);
+    let input;
+    try {
+      input = await readJsonBody(req);
+    } catch (error) {
+      return sendError(
+        res,
+        Number(error?.statusCode || 400),
+        error?.statusCode === 413 ? 'RequestEntityTooLarge' : 'ValidationException',
+        error?.statusCode === 413 ? 'Request body exceeds the fixture limit' : 'Invalid request body'
+      );
+    }
     requests.push({ target, input: structuredClone(input) });
 
     try {
@@ -484,7 +497,21 @@ function serviceError(name, message, details = {}) {
 
 async function readJsonBody(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let totalBytes = 0;
+  let oversized = false;
+  for await (const chunk of req) {
+    totalBytes += chunk.byteLength;
+    if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+      oversized = true;
+      continue;
+    }
+    chunks.push(chunk);
+  }
+  if (oversized) {
+    const error = new Error('fixture_request_body_too_large');
+    error.statusCode = 413;
+    throw error;
+  }
   const body = Buffer.concat(chunks).toString('utf8');
   return body ? JSON.parse(body) : {};
 }

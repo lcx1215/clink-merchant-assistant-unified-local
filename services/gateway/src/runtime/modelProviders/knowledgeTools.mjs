@@ -187,7 +187,7 @@ export function createKnowledgeToolSession({
         if (!id) continue;
         searchDocumentIds.add(id);
         const mountId = String(item?.mount_id || '');
-        searchDocuments.set(`${mountId}:${id}`, {
+        searchDocuments.set(knowledgeEvidenceKey({ mount_id: mountId }, id), {
           id,
           document_id: String(item?.document_id || item?.id || ''),
           canonical_id: id,
@@ -551,7 +551,7 @@ function knowledgeEvidenceKey(document = {}, id = '') {
   const mount = String(
     document.mount_id || document.source || document.sourcePath || 'unmounted'
   ).trim();
-  return `${mount}\u0000${id}`;
+  return JSON.stringify([mount, id]);
 }
 
 function stableJson(value) {

@@ -24,7 +24,7 @@ const REQUIRED_CONTEXT_FIELDS = [
 ];
 
 const SENSITIVE_KEY_RE = /(?:secret|token|password|passwd|cookie|authorization|api[_-]?key|signing|credential|otp|private[_-]?key|session|\bsid\b|(?:customer|user|contact|recipient|account[\s_-]?holder|applicant|full|first|middle|last|given|family|display)[\s_-]?(?:name|first[\s_-]?name|middle[\s_-]?name|last[\s_-]?name)|^name$|(?:email|e[\s_-]?mail|phone|mobile|telephone|tel|fax|address|ip[\s_-]?address|zip(?:[\s_-]?code)?|postal[\s_-]?code)|(?:mailing|billing|shipping|postal|street|home|work)[\s_-]?address|(?:date[\s_-]?of[\s_-]?birth|birth[\s_-]?date|birthdate|dob|ssn|social[\s_-]?security(?:[\s_-]?number)?|passport(?:[\s_-]?number)?|national[\s_-]?id|government[\s_-]?id|tax[\s_-]?id|drivers?[\s_-]?license)|(?:tenant|account|user|customer|client|contact|case|request|record|order|transaction|profile|subscription)[\s_-]?(?:id|no\.?|number))/i;
-const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk-proj-[a-z0-9_-]{12,}|sk_(live|test)_|pk_(live|test)_|github_pat_[a-z0-9_]{20,}|gh[pousr]_[a-z0-9]{20,255}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
+const SENSITIVE_VALUE_RE = /(bearer\s+[a-z0-9._~+/-]+=*|server_secret_|sk-proj-[a-z0-9_-]{12,}|sk-ant-[a-z0-9_-]{12,}|(?:sk|rk)_(live|test)_|pk_(live|test)_|github_pat_[a-z0-9_]{20,}|gh[pousr]_[a-z0-9]{20,255}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----)/i;
 const SENSITIVE_TEXT_REPLACEMENTS = [
   [
     /(^|[^\w-])((?:["']?(?:proxy-authorization|authorization)["']?[ \t]*[:=][ \t]*))(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\r\n]*)/gimu,
@@ -51,6 +51,7 @@ const SENSITIVE_TEXT_REPLACEMENTS = [
   [/bearer\s+[a-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
   [/server_secret_(?!\[redacted\])[a-z0-9._-]+/gi, 'server_secret_[redacted]'],
   [/sk-proj-[a-z0-9_-]{12,}/gi, 'sk-proj-[redacted]'],
+  [/sk-ant-[a-z0-9_-]{12,}/gi, 'sk-ant-[redacted]'],
   [/github_pat_[a-z0-9_]{20,}/gi, 'github_pat_[redacted]'],
   [/\bgh[pousr]_[a-z0-9]{20,255}\b/gi, '[redacted GitHub token]'],
   [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, '[redacted AWS access key]'],
@@ -79,11 +80,13 @@ const KNOWLEDGE_SENSITIVE_TEXT_REPLACEMENTS = [
   ],
   [/bearer\s+[a-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
   [/server_secret_(?!\[redacted\])[a-z0-9._-]+/gi, 'server_secret_[redacted]'],
+  [/sk-ant-[a-z0-9_-]{12,}/gi, 'sk-ant-[redacted]'],
   [/sk-proj-[a-z0-9_-]{12,}/gi, 'sk-proj-[redacted]'],
   [/github_pat_[a-z0-9_]{20,}/gi, 'github_pat_[redacted]'],
   [/\bgh[pousr]_[a-z0-9]{20,255}\b/gi, '[redacted GitHub token]'],
   [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, '[redacted AWS access key]'],
-  [/\b(?:sk|pk)_(?:live|test)_[a-z0-9._-]+\b/gi, '[redacted]'],
+  [/\b(?:sk|rk|pk)_(?:live|test)_[a-z0-9._-]+\b/gi, '[redacted]'],
+  [/\bhttps?:\/\/[^\s/:@]+:[^\s/@]{4,}@[^ \s/]+/gi, '[redacted credential URL]'],
   [/-----BEGIN\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:[A-Z0-9-]+\s+)?PRIVATE\s+KEY-----/gi, '[redacted private key]'],
   [/(^|[^\w-])((?:set-cookie|cookie)\s*[:=]\s*)[^\r\n]*/gim, '$1$2[redacted]'],
   [/(^|[^\w-])((?:proxy-authorization|authorization)\s*[:=]\s*)basic\s+[a-z0-9+/]+={0,2}/gim, '$1$2[redacted]'],
@@ -242,7 +245,12 @@ export function sanitizeBusinessContextForModel(context = {}) {
 
 function safeBusinessContextSource(value) {
   const source = String(value ?? '').trim();
-  if (!/^[a-z0-9_-]{1,40}(?::[a-z0-9_-]{1,40}){0,3}$/iu.test(source)) {
+  if (
+    !/^[a-z0-9_-]{1,40}(?::[a-z0-9_-]{1,40}){0,3}$/iu.test(source)
+    || source.split(':').some((segment) => (
+      /(?:^|[_-])(?:api[_-]?key|authorization|cookie|credential|password|passwd|private[_-]?key|secret(?:[_-]?key)?|token)(?:$|[_-])/iu.test(segment)
+    ))
+  ) {
     return 'unknown';
   }
   return SENSITIVE_VALUE_RE.test(source) ? 'unknown' : source;

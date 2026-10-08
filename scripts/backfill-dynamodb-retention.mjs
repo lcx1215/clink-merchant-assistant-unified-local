@@ -27,10 +27,69 @@ export function backfillExpiryForItem(item, retentionDays) {
   const timestamp = originalTimestamp(item, entityType);
   const parsedMs = Date.parse(timestamp || '');
   if (!Number.isFinite(parsedMs)) {
-    throw new Error('retention_original_timestamp_unavailable');
+    const error = new Error('retention_original_timestamp_unavailable');
+    error.code = 'retention_original_timestamp_unavailable';
+    throw error;
   }
   const baseSeconds = Math.floor(parsedMs / 1000);
   return baseSeconds + retentionDays * DAY_SECONDS;
+}
+
+export async function backfillRetentionTable({
+  client,
+  tableName,
+  retentionDays,
+  apply = false
+}) {
+  const totals = {
+    scanned: 0,
+    eligible: 0,
+    updated: 0,
+    skipped: 0,
+    invalid_timestamp: 0
+  };
+  let ExclusiveStartKey;
+  do {
+    const page = await client.send(new ScanCommand({
+      TableName: tableName,
+      ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
+    }));
+    for (const item of page.Items || []) {
+      totals.scanned += 1;
+      let expiresAt;
+      try {
+        expiresAt = backfillExpiryForItem(item, retentionDays);
+      } catch (error) {
+        if (error?.code !== 'retention_original_timestamp_unavailable') throw error;
+        totals.invalid_timestamp += 1;
+        continue;
+      }
+      if (expiresAt === null) {
+        totals.skipped += 1;
+        continue;
+      }
+      totals.eligible += 1;
+      if (!apply) continue;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName: tableName,
+          Key: { pk: item.pk, sk: item.sk },
+          UpdateExpression: 'SET expires_at = :expires_at',
+          ConditionExpression: 'attribute_not_exists(expires_at)',
+          ExpressionAttributeValues: { ':expires_at': { N: String(expiresAt) } }
+        }));
+        totals.updated += 1;
+      } catch (error) {
+        if (error?.name === 'ConditionalCheckFailedException') {
+          totals.skipped += 1;
+        } else {
+          throw error;
+        }
+      }
+    }
+    ExclusiveStartKey = page.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return totals;
 }
 
 async function main() {
@@ -51,47 +110,22 @@ async function main() {
   }
 
   const client = createDynamoDbClient(config.dynamoDb);
-  const totals = { scanned: 0, eligible: 0, updated: 0, skipped: 0 };
-  let ExclusiveStartKey;
+  let totals;
   try {
-    do {
-      const page = await client.send(new ScanCommand({
-        TableName: tableName,
-        ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
-      }));
-      for (const item of page.Items || []) {
-        totals.scanned += 1;
-        const expiresAt = backfillExpiryForItem(item, retentionDays);
-        if (expiresAt === null) {
-          totals.skipped += 1;
-          continue;
-        }
-        totals.eligible += 1;
-        if (!apply) continue;
-        try {
-          await client.send(new UpdateItemCommand({
-            TableName: tableName,
-            Key: { pk: item.pk, sk: item.sk },
-            UpdateExpression: 'SET expires_at = :expires_at',
-            ConditionExpression: 'attribute_not_exists(expires_at)',
-            ExpressionAttributeValues: { ':expires_at': { N: String(expiresAt) } }
-          }));
-          totals.updated += 1;
-        } catch (error) {
-          if (error?.name === 'ConditionalCheckFailedException') {
-            totals.skipped += 1;
-          } else {
-            throw error;
-          }
-        }
-      }
-      ExclusiveStartKey = page.LastEvaluatedKey;
-    } while (ExclusiveStartKey);
+    totals = await backfillRetentionTable({
+      client,
+      tableName,
+      retentionDays,
+      apply
+    });
   } finally {
     client.destroy();
   }
 
   console.log(JSON.stringify({ mode: apply ? 'apply' : 'dry-run', table: tableName, retention_days: retentionDays, ...totals }));
+  if (totals.invalid_timestamp > 0) {
+    throw new Error(`retention_backfill_invalid_original_timestamps:${totals.invalid_timestamp}`);
+  }
 }
 
 function originalTimestamp(item, entityType) {

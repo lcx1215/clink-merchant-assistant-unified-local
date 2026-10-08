@@ -6,6 +6,10 @@ import {
 } from '../src/agent/publicSources.mjs';
 
 test('public citation URLs require credential-free HTTPS on public hostnames', () => {
+  const stripePathKey = ['sk', 'live', 'path-secret'].join('_');
+  const stripeQueryKey = ['sk', 'live', 'query-secret'].join('_');
+  const stripeDoubleEncodedKey = ['sk', 'live', 'double-encoded-secret'].join('_');
+  const stripeFragmentKey = ['sk', 'test', 'fragment-secret'].join('_');
   assert.equal(
     normalizePublicDocumentationUrl('https://docs.example.com/guide'),
     'https://docs.example.com/guide'
@@ -36,10 +40,10 @@ test('public citation URLs require credential-free HTTPS on public hostnames', (
     'https://docs.example.com/guide?X-API-Key=synthetic-api-key',
     'https://docs.example.com/guide?client%5Fsecret=synthetic-encoded-client-secret',
     'https://docs.example.com/guide?X-Amz-Credential=synthetic-key%2Fscope&X-Amz-Signature=synthetic-signature',
-    'https://docs.example.com/sk_live_path-secret',
-    'https://docs.example.com/guide?download=sk_live_query-secret',
-    'https://docs.example.com/guide?download=%2573k_live_double-encoded-secret',
-    'https://docs.example.com/guide#section/sk_test_fragment-secret',
+    'https://docs.example.com/' + stripePathKey,
+    'https://docs.example.com/guide?download=' + stripeQueryKey,
+    'https://docs.example.com/guide?download=%2573k_' + stripeDoubleEncodedKey.slice(3),
+    'https://docs.example.com/guide#section/' + stripeFragmentKey,
     'https://docs.example.com/guide?%2561ccess_token=double-encoded-sensitive-key',
     'https://docs.example.com/guide#section?%2561ccess_token=double-encoded-sensitive-fragment-key',
     'https://docs.example.com/guide?download=Bearer%20synthetic.bearer.token',

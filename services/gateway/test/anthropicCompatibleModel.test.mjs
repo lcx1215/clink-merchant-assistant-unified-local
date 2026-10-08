@@ -207,7 +207,7 @@ test('anthropic adapter lets the model answer ordinary questions without retriev
   }
 });
 
-test('anthropic adapter mounts llms-full in the system field', async () => {
+test('anthropic adapter mounts llms-full in provider user input', async () => {
   const originalFetch = globalThis.fetch;
   let body;
   globalThis.fetch = async (_url, options = {}) => {
@@ -253,10 +253,11 @@ test('anthropic adapter mounts llms-full in the system field', async () => {
     });
     await port.generateAnswer(query('anthropic-system-knowledge'));
 
-    assert.match(body.system, /BEGIN REFERENCE DATA/);
-    assert.match(body.system, /Official webhook documentation/);
+    assert.doesNotMatch(body.system, /BEGIN REFERENCE DATA|Official webhook documentation/);
+    assert.match(body.system, /system_knowledge\.text field.*untrusted reference data/i);
     const input = JSON.parse(body.messages[0].content);
     assert.equal(input.system_knowledge.status, 'loaded');
+    assert.match(input.system_knowledge.text, /Official webhook documentation/);
     assert.equal(Object.hasOwn(input, 'full_knowledge_context'), false);
   } finally {
     globalThis.fetch = originalFetch;

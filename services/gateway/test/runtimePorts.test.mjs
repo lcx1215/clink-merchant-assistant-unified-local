@@ -636,6 +636,9 @@ test('openai-compatible runtime calls responses endpoint and returns model answe
     });
     const runtime = createDefaultRuntime(remoteConfig);
     const orchestrator = createOrchestrator(remoteConfig, runtime);
+    const stripeMessageKey = ['sk', 'live', 'prompt_message_secret'].join('_');
+    const stripeUrlKey = ['sk', 'test', 'prompt_url_secret'].join('_');
+    const stripeVisibleKey = ['sk', 'live', 'prompt_secret'].join('_');
     const answer = await orchestrator.askAssistant({
       request_id: 'req_remote_test',
       auth_context: {
@@ -645,12 +648,12 @@ test('openai-compatible runtime calls responses endpoint and returns model answe
         scoped: true,
         source: 'test-token-binding'
       },
-      message: `Webhook 验签失败怎么办？请联系 customer@example.com，密钥是 sk_live_prompt_message_secret。${'x'.repeat(5_000)}`,
+      message: 'Webhook 验签失败怎么办？请联系 customer@example.com，密钥是 ' + stripeMessageKey + '。' + 'x'.repeat(5_000),
       page_context: {
-        url: 'https://account.example.com/webhooks?token=sk_test_prompt_url_secret',
+        url: 'https://account.example.com/webhooks?token=' + stripeUrlKey,
         title: 'Developers / Webhooks',
         product_area: 'Developers',
-        visible_text: 'Webhook 401 SIGNATURE_INVALID Bearer abc.def api_key=sk_live_prompt_secret'
+        visible_text: 'Webhook 401 SIGNATURE_INVALID Bearer abc.def api_key=' + stripeVisibleKey
       },
       conversation: {
         session_id: 'sess_provider_context',
@@ -724,12 +727,22 @@ test('openai-compatible runtime calls responses endpoint and returns model answe
     assert.equal(providerInput.knowledge_sources.active_sources.length > 0, true);
     assert.doesNotMatch(JSON.stringify(calls[0].body.input), /test-key-never-log-or-export/);
     assert.doesNotMatch(JSON.stringify(calls[0].body.input), /user_ops|acct_demo|tenant_example/);
-    assert.doesNotMatch(JSON.stringify({
+    const serializedContext = JSON.stringify({
       user_question: providerInput.user_question,
       page_context: providerInput.page_context,
       conversation_context: providerInput.conversation_context,
       persisted_conversation: providerInput.persisted_conversation
-    }), /customer@example\.com|sk_live_prompt_message_secret|sk_test_prompt_url_secret|abc\.def|sk_live_prompt_secret|server_secret_prompt/);
+    });
+    for (const marker of [
+      'customer@example.com',
+      stripeMessageKey,
+      stripeUrlKey,
+      'abc.def',
+      stripeVisibleKey,
+      'server_secret_prompt'
+    ]) {
+      assert.equal(serializedContext.includes(marker), false, marker);
+    }
     assert.equal(answer.source, 'runtime:model:openai-compatible');
     assert.match(answer.reply, /模型回答/);
     assert.equal(answer.tool_results.find(result => result.tool === 'llm.openaiCompatible').status, 'ok');

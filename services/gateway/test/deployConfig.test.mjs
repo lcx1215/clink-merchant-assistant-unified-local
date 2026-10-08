@@ -6,8 +6,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from '../src/config.mjs';
 import { assertRuntimeConfigReady } from '../src/server.mjs';
+import { validateLiteralAssignments } from '../../../scripts/env-profile-verifier.mjs';
 
 const packageRoot = path.resolve(import.meta.dirname, '../../..');
+
+test('full-local profile verification ignores comments and rejects duplicate or ineffective assignments', () => {
+  const expected = { AGENT_LOCAL_DEMO_ENABLED: 'true', NACOS_ENABLED: 'false' };
+  assert.deepEqual(validateLiteralAssignments([
+    '# AGENT_LOCAL_DEMO_ENABLED=false',
+    'AGENT_LOCAL_DEMO_ENABLED=true',
+    'NACOS_ENABLED=false'
+  ].join('\n'), expected), []);
+  assert.deepEqual(validateLiteralAssignments([
+    '# AGENT_LOCAL_DEMO_ENABLED=true',
+    'AGENT_LOCAL_DEMO_ENABLED=false',
+    'AGENT_LOCAL_DEMO_ENABLED=true'
+  ].join('\n'), expected), [
+    'local_env_duplicate:AGENT_LOCAL_DEMO_ENABLED',
+    'local_env_missing:NACOS_ENABLED'
+  ]);
+});
 
 function read(relativePath) {
   return fs.readFileSync(path.join(packageRoot, relativePath), 'utf8');
@@ -325,6 +343,50 @@ test('upload secret scanner detects AWS temporary credentials and secret-key ass
   }
 });
 
+test('upload secret scanner detects npm, Stripe, URL-userinfo, and lowercase AWS credentials without leaking values', () => {
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-credential-scan-'));
+  const safeDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-safe-placeholder-'));
+  const scanner = path.join(packageRoot, 'scripts/scan-secrets.sh');
+  const npmToken = ['npm', 'synthetic', 'auth', 'token', '1234567890'].join('_');
+  const stripeSecret = ['sk', 'live', 'syntheticSecret123456789'].join('_');
+  const stripeRestricted = ['rk', 'test', 'syntheticRestricted123456789'].join('_');
+  const password = 'syntheticUrlPassword123456';
+  const credentialUrl = 'https://' + 'service:' + password + '@models.example.test/v1';
+  const awsSecret = 'syntheticAwsSecretValueWhichIsLongEnough123';
+  fs.writeFileSync(
+    path.join(temporaryDirectory, '.npmrc'),
+    ['//registry.npmjs.org/:_authToken=', npmToken].join('')
+  );
+  fs.writeFileSync(path.join(temporaryDirectory, 'provider.env'), [
+    'STRIPE_SECRET=' + stripeSecret,
+    'STRIPE_RESTRICTED=' + stripeRestricted,
+    'MODEL_ENDPOINT=' + credentialUrl,
+    'aws_secret_access_key=' + awsSecret
+  ].join('\n'));
+  fs.writeFileSync(
+    path.join(safeDirectory, '.npmrc'),
+    '//registry.npmjs.org/:_authToken=${' + 'NPM_TOKEN}'
+  );
+
+  try {
+    const scan = spawnSync('/bin/bash', [scanner, temporaryDirectory], { encoding: 'utf8' });
+    const output = `${scan.stdout}${scan.stderr}`;
+    assert.equal(scan.status, 1, output);
+    assert.match(output, /\.npmrc/u);
+    assert.match(output, /provider\.env/u);
+    assert.doesNotMatch(
+      output,
+      new RegExp([npmToken, stripeSecret, stripeRestricted, password, awsSecret].join('|'), 'u')
+    );
+
+    const safeScan = spawnSync('/bin/bash', [scanner, safeDirectory], { encoding: 'utf8' });
+    assert.equal(safeScan.status, 0, safeScan.stderr || safeScan.stdout);
+  } finally {
+    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    fs.rmSync(safeDirectory, { recursive: true, force: true });
+  }
+});
+
 test('the public API is versioned and transport-neutral', () => {
   const server = read('services/gateway/src/server.mjs');
   const delivery = readJson('production-manifest.json');
@@ -336,6 +398,17 @@ test('the public API is versioned and transport-neutral', () => {
     'POST /v1/assistant/context-cards'
   ]);
   assert.equal(api.openapi, '3.1.0');
+  assert.match(api.info.description, /never expose those credentials in browser code/u);
+  assert.match(api.servers[0].description, /loopback-only local demo with fixed demo identity/iu);
+  assert.match(api.components.securitySchemes.GatewayBearer.description, /server-side gateway credential only/iu);
+  for (const schema of ['Evidence', 'Source', 'Action']) {
+    assert.match(api.components.schemas[schema].properties.url.description, /internal\/local\/test hosts/u);
+    assert.match(api.components.schemas[schema].properties.url.description, /credential-like path, query, or fragment/u);
+  }
+  assert.match(
+    api.components.schemas.ConversationKnowledge.properties.url.description,
+    /public absolute HTTPS URL only.*citation URL checks/iu
+  );
   assert.deepEqual(Object.keys(api.paths).sort(), [
     '/v1/assistant/context-cards',
     '/v1/assistant/conversations',
@@ -359,7 +432,9 @@ test('deployment image stays stateless, non-root, and limited to the agent packa
     assert.match(dockerfile, /COPY .*knowledge/);
     assert.match(dockerfile, /COPY .*docs\/api\/openapi\.json/);
     assert.match(dockerfile, /COPY .*backfill-dynamodb-retention\.mjs/);
+    assert.doesNotMatch(dockerfile, /COPY .*deploy\/env/);
     assert.doesNotMatch(dockerfile, /docker[.]sock|argocd|kubectl|helm/i);
   }
+  assert.match(read('.dockerignore'), /\*\*\/deploy\/env\/\*\.env/u);
   assert.match(read('deploy/start.sh'), /local-full/);
 });

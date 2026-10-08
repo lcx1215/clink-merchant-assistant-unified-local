@@ -13,9 +13,12 @@ for pattern in \
   'gh[pousr]_[A-Za-z0-9_]{20,255}' \
   'github_pat_[A-Za-z0-9_]{20,}' \
   'sk-[A-Za-z0-9_-]{20,}' \
+  '\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]{12,}\b' \
+  '(?i)_authToken[[:space:]]*=[[:space:]]*"?[A-Za-z0-9._~-]{12,}' \
+  '(?i)https?://[^[:space:]/:@]+:[^[:space:]/@]{8,}@[^[:space:]/]+' \
   'AKIA[0-9A-Z]{16}' \
   'ASIA[0-9A-Z]{16}' \
-  "(AWS|DYNAMODB)_SECRET_ACCESS_KEY[[:space:]]*=[[:space:]]*[\"']?[A-Za-z0-9/+=_-]{16,}" \
+  "(?i)(AWS|DYNAMODB)_SECRET_ACCESS_KEY[[:space:]]*=[[:space:]]*[\"']?[A-Za-z0-9/+=_-]{16,}" \
   '-----BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----'
 do
   if hits="$(rg -I -n --with-filename --no-heading --hidden --no-ignore \

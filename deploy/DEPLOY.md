@@ -30,6 +30,8 @@ The Agent listens on port `19950`. In a second terminal, run `node integrations/
 
 Optional adapters for identity, persistence, service discovery, business data, and observability are host-owned. None is required to run the local package. Do not enable an adapter until its credentials, permissions, retention, and failure behavior have been reviewed.
 
+Container images intentionally exclude tracked deploy/env/*.env profiles. Set ENV_NAME and inject the selected runtime settings and secrets through the deployment platform; do not copy profile templates or credentials into the image.
+
 ## Network and secrets
 
 - Keep API keys and provider credentials out of source, browser code, logs, and knowledge files.

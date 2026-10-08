@@ -100,3 +100,21 @@ test('frontend context redaction removes literal classic and fine-grained GitHub
   assert.doesNotMatch(redacted, new RegExp(`${classicToken}|${fineGrainedToken}`, 'u'));
   assert.equal((redacted.match(/\[redacted GitHub token\]/gu) || []).length, 2);
 });
+
+test('frontend context redaction removes Stripe restricted keys and URL userinfo', () => {
+  const secretKeys = [
+    ['sk', 'live', 'syntheticSecret123456789'].join('_'),
+    ['rk', 'test', 'syntheticRestrictedSecret123456'].join('_')
+  ];
+  const password = 'syntheticUrlPassword123';
+  const input = [
+    'const secret = ' + secretKeys[0],
+    'const restricted = ' + secretKeys[1],
+    'const endpoint = ' + 'https://' + 'svc:' + password + '@models.example.test/v1'
+  ].join('\n');
+  const redacted = redactSecrets(input);
+
+  assert.doesNotMatch(redacted, new RegExp([...secretKeys, password].join('|'), 'u'));
+  assert.match(redacted, /redacted provider key/u);
+  assert.match(redacted, /redacted credential URL/u);
+});
