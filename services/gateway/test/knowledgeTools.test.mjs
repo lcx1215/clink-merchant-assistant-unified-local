@@ -14,6 +14,7 @@ import { createDefaultRuntime } from '../src/runtime/defaultRuntime.mjs';
 import { buildProviderInput } from '../src/runtime/modelProviders/common.mjs';
 import {
   createKnowledgeToolSession,
+  mergeKnowledgeEvidence,
   openAIKnowledgeTools,
   shouldForceKnowledgeSearch
 } from '../src/runtime/modelProviders/knowledgeTools.mjs';
@@ -139,6 +140,76 @@ test('model knowledge tools redact private documents and reject internal workflo
   await assert.rejects(session.execute('load_skill', { id: 'private-runbook' }), {
     code: 'llm_knowledge_tool_unknown'
   });
+});
+
+test('model-supplied knowledge tool arguments are bounded and schema-checked before adapter calls', async () => {
+  let adapterCalls = 0;
+  const knowledgePort = {
+    async listMounts() { adapterCalls += 1; return { mounts: [] }; },
+    async search() { adapterCalls += 1; return { results: [] }; },
+    async loadDocument() { adapterCalls += 1; return { document: null }; }
+  };
+  const session = createKnowledgeToolSession({ knowledgePort });
+  const invalidCalls = [
+    ['list_knowledge_mounts', { unexpected: true }],
+    ['search_knowledge', { query: 'support', mount_ids: ['a', 'b', 'c', 'd', 'e'] }],
+    ['search_knowledge', { query: ['wrong', 'type'] }],
+    ['search_knowledge', { query: 'x'.repeat(8_200) }],
+    ['load_knowledge_document', { id: 'document-1', include_adjacent: 'true' }],
+    ['load_knowledge_document', { id: 'document-1', extra: 'not-allowed' }]
+  ];
+
+  for (const [name, args] of invalidCalls) {
+    const result = JSON.parse(await session.execute(name, args));
+    assert.equal(result.status, 'recoverable_error');
+    assert.equal(result.error_code, 'llm_knowledge_tool_arguments_invalid');
+  }
+  assert.equal(adapterCalls, 0);
+});
+
+test('knowledge evidence with the same document ID stays distinct across mounts', async () => {
+  const documentsByMount = {
+    mount_a: {
+      id: 'shared-document-id',
+      canonical_id: 'shared-canonical-id',
+      document_id: 'shared-document-id',
+      mount_id: 'mount-a',
+      title: 'Mount A support article',
+      content: 'Evidence from mount A.',
+      visibility: 'customer',
+      url: 'https://docs.example.com/mount-a'
+    },
+    mount_b: {
+      id: 'shared-document-id',
+      canonical_id: 'shared-canonical-id',
+      document_id: 'shared-document-id',
+      mount_id: 'mount-b',
+      title: 'Mount B support article',
+      content: 'Evidence from mount B.',
+      visibility: 'customer',
+      url: 'https://docs.example.com/mount-b'
+    }
+  };
+  const session = createKnowledgeToolSession({
+    knowledgePort: {
+      async listMounts() { return { mounts: [] }; },
+      async search({ mount_ids = [] }) {
+        return { results: mount_ids.map(id => documentsByMount[`mount_${id.at(-1)}`]) };
+      },
+      async loadDocument() { return { document: null }; }
+    }
+  });
+
+  await session.execute('search_knowledge', { query: 'shared', mount_ids: ['a'] });
+  await session.execute('search_knowledge', { query: 'shared', mount_ids: ['b'] });
+  const merged = mergeKnowledgeEvidence([], session.evidence);
+
+  assert.equal(session.evidence.length, 2);
+  assert.deepEqual(merged.map(document => document.mount_id).sort(), ['mount-a', 'mount-b']);
+  assert.deepEqual(merged.map(document => document.url).sort(), [
+    'https://docs.example.com/mount-a',
+    'https://docs.example.com/mount-b'
+  ]);
 });
 
 test('model knowledge tools recheck identity scope on every adapter result', async () => {

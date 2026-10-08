@@ -21,14 +21,15 @@ const CUSTOMER_DATA_TYPES = new Set([
   'conversation_list_index'
 ]);
 
-export function backfillExpiryForItem(item, retentionDays, nowMs = Date.now()) {
+export function backfillExpiryForItem(item, retentionDays) {
   const entityType = item?.entity_type?.S;
   if (!CUSTOMER_DATA_TYPES.has(entityType) || item.expires_at) return null;
   const timestamp = originalTimestamp(item, entityType);
   const parsedMs = Date.parse(timestamp || '');
-  const baseSeconds = Number.isFinite(parsedMs)
-    ? Math.floor(parsedMs / 1000)
-    : Math.floor(nowMs / 1000);
+  if (!Number.isFinite(parsedMs)) {
+    throw new Error('retention_original_timestamp_unavailable');
+  }
+  const baseSeconds = Math.floor(parsedMs / 1000);
   return baseSeconds + retentionDays * DAY_SECONDS;
 }
 
@@ -96,21 +97,27 @@ async function main() {
 function originalTimestamp(item, entityType) {
   if (entityType === 'conversation_list_marker') {
     const latest = parseJson(item.latest_turn_json?.S);
-    return latest?.received_at || item.updated_at?.S || item.created_at?.S;
+    return firstValidTimestamp(latest?.received_at, item.updated_at?.S, item.created_at?.S);
   }
   if (entityType === 'conversation_list_index') {
     const summary = parseJson(item.summary_json?.S);
-    return summary?.updated_at || summary?.created_at;
+    return firstValidTimestamp(summary?.updated_at, summary?.created_at);
   }
   if (entityType === 'run') {
     const run = parseJson(item.run_json?.S);
-    return item.created_at?.S || run?.created_at;
+    return firstValidTimestamp(item.created_at?.S, run?.created_at);
   }
-  return item.received_at?.S
-    || item.created_at?.S
-    || item.reserved_at?.S
-    || item.completed_at?.S
-    || item.updated_at?.S;
+  return firstValidTimestamp(
+    item.received_at?.S,
+    item.created_at?.S,
+    item.reserved_at?.S,
+    item.completed_at?.S,
+    item.updated_at?.S
+  );
+}
+
+function firstValidTimestamp(...values) {
+  return values.find(value => typeof value === 'string' && Number.isFinite(Date.parse(value))) || '';
 }
 
 function parseJson(value) {

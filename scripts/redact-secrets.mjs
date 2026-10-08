@@ -21,6 +21,8 @@ export function redactSecrets(value) {
       /(["']?\b[A-Za-z0-9_-]*(?:api[_-]?key|secret|token|password|authorization|cookie|credential|otp|private[_-]?key|signing[_-]?key)[A-Za-z0-9_-]*["']?\s*[:=]\s*)(?:(["'`])(?:\\.|(?!\2)[\s\S])*?\2|([^\s,;]+))/giu,
       (_match, prefix, quote) => `${prefix}${quote || ''}[redacted]${quote || ''}`
     )
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/giu, '[redacted GitHub token]')
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,255}\b/giu, '[redacted GitHub token]')
     .replace(/sk-[A-Za-z0-9_-]{12,}/g, 'sk-[redacted]')
     .replace(/(?:AKIA|ASIA)[A-Z0-9]{16}/g, '[redacted-aws-key]');
 }

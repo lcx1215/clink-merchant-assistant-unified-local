@@ -10,6 +10,10 @@ import {
 } from './agent/assistantFlow.mjs';
 import { localizedText } from './agent/language.mjs';
 import { sanitizePageContextText } from './agent/contextAudit.mjs';
+import {
+  customerVisibleReply,
+  hasUnsafeExecutionClaim
+} from './runtime/modelOutput.mjs';
 import { createDefaultRuntime } from './runtime/defaultRuntime.mjs';
 import { createEventLoopMonitor } from './runtime/eventLoopMonitor.mjs';
 import { createNacosRegistrar } from './runtime/nacosRegistration.mjs';
@@ -346,7 +350,7 @@ export function createGatewayServer(options = {}) {
           return sendWorkflowJson(
             res,
             Number(reservation.http_status) || 200,
-            reservation.response || {},
+            publicAnswerProjection(reservation.response || {}),
             workflowIo
           );
         }
@@ -447,7 +451,7 @@ export function createGatewayServer(options = {}) {
           completeReplayRunContext(runContext, runLogger);
           return await sendAssistantReplayStream({
             res,
-            answer: reservation.response || {},
+            answer: publicAnswerProjection(reservation.response || {}),
             backpressureEnabled: config.workflowEnhancements?.sseBackpressureEnabled,
             config,
             onBackpressure: recordSseBackpressure,
@@ -1704,14 +1708,19 @@ function assistantResponseEvent({
 function publicAnswerProjection(answer = {}) {
   const sources = publicAnswerSourcesProjection(answer);
   const handoff = publicAnswerHandoffProjection(answer);
+  const normalizedReply = customerVisibleReply(
+    sanitizePageContextText(answer.reply, 4_000)
+  ).reply;
   return {
-    schema_version: answer.schema_version || 'assistant.response.v1',
-    request_id: answer.request_id || null,
-    idempotency_key: answer.idempotency_key || null,
-    mode: answer.mode || 'answer',
-    product: answer.product || 'Customer Support',
-    reply: answer.reply || '',
-    intent: answer.intent || 'general_support',
+    schema_version: 'assistant.response.v1',
+    request_id: publicOpaqueId(answer.request_id, 120, null),
+    idempotency_key: publicOpaqueId(answer.idempotency_key, 300, null),
+    mode: publicSourceText(answer.mode, 40) || 'answer',
+    product: publicSourceText(answer.product, 120) || 'Customer Support',
+    reply: hasUnsafeExecutionClaim(normalizedReply)
+      ? localizedText('execution_boundary')
+      : normalizedReply,
+    intent: publicSourceText(answer.intent, 80) || 'general_support',
     model_status: publicModelStatusProjection(answer.model_status),
     needs_handoff: Boolean(handoff),
     evidence: sources.map(({ id, title, url, kind }) => ({
@@ -1843,11 +1852,7 @@ function publicAnswerSourceProjection(item = {}) {
 }
 
 function publicSourceText(value, maxLength) {
-  return String(value || '')
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLength);
+  return sanitizePageContextText(value, maxLength);
 }
 
 function publicSourceTitle(url) {

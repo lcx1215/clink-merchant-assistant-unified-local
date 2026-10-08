@@ -91,6 +91,15 @@ test('event normalization limits batches and uses fallback values for invalid in
   assert.equal(typeof result.events[0].id, 'string');
 });
 
+test('event normalization drops prototype-control keys from untrusted objects', () => {
+  const payload = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"prototype":{"polluted":true},"visible":"ok"}');
+  const [event] = normalizeAssistantEvents({ events: [{ payload }] }).events;
+
+  assert.deepEqual(event.payload, { visible: 'ok' });
+  assert.equal(Object.getPrototypeOf(event.payload), Object.prototype);
+  assert.equal(({}).polluted, undefined);
+});
+
 test('event persistence redacts PII in page context, safe metadata, payload, and metadata', () => {
   const markers = [
     'alice.customer@example.com',

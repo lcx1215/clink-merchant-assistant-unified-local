@@ -1117,7 +1117,8 @@ test('anthropic-compatible runtime uses remote model for low-risk no-knowledge q
     assert.equal(providerInput.detected_intent, 'general_support');
     assert.equal(providerInput.knowledge.length, 0);
     assert.equal(providerInput.response_policy.safe_general_answer_allowed, true);
-    assert.equal(providerInput.runtime_context.timezone, 'Asia/Shanghai');
+    assert.equal(providerInput.runtime_context.timezone, 'UTC');
+    assert.equal('beijing_time' in providerInput.runtime_context, false);
     assert.equal(answer.source, 'runtime:model:anthropic-compatible');
     assert.equal(answer.needs_handoff, false);
     assert.equal(answer.citations.length, 0);

@@ -101,6 +101,34 @@ test('unscoped requesters receive public knowledge but not account-specific reco
   assert.equal(result.some((document) => document.id === 'private-account-b'), false);
 });
 
+test('full knowledge context omits mounts with no requester-readable documents', async () => {
+  const otherTenant = {
+    ...tenantIdentity,
+    tenant_id: 'tenant-b',
+    account_id: 'account-b',
+    user_id: 'user-b'
+  };
+  const result = await retrieveKnowledge({
+    message: 'How can I get support?',
+    documents: [{
+      id: 'other-tenant-policy',
+      title: 'Other tenant policy',
+      content: 'PRIVATE_OTHER_TENANT_POLICY_SENTINEL',
+      visibility: 'customer',
+      customer_visible: true,
+      identity_scope: otherTenant
+    }],
+    source: 'tenant-scoped-fixture.json',
+    identity_scope: tenantIdentity,
+    skillsEnabled: false,
+    fullKnowledgeEnabled: true
+  });
+
+  assert.equal(result.full_knowledge_context.document_count, 0);
+  assert.deepEqual(result.full_knowledge_context.mounts, []);
+  assert.doesNotMatch(JSON.stringify(result.full_knowledge_context), /PRIVATE_OTHER_TENANT|tenant-scoped-fixture/u);
+});
+
 test('knowledge metadata scope aliases fail closed, including incomplete declarations', async () => {
   const scopedAliases = [
     { metadata: { identityScope: tenantIdentity } },

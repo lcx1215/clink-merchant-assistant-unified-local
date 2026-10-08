@@ -1018,7 +1018,7 @@ test('DynamoDB interaction replays a completed receipt with the same payload', a
   assert.deepEqual(replay.response, publicResponse);
 });
 
-test('replaying a committed interaction retries a failed conversation-list marker write', async () => {
+test('a committed interaction survives list-marker failure and replay repairs the index', async () => {
   let receipt = null;
   let indexedTurn = null;
   let failedMarkerWrites = 0;
@@ -1087,10 +1087,10 @@ test('replaying a committed interaction retries a failed conversation-list marke
   };
   const reservation = await interactions.reserve(request);
 
-  await assert.rejects(
-    () => interactions.record({ ...fixture, reservation }),
-    /temporary list-index outage/u
-  );
+  const recorded = await interactions.record({ ...fixture, reservation });
+  assert.equal(recorded.ok, true);
+  assert.equal(recorded.list_index_repair_pending, true);
+  assert.equal(markerWriteAttempts, 1);
   delete receipt.turn_id;
   const replay = await interactions.reserve(request);
 
@@ -2286,6 +2286,42 @@ test('DynamoDB exact conversation list does not trust colliding summary-index or
   assert.ok(queryInputs.some(input => input.ExpressionAttributeValues[':pk'].S.startsWith('CONVS#')));
 });
 
+test('DynamoDB exact conversation listing repairs turns committed after migration completed', async () => {
+  const identity = scopedIdentity();
+  const turns = [conversationTurn({
+    conversation_id: 'conversation_before_marker',
+    id: 'turn_before_marker',
+    received_at: '2026-08-03T09:00:00.000Z',
+    identity_scope: identity,
+    question: 'Before marker repair',
+    answer: 'Earlier answer'
+  })];
+  const client = createConversationListFakeClient(turns);
+  const conversations = createDynamoDbConversationStorePort({
+    config: { runtimeTable: 'assistant-runtime-test' },
+    getClient: () => client,
+    ensure: async () => {}
+  });
+  const request = { auth_context: identity, exact_identity_scope: true };
+
+  await conversations.list(request);
+  turns.push(conversationTurn({
+    conversation_id: 'conversation_after_marker',
+    id: 'turn_after_marker',
+    received_at: '2026-08-03T10:00:00.000Z',
+    identity_scope: identity,
+    question: 'After marker repair',
+    answer: 'Recovered from the committed turn index'
+  }));
+
+  const listed = await conversations.list(request);
+  assert.deepEqual(
+    listed.conversations.map(conversation => conversation.conversation_id),
+    ['conversation_after_marker', 'conversation_before_marker']
+  );
+  assert.equal(listed.conversations[0].answer_preview, 'Recovered from the committed turn index');
+});
+
 test('DynamoDB exact conversation list reconciles retained turn counts with collision-safe summaries', async () => {
   const queryInputs = [];
   const summaries = Array.from({ length: 51 }, (_, index) => {
@@ -2314,7 +2350,11 @@ test('DynamoDB exact conversation list reconciles retained turn counts with coll
       async send(command) {
         if (command instanceof GetItemCommand) {
           assert.match(command.input.Key.pk.S, /^CONVMIG#x=v2=/u);
-          return { Item: { ...command.input.Key, migration_complete: { S: 'true' } } };
+          return { Item: {
+            ...command.input.Key,
+            migration_complete: { S: 'true' },
+            last_sort_key: { S: 'TURN#9999-12-31T23:59:59.999Z#end' }
+          } };
         }
         assert.ok(command instanceof QueryCommand);
         const pk = command.input.ExpressionAttributeValues[':pk'].S;
@@ -2324,6 +2364,7 @@ test('DynamoDB exact conversation list reconciles retained turn counts with coll
           assert.equal(command.input.Limit, 51);
           return { Items: summaries };
         }
+        if (pk.startsWith('CONVS#')) return { Items: [] };
         assert.match(pk, /^CONV#conversation_\d+(?:#|$)/u);
         const conversationId = pk.split('#')[1];
         const summary = summaries.find(item => item.conversation_id.S === conversationId);
@@ -2383,7 +2424,11 @@ test('DynamoDB exact conversation list paginates before the shared read budget i
       async send(command) {
         if (command instanceof GetItemCommand) {
           assert.match(command.input.Key.pk.S, /^CONVMIG#x=v2=/u);
-          return { Item: { ...command.input.Key, migration_complete: { S: 'true' } } };
+          return { Item: {
+            ...command.input.Key,
+            migration_complete: { S: 'true' },
+            last_sort_key: { S: 'TURN#9999-12-31T23:59:59.999Z#end' }
+          } };
         }
         assert.ok(command instanceof QueryCommand);
         const partition = command.input.ExpressionAttributeValues[':pk'].S;
@@ -2395,6 +2440,7 @@ test('DynamoDB exact conversation list paginates before the shared read budget i
             : summaries;
           return { Items: candidates.slice(0, command.input.Limit) };
         }
+        if (partition.startsWith('CONVS#')) return { Items: [] };
         reads.push(partition);
         const conversationId = partition.match(/^CONV#(conversation_\d+)/u)?.[1];
         assert.ok(conversationId, partition);

@@ -368,10 +368,13 @@ export async function listKnowledgeMounts({
 } = {}) {
   const dataSets = await loadKnowledgeSources(paths);
   const requesterScope = identity_scope || identityScope || auth_context || authContext || {};
-  const mounts = knowledgeMountDescriptors(dataSets).map((mount) => {
+  const mounts = knowledgeMountDescriptors(dataSets, requesterScope)
+    .filter((mount) => mount.customer_visible)
+    .map((mount) => {
     const dataSet = dataSets.find((item) => mountIdForPath(item.sourcePath) === mount.id);
     const readableCount = (dataSet?.data?.documents || []).filter((doc) => (
-      canReadIdentityScopedRecord(identityScopeForDocument(doc), requesterScope)
+      isCustomerVisibleKnowledge(doc)
+      && canReadIdentityScopedRecord(identityScopeForDocument(doc), requesterScope)
     )).length;
     return {
       ...mount,
@@ -557,7 +560,8 @@ function buildFullKnowledgeContextFromDataSets(dataSets, {
     schema_version: 'assistant.full_knowledge.v1',
     mode: 'full_reassembled_context',
     chunk_storage_retained: true,
-    mounts: knowledgeMountDescriptors(dataSets),
+    mounts: knowledgeMountDescriptors(dataSets, requesterScope)
+      .filter((mount) => mount.customer_visible),
     documents
   };
   const contextChars = JSON.stringify(context).length;
@@ -695,14 +699,20 @@ function reassembleKnowledgeContent(documents = []) {
   return content;
 }
 
-function knowledgeMountDescriptors(dataSets = []) {
+function knowledgeMountDescriptors(dataSets = [], requesterScope = {}) {
   return dataSets.map(({ sourcePath, data }) => {
     const id = mountIdForPath(sourcePath);
     const definition = KNOWLEDGE_MOUNTS[id];
     const documents = (Array.isArray(data.documents) ? data.documents : [])
       .map((document) => normalizeKnowledgeDocument(document, sourcePath));
     const customerVisible = documents.length > 0
-      && documents.every(isCustomerVisibleKnowledge);
+      && documents.every((document) => (
+        isCustomerVisibleKnowledge(document)
+        && canReadIdentityScopedRecord(
+          identityScopeForDocument(document),
+          requesterScope
+        )
+      ));
     return {
       id,
       uri: definition?.uri || `knowledge://${id}`,

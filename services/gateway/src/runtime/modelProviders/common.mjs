@@ -341,9 +341,8 @@ export function buildProviderInput({
       : 'Use supplied knowledge and host-tool evidence for specific account, financial, security, or operational claims. If required details are missing, say what cannot be verified and direct the user to the relevant support channel.'
     },
     runtime_context: {
-      timezone: 'Asia/Shanghai',
-      now_iso: new Date().toISOString(),
-      beijing_time: beijingTimeString()
+      timezone: 'UTC',
+      now_iso: new Date().toISOString()
     },
     answer_focus: buildAnswerFocus({
       query,
@@ -693,19 +692,6 @@ function boundedNumber(value, min, max) {
   const number = Number(value);
   if (!Number.isFinite(number)) return min;
   return Math.max(min, Math.min(max, Math.trunc(number)));
-}
-
-function beijingTimeString(now = new Date()) {
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false
-  }).format(now);
 }
 
 function buildLLMContextGuarantee({ query, grounding, assignmentHint }) {

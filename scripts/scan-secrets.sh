@@ -10,10 +10,12 @@ fi
 cd "$target"
 secret_hits=""
 for pattern in \
-  'gh[opsu]_[A-Za-z0-9_]{30,}' \
+  'gh[pousr]_[A-Za-z0-9_]{20,255}' \
   'github_pat_[A-Za-z0-9_]{20,}' \
   'sk-[A-Za-z0-9_-]{20,}' \
   'AKIA[0-9A-Z]{16}' \
+  'ASIA[0-9A-Z]{16}' \
+  "(AWS|DYNAMODB)_SECRET_ACCESS_KEY[[:space:]]*=[[:space:]]*[\"']?[A-Za-z0-9/+=_-]{16,}" \
   '-----BEGIN (RSA |OPENSSH |EC |DSA )?PRIVATE KEY-----'
 do
   if hits="$(rg -I -n --with-filename --no-heading --hidden --no-ignore \

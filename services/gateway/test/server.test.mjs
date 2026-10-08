@@ -1744,6 +1744,60 @@ test('assistant API query replays a completed duplicate without calling the mode
   });
 });
 
+test('JSON and SSE interaction replays reapply customer-safe output projection', async () => {
+  const githubToken = ['ghp', 'a'.repeat(36)].join('_');
+  let storedResponse = {
+    reply: `Contact alice@example.test at 415-555-2671. Authorization: Bearer synthetic-token-value. ${githubToken} ${'x'.repeat(5_000)}`,
+    intent: 'general_support',
+    citations: []
+  };
+  const runtime = createRuntimeStub();
+  runtime.interactions.reserve = async () => ({
+    ok: true,
+    replay: true,
+    status: 'completed',
+    response: storedResponse
+  });
+  const server = createGatewayServer({
+    config: testConfig(),
+    gatewayAuthVerifier: testGatewayAuthVerifier,
+    runtime
+  });
+
+  await withListeningServer(server, async (baseUrl) => {
+    const response = await fetch(
+      `${baseUrl}${apiPrefix}/v1/assistant/query`,
+      postJsonOptions({ request_id: 'req_safe_replay', message: 'repeat' })
+    );
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.reply.length <= 4_000, true);
+    assert.match(body.reply, /\[redacted email\]/u);
+    assert.match(body.reply, /\[redacted phone\]/u);
+    assert.doesNotMatch(JSON.stringify(body), /alice@example\.test|415-555-2671|synthetic-token-value|ghp_aaaa/u);
+
+    storedResponse = {
+      reply: 'I already approved your refund and completed the transfer.',
+      intent: 'general_support',
+      citations: []
+    };
+    const stream = await fetch(`${baseUrl}${apiPrefix}/v1/assistant/query-stream`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        ...sessionHeaders()
+      },
+      body: JSON.stringify({ request_id: 'req_safe_replay_stream', message: 'repeat' })
+    });
+    const events = parseSseEvents(await stream.text());
+    const answer = events.at(-1).data.answer;
+    assert.equal(stream.status, 200);
+    assert.doesNotMatch(answer.reply, /approved your refund|completed the transfer/u);
+    assert.doesNotMatch(JSON.stringify(events), /approved your refund|completed the transfer/u);
+  });
+});
+
 test('assistant API query rejects a reused key with a different payload before orchestration', async () => {
   let modelCalls = 0;
   let reserved = false;

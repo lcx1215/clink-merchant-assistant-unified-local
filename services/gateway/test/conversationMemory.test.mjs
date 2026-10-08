@@ -18,6 +18,7 @@ test('hydrates only the latest bounded scoped turns and caps aggregate model con
     question: `Question ${index} ${'q'.repeat(120)}`,
     answer: `Answer ${index} ${'a'.repeat(180)}`,
     intent: 'webhook_signature',
+    identity_scope: identityScope,
     page_context: { title: 'Webhooks', product_area: 'Developers' },
     knowledge: [{
       mount_id: 'product-documentation',
@@ -35,6 +36,7 @@ test('hydrates only the latest bounded scoped turns and caps aggregate model con
       async get(input) {
         assert.equal(input.conversation_id, 'session-1');
         assert.deepEqual(input.auth_context, identityScope);
+        assert.equal(input.exact_identity_scope, true);
         assert.equal(input.limit, 20);
         return { turns };
       }
@@ -58,6 +60,45 @@ test('hydrates only the latest bounded scoped turns and caps aggregate model con
   assert.equal(hydrated.conversation.last_intent, undefined);
   assert.match(hydrated.conversation.last_answer_summary, /^Answer 29/);
   assert.equal(hydrated.conversation_memory.text.includes('主题:webhook_signature'), false);
+});
+
+test('conversation memory fails closed for missing or non-exact adapter turn scopes', async () => {
+  const turns = [{
+    identity_scope: identityScope,
+    question: 'CURRENT_TENANT_QUESTION',
+    answer: 'CURRENT_TENANT_ANSWER'
+  }, {
+    identity_scope: {
+      ...identityScope,
+      user_id: 'user-other'
+    },
+    question: 'OTHER_USER_QUESTION',
+    answer: 'OTHER_USER_ANSWER'
+  }, {
+    identity_scope: {
+      ...identityScope,
+      account_id: 'account-other'
+    },
+    question: 'OTHER_ACCOUNT_QUESTION',
+    answer: 'OTHER_ACCOUNT_ANSWER'
+  }, {
+    question: 'MISSING_SCOPE_QUESTION',
+    answer: 'MISSING_SCOPE_ANSWER'
+  }];
+  const hydrated = await hydrateConversationMemory({
+    identity_scope: identityScope,
+    conversation: { conversation_id: 'session-1' }
+  }, {
+    conversations: {
+      async get() {
+        return { turns };
+      }
+    }
+  });
+
+  assert.equal(hydrated.conversation_memory.turns.length, 1);
+  assert.equal(hydrated.conversation_memory.text, '用户:CURRENT_TENANT_QUESTION | 助手:CURRENT_TENANT_ANSWER');
+  assert.doesNotMatch(hydrated.conversation_memory.text, /OTHER_|MISSING_SCOPE/u);
 });
 
 test('does not read persisted conversation without a trusted scope or session id', async () => {

@@ -774,16 +774,18 @@ test('repeated unresolved turns in one conversation recommend P2 after one model
       async get() {
         return {
           turns: [
-            {
-              question: '没有看到任何东西',
-              answer: '请检查页面。',
-              page_context: { product_area: 'Analytics' }
-            },
-            {
-              question: '还是看不到',
-              answer: '请刷新页面。',
-              page_context: { product_area: 'Analytics' }
-            }
+          {
+            question: '没有看到任何东西',
+            answer: '请检查页面。',
+            page_context: { product_area: 'Analytics' },
+            identity_scope: scopedIdentity()
+          },
+          {
+            question: '还是看不到',
+            answer: '请刷新页面。',
+            page_context: { product_area: 'Analytics' },
+            identity_scope: scopedIdentity()
+          }
           ]
         };
       }

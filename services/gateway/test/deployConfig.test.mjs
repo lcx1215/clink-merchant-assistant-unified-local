@@ -303,6 +303,28 @@ test('upload secret scanner checks ignored files without printing secret values'
   }
 });
 
+test('upload secret scanner detects AWS temporary credentials and secret-key assignments', () => {
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-aws-secret-scan-'));
+  const scanner = path.join(packageRoot, 'scripts/scan-secrets.sh');
+  const awsSecretKeyName = ['AWS', 'SECRET_ACCESS_KEY'].join('_');
+  const awsSecret = 'synthetic-secret-value-which-is-long-enough';
+  const temporaryAccessKey = `ASIA${'A'.repeat(16)}`;
+  fs.writeFileSync(path.join(temporaryDirectory, 'credentials.env'), [
+    `AWS_ACCESS_KEY_ID=${temporaryAccessKey}`,
+    `${awsSecretKeyName}="${awsSecret}"`
+  ].join('\n'));
+
+  try {
+    const scan = spawnSync('/bin/bash', [scanner, temporaryDirectory], { encoding: 'utf8' });
+    const output = `${scan.stdout}${scan.stderr}`;
+    assert.equal(scan.status, 1, output);
+    assert.match(output, /credentials\.env/u);
+    assert.doesNotMatch(output, new RegExp(`${temporaryAccessKey}|${awsSecret}`, 'u'));
+  } finally {
+    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
 test('the public API is versioned and transport-neutral', () => {
   const server = read('services/gateway/src/server.mjs');
   const delivery = readJson('production-manifest.json');

@@ -10,6 +10,7 @@ import {
 
 const SENSITIVE_KEY_RE = /(secret|token|password|cookie|authorization|api[_-]?key|signing|credential|otp|session|sid)/i;
 const PRIVATE_KEY_RE = /(?:^name$|(?:customer|user|contact|recipient|account[_-]?holder|first|middle|last|given|family|display)[_-]?(?:name|email|phone|mobile|telephone|address)|email|e[_-]?mail|phone|mobile|telephone|address|ssn|social[_-]?security(?:[_-]?number)?|dob|date[_-]?of[_-]?birth|(?:tenant|account|user|customer|client|contact|case|request|record|order|transaction|profile|subscription)[_-]?(?:id|no|number)|identity[_-]?scope|auth[_-]?context)/i;
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export function normalizeAssistantEvents(input = {}) {
   const requestId = sanitizeEventIdentifier(input.request_id || input.requestId || crypto.randomUUID(), 120);
@@ -107,6 +108,7 @@ function sanitizeObject(value, depth, sanitizeText = sanitizeContextText) {
     const output = {};
     for (const [key, child] of Object.entries(value).slice(0, 60)) {
       const safeKey = sanitizeString(key, 100);
+      if (UNSAFE_OBJECT_KEYS.has(safeKey)) continue;
       output[safeKey] = SENSITIVE_KEY_RE.test(safeKey) || PRIVATE_KEY_RE.test(safeKey)
         ? '[redacted]'
         : sanitizeObject(child, depth - 1, sanitizeText);

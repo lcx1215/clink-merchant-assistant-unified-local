@@ -233,11 +233,19 @@ export function sanitizeBusinessContextForModel(context = {}) {
     })
     .filter((record) => Object.keys(record).length > 0);
   return {
-    source: sanitizeContextString(context.source, 120) || 'unknown',
+    source: safeBusinessContextSource(context.source),
     account_verified: context.account_verified === true,
     has_account_id: Boolean(context.account_id),
     records
   };
+}
+
+function safeBusinessContextSource(value) {
+  const source = String(value ?? '').trim();
+  if (!/^[a-z0-9_-]{1,40}(?::[a-z0-9_-]{1,40}){0,3}$/iu.test(source)) {
+    return 'unknown';
+  }
+  return SENSITIVE_VALUE_RE.test(source) ? 'unknown' : source;
 }
 
 function safeBusinessEnum(value, allowed) {

@@ -10,6 +10,7 @@ export const KNOWLEDGE_TOOL_LIMITS = Object.freeze({
   maxRounds: 4,
   maxCalls: 8
 });
+const MAX_TOOL_ARGUMENT_CHARS = 8_192;
 
 const TOOL_DEFINITIONS = Object.freeze([
   {
@@ -27,10 +28,10 @@ const TOOL_DEFINITIONS = Object.freeze([
     input_schema: {
       type: 'object',
       properties: {
-        query: { type: 'string' },
+        query: { type: 'string', minLength: 1, maxLength: 2_000 },
         mount_ids: {
           type: 'array',
-          items: { type: 'string' },
+          items: { type: 'string', minLength: 1, maxLength: 160 },
           maxItems: 4
         },
         limit: { type: 'integer', minimum: 1, maximum: 12 }
@@ -45,10 +46,10 @@ const TOOL_DEFINITIONS = Object.freeze([
     input_schema: {
       type: 'object',
       properties: {
-        id: { type: 'string' },
+        id: { type: 'string', minLength: 1, maxLength: 300 },
         mount_id: {
           type: 'string',
-          type: 'string'
+          maxLength: 160
         },
         include_adjacent: { type: 'boolean' }
       },
@@ -140,7 +141,7 @@ export function createKnowledgeToolSession({
       throwIfAborted(signal);
       let args;
       try {
-        args = parseToolArguments(rawArguments);
+        args = parseToolArguments(name, rawArguments);
       } catch (error) {
         calls += 1;
         await onToolCall?.({ name, cached: false });
@@ -205,14 +206,16 @@ export function mergeKnowledgeEvidence(primary = [], additional = []) {
   const merged = new Map();
   for (const document of primary) {
     const id = String(document?.id || document?.canonical_id || '').trim();
-    if (!id || merged.has(id)) continue;
-    merged.set(id, document);
+    const key = knowledgeEvidenceKey(document, id);
+    if (!id || merged.has(key)) continue;
+    merged.set(key, document);
   }
   for (const document of additional) {
     const id = String(document?.id || document?.canonical_id || '').trim();
     if (!id) continue;
-    merged.set(id, {
-      ...(merged.get(id) || {}),
+    const key = knowledgeEvidenceKey(document, id);
+    merged.set(key, {
+      ...(merged.get(key) || {}),
       ...document,
       retrieved_via_tool: true
     });
@@ -410,12 +413,14 @@ function rememberPublicKnowledgeEvidence(target, result = {}) {
     const url = normalizePublicDocumentationUrl(candidate.url);
     const id = String(candidate.id || candidate.canonical_id || '').trim();
     if (!id || !url || candidate.citation_allowed === false) continue;
-    target.set(id, Object.freeze({
+    const mountId = String(candidate.mount_id || 'support-knowledge');
+    const key = knowledgeEvidenceKey({ ...candidate, mount_id: mountId }, id);
+    target.set(key, Object.freeze({
       ...candidate,
       id,
       canonical_id: String(candidate.canonical_id || id),
       document_id: String(candidate.document_id || id),
-      mount_id: String(candidate.mount_id || 'support-knowledge'),
+      mount_id: mountId,
       title: String(candidate.title || id),
       content: String(candidate.content || candidate.content_excerpt || candidate.summary || ''),
       source: String(candidate.source || 'configured_knowledge'),
@@ -473,18 +478,80 @@ function knowledgeToolsAllowed(grounding = {}) {
   return String(escalation.reason || '') === 'required_knowledge_missing';
 }
 
-function parseToolArguments(value) {
-  if (value == null || value === '') return {};
-  if (typeof value === 'object' && !Array.isArray(value)) return value;
+function parseToolArguments(name, value) {
   try {
-    const parsed = JSON.parse(String(value));
+    let serialized;
+    if (value == null || value === '') {
+      serialized = '{}';
+    } else if (typeof value === 'string') {
+      serialized = value;
+    } else {
+      const prototype = Object.getPrototypeOf(value);
+      if (
+        !value
+        || typeof value !== 'object'
+        || Array.isArray(value)
+        || (prototype !== Object.prototype && prototype !== null)
+      ) throw new Error('invalid');
+      serialized = JSON.stringify(value);
+    }
+    if (typeof serialized !== 'string' || serialized.length > MAX_TOOL_ARGUMENT_CHARS) {
+      throw new Error('invalid');
+    }
+    const parsed = JSON.parse(serialized);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('invalid');
     }
-    return parsed;
+    return validateToolArguments(name, parsed);
   } catch {
     throw toolError('llm_knowledge_tool_arguments_invalid');
   }
+}
+
+function validateToolArguments(name, value) {
+  const definition = TOOL_DEFINITIONS.find((tool) => tool.name === name);
+  const schema = definition?.input_schema;
+  if (!schema || Object.keys(value).some((key) => !Object.hasOwn(schema.properties, key))) {
+    throw new Error('invalid');
+  }
+  for (const required of schema.required || []) {
+    if (!Object.hasOwn(value, required)) throw new Error('invalid');
+  }
+  for (const [key, item] of Object.entries(value)) {
+    const rule = schema.properties[key];
+    if (rule.type === 'string') {
+      if (
+        typeof item !== 'string'
+        || item.length < (rule.minLength || 0)
+        || item.length > (rule.maxLength || Number.MAX_SAFE_INTEGER)
+      ) throw new Error('invalid');
+    } else if (rule.type === 'array') {
+      if (!Array.isArray(item) || item.length > (rule.maxItems || Number.MAX_SAFE_INTEGER)) {
+        throw new Error('invalid');
+      }
+      if (rule.items?.type === 'string' && item.some((entry) => (
+        typeof entry !== 'string'
+        || entry.length < (rule.items.minLength || 0)
+        || entry.length > (rule.items.maxLength || Number.MAX_SAFE_INTEGER)
+      ))) throw new Error('invalid');
+    } else if (rule.type === 'integer') {
+      if (
+        !Number.isInteger(item)
+        || item < (rule.minimum ?? Number.MIN_SAFE_INTEGER)
+        || item > (rule.maximum ?? Number.MAX_SAFE_INTEGER)
+      ) throw new Error('invalid');
+    } else if (rule.type === 'boolean' && typeof item !== 'boolean') {
+      throw new Error('invalid');
+    }
+  }
+  return value;
+}
+
+function knowledgeEvidenceKey(document = {}, id = '') {
+  const mount = String(
+    document.mount_id || document.source || document.sourcePath || 'unmounted'
+  ).trim();
+  return `${mount}\u0000${id}`;
 }
 
 function stableJson(value) {

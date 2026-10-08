@@ -6,6 +6,7 @@ import { normalizeAssistantQuery } from '../src/agent/assistantFlow.mjs';
 import { buildContextCardsEnvelope } from '../src/agent/contextCards.mjs';
 import {
   buildContextAudit,
+  sanitizeBusinessContextForModel,
   sanitizeContextText,
   sanitizeKnowledgeText,
   sanitizePageContextText
@@ -82,6 +83,24 @@ test('runtime and knowledge sanitizers redact GitHub tokens and AWS access key I
   ]) {
     for (const secret of secrets) assert.equal(sanitized.includes(secret), false);
     assert.match(sanitized, /\[redacted/u);
+  }
+});
+
+test('business context exposes only a safe adapter identifier as source metadata', () => {
+  const safe = sanitizeBusinessContextForModel({
+    source: 'runtime:model:test',
+    records: []
+  });
+  assert.equal(safe.source, 'runtime:model:test');
+
+  for (const source of [
+    'https://user:synthetic-password@internal.example.test/api',
+    'Authorization: Bearer synthetic-access-token',
+    ['github', 'pat', 'a'.repeat(28)].join('_')
+  ]) {
+    const sanitized = sanitizeBusinessContextForModel({ source, records: [] });
+    assert.equal(sanitized.source, 'unknown');
+    assert.doesNotMatch(JSON.stringify(sanitized), /synthetic-password|synthetic-access-token|github_pat_/u);
   }
 });
 

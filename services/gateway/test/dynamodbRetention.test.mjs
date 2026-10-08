@@ -20,11 +20,19 @@ test('retention backfill uses stored conversation summary activity time', () => 
   assert.equal(backfillExpiryForItem(item, 7), Date.parse('2026-01-09T00:00:00.000Z') / 1000);
 });
 
-test('retention backfill expires legacy conversation turn-count markers', () => {
-  const now = Date.parse('2026-02-01T00:00:00.000Z');
-  assert.equal(backfillExpiryForItem({
+test('retention backfill refuses to invent a new retention start time', () => {
+  assert.throws(() => backfillExpiryForItem({
     entity_type: attr('conversation_turn_count_marker')
-  }, 2, now), now / 1000 + 2 * 86_400);
+  }, 2), /retention_original_timestamp_unavailable/u);
+});
+
+test('retention backfill skips invalid timestamps and uses a valid original fallback', () => {
+  const item = {
+    entity_type: attr('conversation_turn'),
+    received_at: attr('not-a-date'),
+    created_at: attr('2026-01-01T00:00:00.000Z')
+  };
+  assert.equal(backfillExpiryForItem(item, 30), Date.parse('2026-01-31T00:00:00.000Z') / 1000);
 });
 
 test('retention backfill leaves non-customer and already-expiring items unchanged', () => {
@@ -35,8 +43,7 @@ test('retention backfill leaves non-customer and already-expiring items unchange
   }, 7), null);
 });
 
-test('retention backfill safely bounds records with no recoverable creation timestamp', () => {
-  const now = Date.parse('2026-02-01T00:00:00.000Z');
-  assert.equal(backfillExpiryForItem({ entity_type: attr('assistant_interaction') }, 2, now),
-    now / 1000 + 2 * 86_400);
+test('retention backfill fails closed when a record has no recoverable original timestamp', () => {
+  assert.throws(() => backfillExpiryForItem({ entity_type: attr('assistant_interaction') }, 2),
+    /retention_original_timestamp_unavailable/u);
 });

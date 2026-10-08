@@ -414,12 +414,20 @@ export function createDynamoDbInteractionStorePort(stateOrConfig = {}) {
           if (!isInteractionReplay(error)) throw error;
           throw dynamoStoreError('dynamodb_interaction_duplicate', 409);
         }
-        await updateConversationListMarker({ state, turn });
+        let listIndexRepairPending = false;
+        try {
+          await updateConversationListMarker({ state, turn });
+        } catch {
+          // The interaction transaction is already durable. Exact-scope list
+          // reads advance from the committed turn index and repair this marker.
+          listIndexRepairPending = true;
+        }
 
         return {
           ok: true,
           reused: false,
           source: 'dynamodb-interaction-store',
+          list_index_repair_pending: listIndexRepairPending,
           request_id: turn.request_id,
           turn: conversationTurnSummary(turn),
           accepted_events: normalizedEvents.accepted
@@ -1230,7 +1238,8 @@ async function advanceExactConversationListIndexMigration({
       ConsistentRead: true
     })
   });
-  if (marker.Item?.migration_complete?.S === 'true') return true;
+  const migrationComplete = marker.Item?.migration_complete?.S === 'true';
+  const migrationStateExists = Boolean(marker.Item?.migration_complete);
   const previousSortKey = textAttr(marker.Item?.last_sort_key);
   const page = await sendBudgetedQuery({
     state,
@@ -1250,6 +1259,7 @@ async function advanceExactConversationListIndexMigration({
     })
   });
   const items = page.Items || [];
+  if (migrationComplete && items.length === 0 && !page.LastEvaluatedKey) return true;
   const conversationIds = new Set();
   for (const item of items) {
     const turn = parseJsonAttr(item.turn_json);
@@ -1280,7 +1290,7 @@ async function advanceExactConversationListIndexMigration({
   const expressionAttributeValues = {
     ':entity_type': s('conversation_list_index_migration'),
     ':complete': s(complete ? 'true' : 'false'),
-    ':incomplete': s('false'),
+    ':current': s(migrationComplete ? 'true' : 'false'),
     ...(previousSortKey ? { ':previous': s(previousSortKey) } : {}),
     ...(lastSortKey ? { ':last': s(lastSortKey) } : {})
   };
@@ -1288,8 +1298,10 @@ async function advanceExactConversationListIndexMigration({
     ? ', last_sort_key = :last'
     : ''}`;
   const conditionExpression = previousSortKey
-    ? 'last_sort_key = :previous AND migration_complete = :incomplete'
-    : 'attribute_not_exists(last_sort_key) AND attribute_not_exists(migration_complete)';
+    ? 'last_sort_key = :previous AND migration_complete = :current'
+    : migrationStateExists
+        ? 'attribute_not_exists(last_sort_key) AND migration_complete = :current'
+        : 'attribute_not_exists(last_sort_key) AND attribute_not_exists(migration_complete)';
   try {
     await state.getClient().send(new UpdateItemCommand({
       TableName: state.config.runtimeTable,

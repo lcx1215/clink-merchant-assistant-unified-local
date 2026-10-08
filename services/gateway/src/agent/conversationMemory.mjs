@@ -2,6 +2,11 @@ import {
   sanitizeContextText,
   sanitizePageContextText
 } from './contextAudit.mjs';
+import {
+  canReadExactRuntimeScopedRecord,
+  hasCompleteIdentityScope,
+  identityScopeFromRecord
+} from '../security/identityScope.mjs';
 
 const MAX_MEMORY_TURNS = 20;
 const MAX_MEMORY_CHARS = 12_000;
@@ -32,7 +37,7 @@ export async function hydrateConversationMemory(query = {}, runtime = {}) {
 export function conversationMemoryReadRequest(query = {}) {
   const conversationId = conversationIdFor(query);
   const identityScope = query.identity_scope || query.auth_context || {};
-  if (!conversationId || identityScope.scoped !== true) return null;
+  if (!conversationId || !hasCompleteIdentityScope(identityScope)) return null;
   return {
     conversation_id: conversationId,
     auth_context: identityScope,
@@ -45,8 +50,13 @@ export function applyConversationMemoryResult(query = {}, result = null, {
   status = 'loaded',
   conversationId = ''
 } = {}) {
+  const identityScope = query.identity_scope || query.auth_context || {};
   const turns = status === 'loaded'
     ? (Array.isArray(result?.turns) ? result.turns : [])
+        .filter((turn) => canReadExactRuntimeScopedRecord(
+          identityScopeFromRecord(turn),
+          identityScope
+        ))
         .slice(-MAX_MEMORY_TURNS)
         .map(normalizeTurn)
     : [];

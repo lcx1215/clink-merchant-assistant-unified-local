@@ -52,7 +52,7 @@ test('frontend context redaction covers compound keys and multiline template val
     'client_secret: "synthetic-client-secret-value"',
     'refresh_token = synthetic-refresh-token-value',
     'accessToken: `synthetic-access-token-value`',
-    'AWS_SECRET_ACCESS_KEY = "synthetic-aws-secret-value"',
+    `${['AWS', 'SECRET_ACCESS_KEY'].join('_')} = "synthetic-aws-secret-value"`,
     'const credential = `template header\nsynthetic-multiline-secret-value\nend`'
   ].join('\n');
   const redacted = redactSecrets(input);
@@ -85,4 +85,18 @@ test('frontend context redaction removes YAML literal and folded secret blocks',
   assert.match(redacted, /public_note: \|\n    keep this public explanation/u);
   assert.match(redacted, /status: enabled/u);
   assert.doesNotMatch(redacted, /block-secret-value|second-secret-line|dXNlcjpwYXNz/u);
+});
+
+test('frontend context redaction removes literal classic and fine-grained GitHub tokens', () => {
+  const classicToken = ['ghp', 'a'.repeat(36)].join('_');
+  const fineGrainedToken = ['github', 'pat', '11AA'.repeat(10)].join('_');
+  const input = [
+    `const example = "${classicToken}";`,
+    `const otherExample = '${fineGrainedToken}';`
+  ].join('\n');
+
+  const redacted = redactSecrets(input);
+
+  assert.doesNotMatch(redacted, new RegExp(`${classicToken}|${fineGrainedToken}`, 'u'));
+  assert.equal((redacted.match(/\[redacted GitHub token\]/gu) || []).length, 2);
 });
