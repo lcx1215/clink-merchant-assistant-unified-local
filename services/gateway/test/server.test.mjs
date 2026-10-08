@@ -368,9 +368,17 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
       host: localHost,
       origin: 'http://localhost.attacker.test'
     });
-    const loopbackOrigin = await requestWithHeaders('/v1/assistant/conversations', {
+    const sameOrigin = await requestWithHeaders('/v1/assistant/conversations', {
+      host: localHost,
+      origin: `http://${localHost}`
+    });
+    const crossPortLoopbackOrigin = await requestWithHeaders('/v1/assistant/conversations', {
       host: localHost,
       origin: 'http://localhost:5173'
+    });
+    const crossSchemeLoopbackOrigin = await requestWithHeaders('/v1/assistant/conversations', {
+      host: localHost,
+      origin: `https://${localHost}`
     });
     const missingOriginPost = await requestWithHeaders('/v1/assistant/query', {
       host: localHost
@@ -381,7 +389,7 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
     }, JSON.stringify({ message: 'must not reach the model' }), 'text/plain');
     const vendorJsonPost = await requestWithHeaders('/v1/assistant/query', {
       host: localHost,
-      origin: 'http://localhost:5173'
+      origin: `http://${localHost}`
     }, JSON.stringify({ message: 'support request' }), 'application/vnd.example+json; charset=utf-8');
 
     assert.equal(hostileHost.status, 403);
@@ -389,12 +397,14 @@ test('local demo rejects non-loopback Host and Origin before reading customer hi
     assert.equal(hostileSuffixHost.status, 403);
     assert.equal(wrongPortHost.status, 403);
     assert.equal(hostileSuffixOrigin.status, 403);
-    assert.equal(loopbackOrigin.status, 200);
+    assert.equal(sameOrigin.status, 200);
+    assert.equal(crossPortLoopbackOrigin.status, 403);
+    assert.equal(crossSchemeLoopbackOrigin.status, 403);
     assert.equal(missingOriginPost.status, 403);
-    assert.equal(crossOriginSimplePost.status, 415);
+    assert.equal(crossOriginSimplePost.status, 403);
     assert.deepEqual(await crossOriginSimplePost.json(), {
       ok: false,
-      error: { code: 'application_json_required' }
+      error: { code: 'local_demo_origin_rejected' }
     });
     assert.equal(vendorJsonPost.status, 200);
     assert.equal((await vendorJsonPost.json()).reply, 'Local JSON request accepted.');

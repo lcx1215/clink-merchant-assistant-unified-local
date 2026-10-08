@@ -1917,12 +1917,13 @@ function isAllowedLocalDemoRequest(req, server) {
   if (!address || typeof address !== 'object') return false;
   const peerAddress = String(req.socket?.remoteAddress || '').replace(/^::ffff:/u, '');
   if (!isLoopbackHostname(address.address) || !isLoopbackHostname(peerAddress)) return false;
-  if (!isLoopbackHostAuthority(req.headers.host, address.port)) return false;
+  const host = req.headers.host;
+  if (!isLoopbackHostAuthority(host, address.port)) return false;
   const origin = req.headers.origin;
   if (origin === undefined) {
     return ['GET', 'HEAD', 'OPTIONS'].includes(String(req.method || '').toUpperCase());
   }
-  return isLoopbackOrigin(origin);
+  return isSameLoopbackOrigin(origin, host);
 }
 
 function isJsonRequest(req) {
@@ -1951,17 +1952,17 @@ function isLoopbackHostAuthority(value, expectedPort) {
   }
 }
 
-function isLoopbackOrigin(value) {
+function isSameLoopbackOrigin(value, hostAuthority) {
   if (typeof value !== 'string' || !value || value.trim() !== value) return false;
   try {
+    const host = new URL(`http://${hostAuthority}`);
     const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol)
-      && !url.username
-      && !url.password
+    return url.protocol === 'http:'
       && url.pathname === '/'
       && !url.search
       && !url.hash
       && url.origin.toLowerCase() === value.toLowerCase()
+      && url.origin.toLowerCase() === host.origin.toLowerCase()
       && isLoopbackHostname(url.hostname);
   } catch {
     return false;
