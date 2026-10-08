@@ -119,14 +119,16 @@ test('identity response supports a canonical scope envelope and rejects incomple
 
 test('identity response rejects control characters instead of normalizing identity collisions', () => {
   for (const field of ['tenant_id', 'account_id', 'user_id']) {
-    assert.throws(() => identityFromResponse({
-      identity: {
-        tenant_id: 'tenant_demo',
-        account_id: 'account_demo',
-        user_id: 'user_demo',
-        [field]: `${field}_safe\u0000attacker`
-      }
-    }), { code: 'identity_rejected' });
+    for (const value of [`${field}_safe\u0000attacker`, `${field}_safe\n`]) {
+      assert.throws(() => identityFromResponse({
+        identity: {
+          tenant_id: 'tenant_demo',
+          account_id: 'account_demo',
+          user_id: 'user_demo',
+          [field]: value
+        }
+      }), { code: 'identity_rejected' });
+    }
   }
 });
 

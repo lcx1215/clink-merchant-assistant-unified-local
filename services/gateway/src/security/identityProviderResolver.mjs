@@ -179,8 +179,10 @@ function normalizedList(value) {
 }
 
 function identityValue(value) {
-  const text = String(value ?? '').trim();
-  return text && text.length <= 200 && !/[\u0000-\u001f\u007f-\u009f]/u.test(text) ? text : '';
+  const raw = String(value ?? '');
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(raw)) return '';
+  const text = raw.trim();
+  return text && text.length <= 200 ? text : '';
 }
 
 function objectValue(value) {

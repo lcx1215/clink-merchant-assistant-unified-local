@@ -1907,7 +1907,7 @@ function publicCorrelationId(value, fallback = '') {
 }
 
 function publicOpaqueId(value, maxLength, fallback = '') {
-  if (typeof value !== 'string') return fallback;
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f-\u009f]/u.test(value)) return fallback;
   const candidate = value.trim();
   if (!candidate || candidate.length > maxLength
     || !/^[a-z0-9][a-z0-9._:-]*$/iu.test(candidate)) return fallback;
@@ -1918,7 +1918,7 @@ function publicOpaqueId(value, maxLength, fallback = '') {
 
 function publicConversationListProjection(envelope = {}) {
   return {
-    schema_version: envelope.schema_version || 'assistant.conversations.list.v2',
+    schema_version: 'assistant.conversations.list.v2',
     request_id: publicCorrelationId(envelope.request_id, null),
     conversations: (Array.isArray(envelope.conversations)
       ? envelope.conversations
@@ -1926,14 +1926,14 @@ function publicConversationListProjection(envelope = {}) {
       .map(publicConversationSummaryProjection)
       .filter(conversation => conversation.conversation_id),
     pagination: {
-      limit: Number(envelope.pagination?.limit) || 0,
-      returned: Number(envelope.pagination?.returned) || 0,
+      limit: publicPageNumber(envelope.pagination?.limit),
+      returned: publicPageNumber(envelope.pagination?.returned),
       total_available: envelope.pagination?.total_available === null
         || envelope.pagination?.total_available === undefined
         ? null
         : Math.max(0, Number(envelope.pagination.total_available) || 0),
       has_more: envelope.pagination?.has_more === true,
-      next_cursor: envelope.pagination?.next_cursor || null
+      next_cursor: publicCursor(envelope.pagination?.next_cursor)
     }
   };
 }
@@ -1943,9 +1943,9 @@ function publicConversationSummaryProjection(conversation = {}) {
     id: publicOpaqueId(conversation.id, 180),
     conversation_id: publicOpaqueId(conversation.conversation_id, 180),
     request_id: publicCorrelationId(conversation.request_id),
-    created_at: conversation.created_at || conversation.received_at || '',
-    updated_at: conversation.updated_at || conversation.received_at || '',
-    received_at: conversation.updated_at || conversation.received_at || '',
+    created_at: publicConversationText(conversation.created_at || conversation.received_at, 80),
+    updated_at: publicConversationText(conversation.updated_at || conversation.received_at, 80),
+    received_at: publicConversationText(conversation.updated_at || conversation.received_at, 80),
     turn_count: Number(conversation.turn_count) || 0,
     title: publicConversationText(conversation.title || conversation.question, 180),
     summary: publicConversationText(conversation.summary || conversation.answer_preview, 320),
@@ -1960,17 +1960,17 @@ function publicConversationSummaryProjection(conversation = {}) {
 
 function publicConversationDetailProjection(envelope = {}) {
   return {
-    schema_version: envelope.schema_version || 'assistant.conversation.detail.v1',
+    schema_version: 'assistant.conversation.detail.v1',
     request_id: publicCorrelationId(envelope.request_id, null),
     conversation_id: publicOpaqueId(envelope.conversation_id, 180),
     turns: (Array.isArray(envelope.turns) ? envelope.turns : [])
       .map(publicConversationTurnProjection),
     ...(envelope.pagination && typeof envelope.pagination === 'object'
       ? { pagination: {
-          limit: envelope.pagination.limit,
-          returned: envelope.pagination.returned,
+          limit: publicPageNumber(envelope.pagination.limit),
+          returned: publicPageNumber(envelope.pagination.returned),
           has_more: Boolean(envelope.pagination.has_more),
-          next_cursor: envelope.pagination.next_cursor || null
+          next_cursor: publicCursor(envelope.pagination.next_cursor)
         } }
       : {})
   };
@@ -1981,7 +1981,7 @@ function publicConversationTurnProjection(turn = {}) {
     id: publicOpaqueId(turn.id, 180),
     conversation_id: publicOpaqueId(turn.conversation_id, 180),
     request_id: publicCorrelationId(turn.request_id),
-    received_at: turn.received_at || '',
+    received_at: publicConversationText(turn.received_at, 80),
     question: publicConversationText(turn.question, 4_000),
     answer: publicConversationText(turn.answer, 4_000),
     intent: publicConversationText(turn.intent, 80),
@@ -2002,6 +2002,17 @@ function publicConversationPageProjection(page = {}) {
 
 function publicConversationText(value, maxLength) {
   return typeof value === 'string' ? sanitizePageContextText(value, maxLength) : '';
+}
+
+function publicPageNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.max(0, Math.min(1_000, Math.trunc(number))) : 0;
+}
+
+function publicCursor(value) {
+  if (typeof value !== 'string' || value.length > 1_024
+    || !/^[a-z0-9_-]+$/iu.test(value)) return null;
+  return sanitizePageContextText(value, 1_024) === value ? value : null;
 }
 
 function publicConversationKnowledgeProjection(items = []) {

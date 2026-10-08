@@ -3242,19 +3242,35 @@ test('assistant API sanitizes and bounds adapter-provided conversation text', as
   const runtime = createRuntimeStub();
   runtime.conversations.list = async () => ({
     request_id: 'req-safe-list',
+    schema_version: email,
     conversations: [{
       conversation_id: 'conv-safe',
+      created_at: email,
       title: `Customer ${email} token ${githubToken} ${oversized}`,
       summary: `Summary ${email} ${oversized}`,
       question: `Question ${email} ${githubToken} ${oversized}`,
       answer_preview: `Preview ${email} ${githubToken} ${oversized}`,
       page: { title: `Page ${email} ${oversized}` }
-    }]
+    }],
+    pagination: {
+      limit: 1,
+      returned: 1,
+      has_more: true,
+      next_cursor: githubToken
+    }
   });
   runtime.conversations.get = async () => ({
     request_id: 'req-safe-detail',
+    schema_version: email,
     conversation_id: 'conv-safe',
+    pagination: {
+      limit: 1,
+      returned: 1,
+      has_more: true,
+      next_cursor: githubToken
+    },
     turns: [{
+      received_at: email,
       question: `Question ${email} ${githubToken} ${oversized}`,
       answer: `Answer ${email} ${githubToken} ${oversized}`,
       page_context: { visible_section: `Section ${email} ${oversized}` }
@@ -3280,7 +3296,14 @@ test('assistant API sanitizes and bounds adapter-provided conversation text', as
 
     assert.equal(list.status, 200);
     assert.equal(detail.status, 200);
-    assert.doesNotMatch(serialized, new RegExp(`private-customer@example\\.com|${githubToken}`, 'u'));
+    assert.equal(serialized.includes(email), false);
+    assert.equal(serialized.includes(githubToken), false);
+    assert.equal(listBody.schema_version, 'assistant.conversations.list.v2');
+    assert.equal(detailBody.schema_version, 'assistant.conversation.detail.v1');
+    assert.equal(listBody.pagination.next_cursor, null);
+    assert.equal(detailBody.pagination.next_cursor, null);
+    assert.notEqual(listBody.conversations[0].created_at, email);
+    assert.notEqual(detailBody.turns[0].received_at, email);
     assert.ok(listBody.conversations[0].title.length <= 180);
     assert.ok(listBody.conversations[0].summary.length <= 320);
     assert.ok(listBody.conversations[0].question.length <= 4_000);
